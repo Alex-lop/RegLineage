@@ -1,0 +1,229 @@
+{
+  "scenario_id": "CA_DELETE_ACT_DROP_2026_V1",
+  "title": "California DROP regulations compared with synthetic internal policies",
+  "review_status": "PENDING_COUNSEL_REVIEW",
+  "authoritative_source": {
+    "publisher": "California Privacy Protection Agency",
+    "title": "Data Broker Registration and Accessible Deletion Mechanism Regulations",
+    "effective_date": "2026-01-01",
+    "operational_date_evaluated": "2026-08-01",
+    "official_url": "https://cppa.ca.gov/regulations/pdf/data_broker_drop_reg.pdf",
+    "local_file": "../sources/cppa_delete_act_regulations_effective_2026-01-01.pdf",
+    "scope": [
+      "11 CCR 7612",
+      "11 CCR 7613",
+      "11 CCR 7614"
+    ]
+  },
+  "policies": [
+    {
+      "policy_id": "PRIV-DB-004",
+      "file": "../policies/policy_a_compliant.pdf",
+      "expected_outcome": "NO_MATERIAL_GAP_IN_SELECTED_SCOPE",
+      "expected_finding_ids": []
+    },
+    {
+      "policy_id": "PRIV-002",
+      "file": "../policies/policy_b_missing_drop.pdf",
+      "expected_outcome": "MATERIAL_GAPS",
+      "expected_finding_ids": [
+        "B-01",
+        "B-02",
+        "B-03",
+        "B-04",
+        "B-05",
+        "B-06"
+      ]
+    },
+    {
+      "policy_id": "PRIV-DB-003",
+      "file": "../policies/policy_c_outdated_process.pdf",
+      "expected_outcome": "MATERIAL_CONFLICTS",
+      "expected_finding_ids": [
+        "C-01",
+        "C-02",
+        "C-03",
+        "C-04",
+        "C-05",
+        "C-06",
+        "C-07"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "B-01",
+      "policy_id": "PRIV-002",
+      "gap_type": "OMISSION",
+      "topic": "DROP access cadence and fallback",
+      "severity": "HIGH",
+      "regulation_citation": "11 CCR 7612(a)-(b), PDF pages 8-9",
+      "regulation_quote": "A data broker must access the DROP to download its selected consumer deletion list(s) at least once every 45 calendar days.",
+      "policy_quote": "Northstar responds to consumer requests to delete personal information submitted through the privacy request form on its public website.",
+      "rationale": "The policy covers only direct website requests and contains no DROP access schedule or manual fallback when automated retrieval fails.",
+      "recommended_review": "Counsel should determine applicability and approve a DROP access and fallback procedure."
+    },
+    {
+      "id": "B-02",
+      "policy_id": "PRIV-002",
+      "gap_type": "OMISSION",
+      "topic": "Identifier standardization and hashing",
+      "severity": "HIGH",
+      "regulation_citation": "11 CCR 7613(a)(1), PDF pages 9-10",
+      "regulation_quote": "Prior to comparing consumer identifier information between a consumer deletion list and a data broker's records, a data broker must standardize the applicable personal information from the data broker's records",
+      "policy_quote": "Data Operations deletes matching profile records unless Legal identifies an applicable exception.",
+      "rationale": "The policy does not define DROP identifier standardization, supplied hashing algorithms, or combined-identifier matching.",
+      "recommended_review": "Add a counsel-approved matching procedure aligned with the DROP technical specification."
+    },
+    {
+      "id": "B-03",
+      "policy_id": "PRIV-002",
+      "gap_type": "OMISSION",
+      "topic": "Deletion scope, inferences, and continuing suppression",
+      "severity": "HIGH",
+      "regulation_citation": "11 CCR 7613(b)(1) and 7613(c), PDF pages 11-12",
+      "regulation_quote": "Delete all consumer personal information, including inferences based in whole or in part on personal information collected from third parties or from a consumer in a non-'first party' capacity",
+      "policy_quote": "Data Operations deletes matching profile records unless Legal identifies an applicable exception.",
+      "rationale": "Deleting only profile records does not address inferences, other systems, permitted minimum retention, or comparison of newly collected records against unmatched requests.",
+      "recommended_review": "Map all covered information and add continuing suppression requirements, subject to documented exemptions."
+    },
+    {
+      "id": "B-04",
+      "policy_id": "PRIV-002",
+      "gap_type": "OMISSION",
+      "topic": "Service-provider and contractor deletion",
+      "severity": "HIGH",
+      "regulation_citation": "11 CCR 7613(d), PDF page 12",
+      "regulation_quote": "A data broker must direct all service providers and contractors to delete all personal information in its possession related to a consumer associated with a matched identifier",
+      "policy_quote": "The privacy ticket and completion status are retained for two years.",
+      "rationale": "The policy contains no process for directing service providers or contractors to delete covered information.",
+      "recommended_review": "Add vendor notification, confirmation, escalation, and evidence-retention duties."
+    },
+    {
+      "id": "B-05",
+      "policy_id": "PRIV-002",
+      "gap_type": "OMISSION",
+      "topic": "DROP status reporting",
+      "severity": "HIGH",
+      "regulation_citation": "11 CCR 7614(a)-(c), PDF pages 12-13",
+      "regulation_quote": "At each subsequent access session, report the status of every deletion request received during the previous access session.",
+      "policy_quote": "Customer Support records whether the request was completed or denied.",
+      "rationale": "Internal ticket status does not satisfy transaction-level DROP response-code reporting.",
+      "recommended_review": "Add transaction identifier, response code, timing, and manual CSV reporting controls."
+    },
+    {
+      "id": "B-06",
+      "policy_id": "PRIV-002",
+      "gap_type": "POTENTIAL_CONFLICT",
+      "topic": "Unverified or unmatched requests",
+      "severity": "MEDIUM",
+      "regulation_citation": "11 CCR 7613(c), PDF pages 11-12",
+      "regulation_quote": "The data broker must save and maintain the consumer deletion list for the sole purpose of complying with Civil Code section 1798.99.86(d)",
+      "policy_quote": "Requests that cannot be verified are closed with an explanation to the requestor.",
+      "rationale": "Closing and discarding a request may conflict with duties that apply to DROP requests that do not initially match; counsel must distinguish direct requests from DROP requests.",
+      "recommended_review": "Separate direct-request verification rules from DROP matching and suppression rules."
+    },
+    {
+      "id": "C-01",
+      "policy_id": "PRIV-DB-003",
+      "gap_type": "DIRECT_CONFLICT",
+      "topic": "DROP access frequency",
+      "severity": "CRITICAL",
+      "regulation_citation": "11 CCR 7612(a), PDF page 8",
+      "regulation_quote": "A data broker must access the DROP to download its selected consumer deletion list(s) at least once every 45 calendar days.",
+      "policy_quote": "Data Operations will sign in to any state-operated bulk deletion portal once per calendar quarter",
+      "rationale": "A quarterly cadence can exceed 45 calendar days.",
+      "recommended_review": "Replace the quarterly cadence with a monitored interval no longer than 45 calendar days."
+    },
+    {
+      "id": "C-02",
+      "policy_id": "PRIV-DB-003",
+      "gap_type": "DIRECT_CONFLICT",
+      "topic": "Automated-access failure",
+      "severity": "CRITICAL",
+      "regulation_citation": "11 CCR 7612(b), PDF pages 8-9",
+      "regulation_quote": "If a data broker is unable to timely download its selected consumer deletions list(s) in compliance with subsection (a) through automated means for any reason, the data broker must manually download",
+      "policy_quote": "If automation is unavailable, the team may postpone retrieval until the next quarterly cycle.",
+      "rationale": "The policy permits postponement where the regulation requires manual download.",
+      "recommended_review": "Require manual fallback and applicable Agency notification rather than postponement."
+    },
+    {
+      "id": "C-03",
+      "policy_id": "PRIV-DB-003",
+      "gap_type": "DIRECT_CONFLICT",
+      "topic": "Identifier matching algorithm",
+      "severity": "HIGH",
+      "regulation_citation": "11 CCR 7613(a)(1)(A)-(B), PDF pages 9-10",
+      "regulation_quote": "A data broker must use the same hashing algorithm provided in the consumer deletion list",
+      "policy_quote": "Northstar's standard SHA-256 implementation will be used for all files.",
+      "rationale": "The policy fixes one algorithm and omits required standardization and combined-identifier procedures.",
+      "recommended_review": "Defer to the algorithm and formatting supplied through DROP."
+    },
+    {
+      "id": "C-04",
+      "policy_id": "PRIV-DB-003",
+      "gap_type": "DIRECT_CONFLICT",
+      "topic": "Information covered by deletion",
+      "severity": "CRITICAL",
+      "regulation_citation": "11 CCR 7613(b)(1), PDF page 11",
+      "regulation_quote": "Delete all consumer personal information, including inferences",
+      "policy_quote": "Derived audience segments, scores, modeled attributes, archived exports, and backup copies are outside the scope of this procedure.",
+      "rationale": "The categorical exclusion of derived information conflicts with the express inclusion of covered inferences and the regulation's deletion definition.",
+      "recommended_review": "Remove categorical exclusions and document only legally supportable exemptions and backup timing."
+    },
+    {
+      "id": "C-05",
+      "policy_id": "PRIV-DB-003",
+      "gap_type": "DIRECT_CONFLICT",
+      "topic": "Unmatched deletion requests",
+      "severity": "HIGH",
+      "regulation_citation": "11 CCR 7613(c), PDF pages 11-12",
+      "regulation_quote": "The data broker must save and maintain the consumer deletion list",
+      "policy_quote": "If no matching row exists during the quarterly comparison, the request is closed as not found and the identifier file is discarded.",
+      "rationale": "Discarding unmatched requests prevents the required comparison against newly collected records.",
+      "recommended_review": "Retain the minimum suppression information solely for future matching and compliance."
+    },
+    {
+      "id": "C-06",
+      "policy_id": "PRIV-DB-003",
+      "gap_type": "DIRECT_CONFLICT",
+      "topic": "Service providers and contractors",
+      "severity": "CRITICAL",
+      "regulation_citation": "11 CCR 7613(d), PDF page 12",
+      "regulation_quote": "A data broker must direct all service providers and contractors to delete all personal information in its possession related to a consumer associated with a matched identifier",
+      "policy_quote": "Northstar will notify material vendors of a completed deletion when commercially reasonable.",
+      "rationale": "Optional notice to only material vendors is narrower than the stated direction to all service providers and contractors.",
+      "recommended_review": "Require direction and tracking for every covered service provider and contractor."
+    },
+    {
+      "id": "C-07",
+      "policy_id": "PRIV-DB-003",
+      "gap_type": "DIRECT_CONFLICT",
+      "topic": "Deletion-request status reporting",
+      "severity": "HIGH",
+      "regulation_citation": "11 CCR 7614(a)-(c), PDF pages 12-13",
+      "regulation_quote": "At each subsequent access session, report the status of every deletion request received during the previous access session.",
+      "policy_quote": "Individual request statuses and transaction identifiers are not reported to a state portal unless the Agency sends a separate written request.",
+      "rationale": "The policy makes status reporting conditional despite the recurring reporting requirement.",
+      "recommended_review": "Require reporting during each subsequent access session using the prescribed transaction identifiers and response codes."
+    }
+  ],
+  "agent_scoring": {
+    "required_fields_per_finding": [
+      "policy_id",
+      "gap_type",
+      "topic",
+      "regulation_citation",
+      "regulation_quote",
+      "policy_quote",
+      "rationale",
+      "recommended_review"
+    ],
+    "material_finding_recall_target": 1.0,
+    "unsupported_material_findings_target": 0,
+    "citation_accuracy_target": 1.0,
+    "quote_accuracy_target": 1.0,
+    "policy_a_expected_material_findings": 0
+  },
+  "disclaimer": "Draft evaluation answer key only. It has not been reviewed by a lawyer and must not be used as legal advice or as a compliance determination."
+}
