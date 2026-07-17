@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RegLineage workflow</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #08111f;
+      color: #e5edf7;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; background: #08111f; }
+    canvas { display: block; }
+
+    header {
+      position: fixed;
+      z-index: 4;
+      top: 0;
+      left: 0;
+      right: 0;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 24px 28px;
+      pointer-events: none;
+    }
+
+    h1 { margin: 0 0 6px; font-size: clamp(22px, 3vw, 34px); letter-spacing: -.04em; }
+    .subtitle { margin: 0; max-width: 650px; color: #9fb0c6; font-size: 14px; line-height: 1.5; }
+    .badge {
+      flex: none;
+      padding: 7px 10px;
+      border: 1px solid #2a3d55;
+      border-radius: 999px;
+      color: #a9bad0;
+      background: #0d1929;
+      font-size: 12px;
+    }
+
+    #details {
+      position: fixed;
+      z-index: 4;
+      right: 24px;
+      bottom: 24px;
+      width: min(350px, calc(100vw - 48px));
+      padding: 18px;
+      border: 1px solid #263a52;
+      border-radius: 14px;
+      background: rgba(10, 22, 38, .94);
+      backdrop-filter: blur(12px);
+    }
+
+    #details small { color: #62a9ff; text-transform: uppercase; letter-spacing: .12em; }
+    #details h2 { margin: 6px 0 8px; font-size: 18px; }
+    #details p { margin: 0; color: #a9bad0; font-size: 13px; line-height: 1.55; }
+
+    #legend {
+      position: fixed;
+      z-index: 4;
+      left: 28px;
+      bottom: 26px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      color: #9fb0c6;
+      font-size: 12px;
+      pointer-events: none;
+    }
+
+    .key { display: inline-flex; align-items: center; gap: 7px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; }
+    .legal { background: #4f8cff; }
+    .datahub { background: #27c499; }
+    .control { background: #f5a524; }
+
+    #hint {
+      position: fixed;
+      z-index: 4;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%);
+      color: #71849c;
+      font-size: 12px;
+      pointer-events: none;
+    }
+
+    @media (max-width: 760px) {
+      header { padding: 18px; }
+      .badge, #hint { display: none; }
+      #legend { left: 18px; bottom: 18px; width: 130px; gap: 8px; }
+      #details { right: 18px; bottom: 18px; width: min(300px, calc(100vw - 175px)); }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@latest/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@latest/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>From new rule to governed impact</h1>
+      <p class="subtitle">
+        RegLineage follows evidence in one direction. Validation may retry the analysis, but only
+        approved findings enter DataHub's governed context graph.
+      </p>
+    </div>
+    <div class="badge">Directed acyclic evidence graph</div>
+  </header>
+
+  <aside id="details" aria-live="polite">
+    <small>RegLineage</small>
+    <h2>Select a node</h2>
+    <p>Click any stage to see what it contributes to the workflow.</p>
+  </aside>
+
+  <div id="legend" aria-label="Graph legend">
+    <span class="key"><span class="dot legal"></span>Legal evidence</span>
+    <span class="key"><span class="dot datahub"></span>DataHub lineage</span>
+    <span class="key"><span class="dot control"></span>Validation</span>
+  </div>
+  <div id="hint">Drag to rotate · Scroll to zoom · Click a node</div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
+
+    const nodeData = [
+      {
+        id: "rule", label: "New regulation", group: "legal", position: [-9, 2.4, 0],
+        detail: "An authoritative, versioned source with publisher, jurisdiction, dates, and content hash."
+      },
+      {
+        id: "obligation", label: "Candidate obligation", group: "legal", position: [-6.5, 2.4, 0],
+        detail: "A proposed duty extracted with an exact quotation and page-level citation—not yet a legal conclusion."
+      },
+      {
+        id: "policies", label: "Internal policies", group: "legal", position: [-4, 2.4, 0],
+        detail: "Current, missing, and conflicting policy language is compared against the candidate obligation."
+      },
+      {
+        id: "dataset", label: "Customer dataset", group: "datahub", position: [-1.5, 2.4, 0],
+        detail: "Glossary terms and DataHub metadata connect the legal concept to the first governed data asset."
+      },
+      {
+        id: "pipeline", label: "Transformation", group: "datahub", position: [1, 1.1, 0],
+        detail: "DataHub lineage reveals where covered information is copied, transformed, or retained."
+      },
+      {
+        id: "feature", label: "Derived features", group: "datahub", position: [1, 3.7, 0],
+        detail: "Derived attributes and inferences remain visible instead of disappearing behind a source table."
+      },
+      {
+        id: "model", label: "Model", group: "datahub", position: [3.5, 3.7, 0],
+        detail: "The system records technical dependency without claiming that dependency proves legal applicability."
+      },
+      {
+        id: "application", label: "Application", group: "datahub", position: [3.5, 1.1, 0],
+        detail: "Downstream systems form the potential blast radius that owners may need to review."
+      },
+      {
+        id: "analysis", label: "Impact analysis", group: "control", position: [6, 2.4, 0],
+        detail: "Evidence and DataHub paths are assembled into structured potential impacts with uncertainty."
+      },
+      {
+        id: "validation", label: "Validation gate", group: "control", position: [8.5, 2.4, 0],
+        detail: "Citations, quotations, dates, jurisdiction, and graph paths must pass deterministic checks. Failures retry in temporary agent state."
+      },
+      {
+        id: "review", label: "Human review", group: "control", position: [11, 2.4, 0],
+        detail: "Counsel approves, revises, or rejects the proposed impact. The model never makes the final legal decision."
+      },
+      {
+        id: "writeback", label: "Approved context", group: "datahub", position: [13.5, 2.4, 0],
+        detail: "Only approved analysis and corrections are published back to DataHub for future agents and owners."
+      }
+    ];
+
+    const edgeData = [
+      ["rule", "obligation"], ["obligation", "policies"], ["policies", "dataset"],
+      ["dataset", "pipeline"], ["dataset", "feature"], ["pipeline", "application"],
+      ["feature", "model"], ["model", "analysis"], ["application", "analysis"],
+      ["analysis", "validation"], ["validation", "review"], ["review", "writeback"]
+    ];
+
+    const colors = {
+      legal: 0x4f8cff,
+      datahub: 0x27c499,
+      control: 0xf5a524
+    };
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x08111f);
+    scene.fog = new THREE.Fog(0x08111f, 22, 38);
+
+    const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(2.2, 8.7, 22);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    document.body.appendChild(renderer.domElement);
+
+    const labelRenderer = new CSS2DRenderer();
+    labelRenderer.setSize(innerWidth, innerHeight);
+    labelRenderer.domElement.style.position = "fixed";
+    labelRenderer.domElement.style.inset = "0";
+    labelRenderer.domElement.style.pointerEvents = "none";
+    document.body.appendChild(labelRenderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(2.2, 2.4, 0);
+    controls.minDistance = 11;
+    controls.maxDistance = 32;
+    controls.maxPolarAngle = Math.PI * 0.72;
+
+    scene.add(new THREE.AmbientLight(0x9cb7d8, 1.35));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+    keyLight.position.set(-5, 10, 12);
+    scene.add(keyLight);
+
+    const grid = new THREE.GridHelper(30, 30, 0x1b3148, 0x112339);
+    grid.position.y = -0.35;
+    scene.add(grid);
+
+    const nodeById = new Map();
+    const selectable = [];
+    const nodeGeometry = new THREE.SphereGeometry(0.38, 32, 24);
+
+    for (const data of nodeData) {
+      const material = new THREE.MeshStandardMaterial({
+        color: colors[data.group],
+        emissive: colors[data.group],
+        emissiveIntensity: 0.18,
+        roughness: 0.34,
+        metalness: 0.12
+      });
+      const node = new THREE.Mesh(nodeGeometry, material);
+      node.position.fromArray(data.position);
+      node.userData = data;
+      scene.add(node);
+      selectable.push(node);
+      nodeById.set(data.id, node);
+
+      const label = document.createElement("div");
+      label.textContent = data.label;
+      label.style.cssText = `
+        padding: 5px 8px;
+        border: 1px solid rgba(133,159,188,.28);
+        border-radius: 7px;
+        background: rgba(8,17,31,.84);
+        color: #dce7f5;
+        font: 600 11px/1.2 Inter, system-ui, sans-serif;
+        white-space: nowrap;
+      `;
+      const labelObject = new CSS2DObject(label);
+      labelObject.position.set(0, 0.72, 0);
+      node.add(labelObject);
+    }
+
+    const flowParticles = [];
+    for (const [fromId, toId] of edgeData) {
+      const from = nodeById.get(fromId).position;
+      const to = nodeById.get(toId).position;
+      const direction = new THREE.Vector3().subVectors(to, from);
+      const length = direction.length();
+
+      const arrow = new THREE.ArrowHelper(
+        direction.clone().normalize(),
+        from.clone(),
+        length - 0.45,
+        0x49627d,
+        0.18,
+        0.1
+      );
+      scene.add(arrow);
+
+      const particle = new THREE.Mesh(
+        new THREE.SphereGeometry(0.065, 12, 8),
+        new THREE.MeshBasicMaterial({ color: 0xbcd6f4 })
+      );
+      particle.userData = { from: from.clone(), to: to.clone(), offset: Math.random() };
+      scene.add(particle);
+      flowParticles.push(particle);
+    }
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let selected = null;
+
+    function setSelection(node) {
+      if (selected) selected.scale.setScalar(1);
+      selected = node;
+      selected.scale.setScalar(1.45);
+      document.querySelector("#details small").textContent =
+        node.userData.group === "datahub" ? "DataHub context" :
+        node.userData.group === "control" ? "Trust control" : "Legal evidence";
+      document.querySelector("#details h2").textContent = node.userData.label;
+      document.querySelector("#details p").textContent = node.userData.detail;
+    }
+
+    function pick(event) {
+      pointer.x = (event.clientX / innerWidth) * 2 - 1;
+      pointer.y = -(event.clientY / innerHeight) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hit = raycaster.intersectObjects(selectable)[0];
+      if (hit) setSelection(hit.object);
+    }
+
+    renderer.domElement.addEventListener("click", pick);
+    renderer.domElement.addEventListener("pointermove", (event) => {
+      pointer.x = (event.clientX / innerWidth) * 2 - 1;
+      pointer.y = -(event.clientY / innerHeight) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      renderer.domElement.style.cursor = raycaster.intersectObjects(selectable).length ? "pointer" : "grab";
+    });
+
+    function resize() {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+      labelRenderer.setSize(innerWidth, innerHeight);
+    }
+    addEventListener("resize", resize);
+
+    const clock = new THREE.Clock();
+    function animate() {
+      const time = clock.getElapsedTime();
+      flowParticles.forEach((particle, index) => {
+        const progress = (time * 0.18 + particle.userData.offset + index * 0.025) % 1;
+        particle.position.lerpVectors(particle.userData.from, particle.userData.to, progress);
+      });
+      selectable.forEach((node, index) => {
+        if (node !== selected) node.scale.setScalar(1 + Math.sin(time * 1.5 + index) * 0.035);
+      });
+      controls.update();
+      renderer.render(scene, camera);
+      labelRenderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+
+    setSelection(nodeById.get("rule"));
+    animate();
+  </script>
+</body>
+</html>
