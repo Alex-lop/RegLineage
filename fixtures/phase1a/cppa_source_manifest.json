@@ -1,0 +1,13 @@
+{
+  "effective_date": "2026-01-01",
+  "jurisdiction": "US-CA",
+  "legislative_status": "final",
+  "local_path": "evaluation/sources/cppa_delete_act_regulations_effective_2026-01-01.pdf",
+  "page_count": 16,
+  "publisher": "California Privacy Protection Agency",
+  "schema_version": "1.0",
+  "sha256": "bc9c39b2b0d70abbeda23fa5c3edeee21024612ccbbccb8532821699a1bd8ec7",
+  "source_id": "cppa_drop_regulations_2026_01_01",
+  "source_uri": "https://cppa.ca.gov/regulations/pdf/data_broker_drop_reg.pdf",
+  "title": "Data Broker Registration and Accessible Deletion Mechanism Regulations"
+}

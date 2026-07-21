@@ -1,0 +1,22 @@
+{
+  "action": "delete",
+  "effective_date": "2026-01-01",
+  "included_scope": [
+    "inferences_based_in_whole_or_in_part_on_third_party_or_non_first_party_personal_information"
+  ],
+  "jurisdiction": "US-CA",
+  "modality": "must",
+  "object": "consumer_personal_information_associated_with_matched_identifier",
+  "obligation_id": "cppa_7613_b_1_deletion_scope",
+  "qualifications": [
+    "preserve_section_7613_b_1_A_exemptions_and_first_party_limitation",
+    "preserve_section_7613_b_1_B_minimum_information_for_compliance",
+    "preserve_section_7613_b_1_C_delete_definition_and_archive_backup_delay"
+  ],
+  "schema_version": "1.0",
+  "source_evidence_ids": [
+    "cppa_7613_b_1_page_11"
+  ],
+  "subject": "data_broker",
+  "trigger": "personal_information_associated_with_matched_identifier"
+}

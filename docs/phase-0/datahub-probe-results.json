@@ -1,0 +1,225 @@
+{
+  "authentication": "no-token",
+  "command": "probe",
+  "elapsed_seconds": 10.16,
+  "probe": "reglineage_datahub_capability_probe",
+  "results": [
+    {
+      "blocks_mvp": true,
+      "capability": "Create owner, Domain, Tag, Glossary Term, Structured Property",
+      "evidence": "All scratch governance entities upserted.",
+      "fallback": "None",
+      "method": "MetadataChangeProposalWrapper + DataHubClient.entities.upsert",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": true,
+      "capability": "Create Dataset, DataFlow, DataJob, Dashboard, MLModel, Document",
+      "evidence": "All scratch operational and document entities upserted.",
+      "fallback": "None",
+      "method": "DataHubClient.entities.upsert",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": true,
+      "capability": "Dataset \u2192 DataJob \u2192 Dataset lineage",
+      "evidence": "DataJob lineage upserted.",
+      "fallback": "None",
+      "method": "DataHubClient.lineage.add_datajob_lineage",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": true,
+      "capability": "Idempotent repeat write",
+      "evidence": "Identical second pass completed without API error.",
+      "fallback": "None",
+      "method": "Repeat identical entities.upsert and add_datajob_lineage",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": true,
+      "capability": "Retrieve Dataset by URN",
+      "evidence": "Retrieved urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_events,PROD).",
+      "fallback": "None",
+      "method": "DataHubClient.entities.get",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Search synthetic Dataset",
+      "evidence": "Search returned 10 known scratch URNs.",
+      "fallback": "Retrieve exact configured URNs directly.",
+      "method": "DataHubClient.search.get_urns",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": true,
+      "capability": "Retrieve Dataset ownership",
+      "evidence": "Retrieved urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_events,PROD); aspects=['browsePathsV2', 'dataPlatformInstance', 'datasetKey', 'datasetProperties', 'domains', 'editableDatasetProperties', 'globalTags', 'glossaryTerms', 'ownership', 'structuredProperties']; expected=ownership.",
+      "fallback": "Keep typed metadata in the local analysis record.",
+      "method": "DataHubClient.entities.get",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": true,
+      "capability": "Retrieve Domain association",
+      "evidence": "Retrieved urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_events,PROD); aspects=['browsePathsV2', 'dataPlatformInstance', 'datasetKey', 'datasetProperties', 'domains', 'editableDatasetProperties', 'globalTags', 'glossaryTerms', 'ownership', 'structuredProperties']; expected=domains.",
+      "fallback": "Keep typed metadata in the local analysis record.",
+      "method": "DataHubClient.entities.get",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Retrieve Tags",
+      "evidence": "Retrieved urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_events,PROD); aspects=['browsePathsV2', 'dataPlatformInstance', 'datasetKey', 'datasetProperties', 'domains', 'editableDatasetProperties', 'globalTags', 'glossaryTerms', 'ownership', 'structuredProperties']; expected=globalTags.",
+      "fallback": "Keep typed metadata in the local analysis record.",
+      "method": "DataHubClient.entities.get",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Retrieve Glossary Terms",
+      "evidence": "Retrieved urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_events,PROD); aspects=['browsePathsV2', 'dataPlatformInstance', 'datasetKey', 'datasetProperties', 'domains', 'editableDatasetProperties', 'globalTags', 'glossaryTerms', 'ownership', 'structuredProperties']; expected=glossaryTerms.",
+      "fallback": "Keep typed metadata in the local analysis record.",
+      "method": "DataHubClient.entities.get",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Retrieve Structured Properties",
+      "evidence": "Retrieved urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_events,PROD); aspects=['browsePathsV2', 'dataPlatformInstance', 'datasetKey', 'datasetProperties', 'domains', 'editableDatasetProperties', 'globalTags', 'glossaryTerms', 'ownership', 'structuredProperties']; expected=structuredProperties.",
+      "fallback": "Keep typed metadata in the local analysis record.",
+      "method": "DataHubClient.entities.get",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Retrieve DataFlow membership",
+      "evidence": "Retrieved urn:li:dataJob:(urn:li:dataFlow:(airflow,reglineage_probe_retention,PROD),reglineage_probe_delete_customer_records); aspects=['browsePathsV2', 'dataJobInfo', 'dataJobInputOutput', 'dataJobKey', 'dataPlatformInstance', 'domains', 'globalTags', 'glossaryTerms', 'ownership']; expected=dataJobInfo.",
+      "fallback": "Keep typed metadata in the local analysis record.",
+      "method": "DataHubClient.entities.get",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Retrieve dashboard relationships",
+      "evidence": "Retrieved urn:li:dashboard:(looker,reglineage_probe_customer_retention); aspects=['browsePathsV2', 'dashboardInfo', 'dashboardKey', 'dataPlatformInstance', 'domains', 'globalTags', 'glossaryTerms', 'ownership']; expected=dashboardInfo.",
+      "fallback": "Keep typed metadata in the local analysis record.",
+      "method": "DataHubClient.entities.get",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Retrieve supported ML model entity",
+      "evidence": "Retrieved urn:li:mlModel:(urn:li:dataPlatform:mlflow,reglineage_probe_inference_model,PROD); aspects=['browsePathsV2', 'dataPlatformInstance', 'domains', 'globalTags', 'glossaryTerms', 'mlModelKey', 'mlModelProperties', 'ownership']; expected=mlModelProperties.",
+      "fallback": "Keep typed metadata in the local analysis record.",
+      "method": "DataHubClient.entities.get",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Retrieve Context Document",
+      "evidence": "Retrieved urn:li:document:reglineage_probe_approved_analysis; aspects=['browsePathsV2', 'documentInfo', 'documentKey', 'documentSettings', 'domains', 'globalTags', 'glossaryTerms', 'ownership', 'subTypes']; expected=documentInfo.",
+      "fallback": "Store the reviewed artifact externally and attach an approved URL.",
+      "method": "DataHubClient.entities.get",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Retrieve Context Document related assets",
+      "evidence": "Retrieved urn:li:document:reglineage_probe_approved_analysis; aspects=['browsePathsV2', 'documentInfo', 'documentKey', 'documentSettings', 'domains', 'globalTags', 'glossaryTerms', 'ownership', 'subTypes']; expected=documentInfo.",
+      "fallback": "Store the reviewed artifact externally and attach an approved URL.",
+      "method": "DataHubClient.entities.get",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Verify DataFlow membership value",
+      "evidence": "DataJob flowUrn=urn:li:dataFlow:(airflow,reglineage_probe_retention,PROD)",
+      "fallback": "None",
+      "method": "DataJob dataJobInfo.flowUrn",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Verify dashboard input dataset relationship",
+      "evidence": "Dashboard datasetEdges include urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_features,PROD).",
+      "fallback": "Keep the dashboard context-only and preserve its relationship externally.",
+      "method": "Dashboard dashboardInfo.datasetEdges",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Verify Context Document related assets",
+      "evidence": "Document relatedAssets include both synthetic datasets.",
+      "fallback": "Store affected URNs in the immutable external analysis artifact.",
+      "method": "Document documentInfo.relatedAssets",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": true,
+      "capability": "Retrieve Dataset \u2192 DataJob \u2192 Dataset lineage",
+      "evidence": "downstream={'urn:li:dataJob:(urn:li:dataFlow:(airflow,reglineage_probe_retention,PROD),reglineage_probe_delete_customer_records)': 1, 'urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_features,PROD)': 2}; upstream={'urn:li:dataJob:(urn:li:dataFlow:(airflow,reglineage_probe_retention,PROD),reglineage_probe_delete_customer_records)': 1, 'urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_events,PROD)': 2}; expected two-hop Dataset\u2192DataJob\u2192Dataset path verified.",
+      "fallback": "None",
+      "method": "DataHubClient.lineage.get_lineage",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Update Context Document",
+      "evidence": "Updated and read back urn:li:document:reglineage_probe_approved_analysis.",
+      "fallback": "Publish one immutable Document and supersede with a new ID.",
+      "method": "Document.set_text/set_title + DataHubClient.entities.upsert",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Authorization behavior",
+      "evidence": "Local quickstart has metadata-service authentication disabled; denial behavior cannot be tested.",
+      "fallback": "Enable authentication in a dedicated test deployment before confidential data.",
+      "method": "GMS METADATA_SERVICE_AUTH_ENABLED",
+      "result": "UNAVAILABLE",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Mutation receipt and optimistic concurrency",
+      "evidence": "High-level SDK upsert returns no mutation receipt; this probe did not verify compare-and-set semantics.",
+      "fallback": "Use application idempotency keys, read-after-write verification, and immutable document IDs.",
+      "method": "DataHubClient.entities.upsert",
+      "result": "UNRESOLVED",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "ML model dataset relationship",
+      "evidence": "MLModel entity CRUD is probed, but no unsupported dataset\u2192MLModel lineage edge is asserted.",
+      "fallback": "Keep the model context-only and require human confirmation.",
+      "method": "datahub.sdk.mlmodel.MLModel",
+      "result": "UNRESOLVED",
+      "version": "server-reported"
+    }
+  ],
+  "server": "http://localhost:8080"
+}

@@ -1,8 +1,8 @@
-<<<<<<< HEAD
 # DataHub-Hackathon
-Entry for the DataHub Hackathon
-=======
-<div align="center">
+
+# Entry for the DataHub Hackathon
+
+
 
 # RegLineage
 
@@ -13,13 +13,15 @@ regulatory change into an evidence-backed map of potentially affected policies, 
 pipelines, models, and downstream systems—then requires a human legal reviewer before anything is
 published as governed context.
 
-![Project Status](https://img.shields.io/badge/status-concept%20validation-6f42c1)
-![Focus](https://img.shields.io/badge/focus-privacy%20impact%20lineage-0a7ea4)
-![License](https://img.shields.io/badge/license-MIT-green)
+Project Status
+Focus
+License
 
-</div>
+
 
 ---
+
+
 
 ## The problem
 
@@ -73,16 +75,16 @@ RegLineage is not intended to use DataHub as a PDF folder or vector database. Da
 organizational context that legal text alone does not contain:
 
 - **Lineage** connects a directly affected dataset to downstream pipelines, features, models, and
-  dashboards.
+dashboards.
 - **Ownership and domains** identify the teams responsible for reviewing affected assets.
 - **Glossary terms** connect regulatory language such as *personal information*, *retention*, and
-  *inference* to the vocabulary used inside the organization.
+*inference* to the vocabulary used inside the organization.
 - **Structured metadata** records jurisdiction, effective dates, authority, document version,
-  review state, and source integrity.
+review state, and source integrity.
 - **Context Documents** can hold stable, human-readable policies and approved impact analyses.
 - **MCP Server and Agent Context Kit** provide governed context to the analysis workflow.
 - **Write-back** allows approved findings and corrections to become durable context for future
-  reviews.
+reviews.
 
 High-volume chunks, embeddings, intermediate agent state, retries, and unapproved drafts would
 remain in application storage. Only stable, reviewed context belongs in DataHub.
@@ -143,12 +145,14 @@ The corpus contains:
 The selected scope is intentionally narrow: sections 7612–7614, covering DROP access, request
 processing, deletion scope, service-provider handling, and status reporting.
 
-See [`evaluation/README.md`](evaluation/README.md) for the scenario and
-[`evaluation/expected/expected_findings.json`](evaluation/expected/expected_findings.json) for the
+See `[evaluation/README.md](evaluation/README.md)` for the scenario and
+`[evaluation/expected/expected_findings.json](evaluation/expected/expected_findings.json)` for the
 draft answer key.
 
 > The answer key is marked `PENDING_COUNSEL_REVIEW`. It is an evaluation artifact, not legal advice
 > or an approved legal interpretation.
+
+
 
 ## Planned backend direction
 
@@ -160,11 +164,15 @@ The backend will be designed and implemented incrementally rather than as one la
 - Preserve source URI, version, effective date, content hash, and page-level evidence.
 - Publish only suitable stable metadata and context into DataHub.
 
+
+
 ### Phase 2 — Candidate obligation and policy matching
 
 - Extract one structured **candidate obligation**.
 - Apply deterministic jurisdiction, date, status, and glossary checks before semantic retrieval.
 - Produce cited potential-policy gaps using the existing evaluation corpus.
+
+
 
 ### Phase 3 — DataHub blast radius
 
@@ -173,12 +181,16 @@ The backend will be designed and implemented incrementally rather than as one la
 - Trace potential downstream impact to a pipeline, feature dataset, model, and dashboard.
 - Preserve the exact DataHub graph path for every downstream claim.
 
+
+
 ### Phase 4 — Validation, retry, and review
 
 - Reject one deliberately invalid citation or lineage claim.
 - Retry retrieval with narrower evidence.
 - Escalate unresolved ambiguity instead of hiding it behind a low confidence score.
 - Require an explicit human approval action.
+
+
 
 ### Phase 5 — Governed write-back
 
@@ -248,15 +260,17 @@ The Markdown source for each synthetic policy is included beside its PDF for rep
 RegLineage is aimed at the **Agents That Do Real Work** and **Open / Wildcard** challenges:
 
 - **Meaningful DataHub use:** governed context, ownership, glossary, metadata, lineage traversal,
-  and reviewed write-back.
+and reviewed write-back.
 - **Technical execution:** deterministic candidate selection, structured claims, validation,
-  retries, human approval, and measurable evaluation.
+retries, human approval, and measurable evaluation.
 - **Originality:** regulatory-change propagation through real data and ML lineage rather than
-  another document chatbot.
+another document chatbot.
 - **Real-world usefulness:** gives privacy, governance, data-platform, and legal teams a shared,
-  auditable starting point for impact review.
+auditable starting point for impact review.
 - **Open-source potential:** a focused regulatory-document ingestion source or reusable
-  regulatory-impact validation skill, selected only after capability verification.
+regulatory-impact validation skill, selected only after capability verification.
+
+
 
 ## Project status
 
@@ -268,9 +282,8 @@ expected findings are strong enough to serve as the product's ground truth.
 
 ---
 
-<div align="center">
+
 
 **RegLineage: from regulatory change to reviewable data and AI impact.**
 
-</div>
 >>>>>>> c102424 (Adding some of the concepts and evaluation reports on policies, etc)

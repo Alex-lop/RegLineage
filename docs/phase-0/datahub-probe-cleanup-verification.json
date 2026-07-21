@@ -1,0 +1,14 @@
+{
+  "probe": "reglineage_datahub_capability_probe",
+  "verification": "post_cleanup_search",
+  "server": "http://localhost:8080",
+  "authentication": "no-token",
+  "query": "reglineage_probe_",
+  "search_results": [],
+  "notes": [
+    "The initial cleanup requested hard deletion for all scratch URNs.",
+    "One residual Dataset key remained searchable after hard deletion.",
+    "A reversible soft-delete marker was applied to that synthetic Dataset.",
+    "A subsequent search returned no reglineage_probe_ entities."
+  ]
+}
