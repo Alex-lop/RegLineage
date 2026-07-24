@@ -274,16 +274,13 @@ regulatory-impact validation skill, selected only after capability verification.
 
 ## Project status
 
-RegLineage is currently in **concept and evaluation validation**. The corpus exists; the backend
-architecture and implementation have intentionally not started.
+Phase 1A is complete: pinned CPPA evidence extraction, deterministic matching, citation
+validation, and DataHub lineage-path validation are implemented and tested.
 
-The next decision is not which framework to install. It is whether the evaluation scenario and
-expected findings are strong enough to serve as the product's ground truth.
+Phase 1B adds the deterministic retry, CLI human-review, SQLite audit trail, and gated Context
+Document publication workflow around that foundation. No LLM or LangGraph integration is included
+yet.
 
 ---
 
-
-
 **RegLineage: from regulatory change to reviewable data and AI impact.**
-
->>>>>>> c102424 (Adding some of the concepts and evaluation reports on policies, etc)

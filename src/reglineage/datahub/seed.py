@@ -41,6 +41,7 @@ DASHBOARD_URN = f"urn:li:dashboard:(looker,{PREFIX}customer_retention)"
 MLMODEL_URN = (
     f"urn:li:mlModel:(urn:li:dataPlatform:mlflow,{PREFIX}inference_model,PROD)"
 )
+DOCUMENT_URN = f"urn:li:document:{PREFIX}approved_analysis"
 
 DEMO_ASSET_URNS = (
     CUSTOMER_EVENTS_URN,

@@ -22,16 +22,22 @@ from datahub.metadata.schema_classes import (
     StructuredPropertyDefinitionClass,
     StructuredPropertyValueAssignmentClass,
 )
+from datahub.metadata.urns import DocumentUrn
 from datahub.sdk import DataHubClient
 from datahub.sdk.dashboard import Dashboard
 from datahub.sdk.dataflow import DataFlow
 from datahub.sdk.datajob import DataJob
 from datahub.sdk.dataset import Dataset
+from datahub.sdk.document import Document
 from datahub.sdk.mlmodel import MLModel
 from datahub.sdk.tag import Tag
 
-from reglineage.canonical import canonical_sha256
+from reglineage.canonical import canonical_sha256, sha256_text
 from reglineage.datahub.gateway import DataHubGateway
+from reglineage.datahub.publisher import (
+    IdempotencyConflictError,
+    PublishedDocument,
+)
 from reglineage.datahub.seed import (
     ALL_DEMO_URNS,
     CONTAINS_INFERENCES_PROPERTY_URN,
@@ -41,6 +47,7 @@ from reglineage.datahub.seed import (
     DASHBOARD_URN,
     DELETION_TERM_URN,
     DEMO_ASSET_URNS,
+    DOCUMENT_URN,
     DemoSeedReport,
     DOMAIN_URN,
     FLOW_URN,
@@ -55,6 +62,7 @@ from reglineage.datahub.seed import (
     TAG_URN,
 )
 from reglineage.models import AssetSnapshot, LineageEdge, LineagePath
+from reglineage.models.workflow import PublicationReceipt, PublicationRequest
 
 
 _ENTITY_TYPES = [
@@ -71,6 +79,8 @@ class SDKDataHubGateway(DataHubGateway):
         self._client = DataHubClient(server=server, token=token)
         self._emitter = DatahubRestEmitter(gms_server=server, token=token)
         self._emitter.test_connection()
+        # Application-level idempotency map for the local demo publisher.
+        self._publication_idempotency: dict[str, tuple[str, PublicationReceipt]] = {}
 
     @staticmethod
     def _aspect_object(entity: Any, name: str) -> dict[str, Any]:
@@ -290,9 +300,124 @@ class SDKDataHubGateway(DataHubGateway):
         )
 
     def cleanup_demo_graph(self, *, hard: bool = False) -> tuple[str, ...]:
-        for urn in ALL_DEMO_URNS:
+        deleted: list[str] = []
+        for urn in (*ALL_DEMO_URNS, DOCUMENT_URN):
             self._client.entities.delete(urn, check_exists=False, hard=hard)
-        return ALL_DEMO_URNS
+            deleted.append(urn)
+        return tuple(deleted)
+
+    def publish_context_document(
+        self,
+        request: PublicationRequest,
+        *,
+        title: str,
+        text: str,
+        custom_properties: dict[str, str],
+    ) -> PublicationReceipt:
+        content_hash = sha256_text(text)
+        if content_hash != request.content_hash:
+            raise ValueError("Publication request content hash does not match text")
+
+        existing = self._publication_idempotency.get(request.idempotency_key)
+        if existing is not None:
+            prior_hash, prior_receipt = existing
+            if prior_hash != content_hash:
+                raise IdempotencyConflictError(
+                    "Idempotency key reused with a changed publication payload"
+                )
+            return PublicationReceipt(
+                receipt_id=prior_receipt.receipt_id,
+                request_id=request.request_id,
+                analysis_id=request.analysis_id,
+                analysis_version=request.analysis_version,
+                document_urn=prior_receipt.document_urn,
+                content_hash=prior_receipt.content_hash,
+                related_asset_urns=prior_receipt.related_asset_urns,
+                idempotency_key=request.idempotency_key,
+                published_at=prior_receipt.published_at,
+                was_duplicate=True,
+                read_back_verified=True,
+            )
+
+        document_id = request.document_urn.removeprefix("urn:li:document:")
+        document = Document.create_document(
+            id=document_id,
+            title=title,
+            text=text,
+            status="PUBLISHED",
+            show_in_global_context=False,
+            subtype=f"{PREFIX}ImpactAnalysis",
+            related_assets=list(request.related_asset_urns),
+            owners=[OWNER_URN],
+            domain=DOMAIN_URN,
+            tags=[TAG_URN],
+            custom_properties={
+                **custom_properties,
+                "content_hash": content_hash,
+                "idempotency_key": request.idempotency_key,
+            },
+        )
+        self._client.entities.upsert(document)
+        receipt = PublicationReceipt(
+            receipt_id=f"receipt_{request.requested_at.strftime('%Y%m%d%H%M%S')}",
+            request_id=request.request_id,
+            analysis_id=request.analysis_id,
+            analysis_version=request.analysis_version,
+            document_urn=request.document_urn,
+            content_hash=content_hash,
+            related_asset_urns=request.related_asset_urns,
+            idempotency_key=request.idempotency_key,
+            published_at=request.requested_at,
+            was_duplicate=False,
+            read_back_verified=False,
+        )
+        self._publication_idempotency[request.idempotency_key] = (
+            content_hash,
+            receipt,
+        )
+        return receipt
+
+    def get_context_document(self, document_urn: str) -> PublishedDocument:
+        document_id = document_urn.removeprefix("urn:li:document:")
+        entity = self._client.entities.get(DocumentUrn(document_id))
+        if entity is None:
+            raise KeyError(f"Published document not found: {document_urn}")
+        info = self._aspect_object(entity, "documentInfo")
+        contents = info.get("contents") or {}
+        text = str(contents.get("text") or info.get("text") or "")
+        title = str(info.get("title") or document_urn)
+        related_raw = info.get("relatedAssets") or []
+        related: list[str] = []
+        for item in related_raw:
+            if isinstance(item, dict):
+                urn = (
+                    item.get("asset")
+                    or item.get("urn")
+                    or item.get("destinationUrn")
+                )
+                if urn:
+                    related.append(str(urn))
+            elif item:
+                related.append(str(item))
+        custom = {
+            str(key): str(value)
+            for key, value in (info.get("customProperties") or {}).items()
+        }
+        content_hash = custom.get("content_hash") or sha256_text(text)
+        status_raw = info.get("status") or "PUBLISHED"
+        if isinstance(status_raw, dict):
+            status = str(status_raw.get("state") or "PUBLISHED")
+        else:
+            status = str(status_raw)
+        return PublishedDocument(
+            document_urn=document_urn,
+            title=title,
+            text=text,
+            content_hash=content_hash,
+            related_asset_urns=tuple(related),
+            custom_properties=custom,
+            status=status,
+        )
 
     def _wait_for_path(
         self, start_urn: str, end_urn: str, max_depth: int
