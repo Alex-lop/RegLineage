@@ -1,0 +1,10 @@
+{
+  "end_urn": "urn:li:mlModel:(urn:li:dataPlatform:mlflow,reglineage_probe_inference_model,PROD)",
+  "expected_failure_code": "UNKNOWN_COVERAGE",
+  "ordered_urns": [
+    "urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_events,PROD)",
+    "urn:li:mlModel:(urn:li:dataPlatform:mlflow,reglineage_probe_inference_model,PROD)"
+  ],
+  "schema_version": "1.0",
+  "start_urn": "urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_events,PROD)"
+}

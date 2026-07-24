@@ -1,0 +1,30 @@
+"""Environment-safe configuration for the deterministic spine."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    project_root: Path = PROJECT_ROOT
+    datahub_gms_url: str = "http://localhost:8080"
+    datahub_gms_token: str | None = None
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        return cls(
+            datahub_gms_url=os.getenv("DATAHUB_GMS_URL", "http://localhost:8080"),
+            datahub_gms_token=os.getenv("DATAHUB_GMS_TOKEN"),
+        )
+
+    def resolve_project_path(self, relative_path: str) -> Path:
+        candidate = (self.project_root / relative_path).resolve()
+        if not candidate.is_relative_to(self.project_root.resolve()):
+            raise ValueError(f"Path escapes project root: {relative_path}")
+        return candidate

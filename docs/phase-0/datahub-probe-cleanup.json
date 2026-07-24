@@ -1,0 +1,117 @@
+{
+  "authentication": "no-token",
+  "command": "cleanup",
+  "elapsed_seconds": 5.69,
+  "probe": "reglineage_datahub_capability_probe",
+  "results": [
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:document:reglineage_probe_approved_analysis",
+      "evidence": "Hard-delete requested for urn:li:document:reglineage_probe_approved_analysis.",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:dashboard:(looker,reglineage_probe_customer_retention)",
+      "evidence": "Hard-delete requested for urn:li:dashboard:(looker,reglineage_probe_customer_retention).",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:mlModel:(urn:li:dataPlatform:mlflow,reglineage_probe_inference_model,PROD)",
+      "evidence": "Hard-delete requested for urn:li:mlModel:(urn:li:dataPlatform:mlflow,reglineage_probe_inference_model,PROD).",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:dataJob:(urn:li:dataFlow:(airflow,reglineage_probe_retention,PROD),reglineage_probe_delete_customer_records)",
+      "evidence": "Hard-delete requested for urn:li:dataJob:(urn:li:dataFlow:(airflow,reglineage_probe_retention,PROD),reglineage_probe_delete_customer_records).",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:dataFlow:(airflow,reglineage_probe_retention,PROD)",
+      "evidence": "Hard-delete requested for urn:li:dataFlow:(airflow,reglineage_probe_retention,PROD).",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_features,PROD)",
+      "evidence": "Hard-delete requested for urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_features,PROD).",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_events,PROD)",
+      "evidence": "Hard-delete requested for urn:li:dataset:(urn:li:dataPlatform:snowflake,reglineage_probe_customer_events,PROD).",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:structuredProperty:reglineage_probe_jurisdiction",
+      "evidence": "Hard-delete requested for urn:li:structuredProperty:reglineage_probe_jurisdiction.",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:glossaryTerm:reglineage_probe_inference",
+      "evidence": "Hard-delete requested for urn:li:glossaryTerm:reglineage_probe_inference.",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:tag:reglineage_probe_synthetic",
+      "evidence": "Hard-delete requested for urn:li:tag:reglineage_probe_synthetic.",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:domain:reglineage_probe_privacy",
+      "evidence": "Hard-delete requested for urn:li:domain:reglineage_probe_privacy.",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    },
+    {
+      "blocks_mvp": false,
+      "capability": "Cleanup urn:li:corpuser:reglineage_probe_owner",
+      "evidence": "Hard-delete requested for urn:li:corpuser:reglineage_probe_owner.",
+      "fallback": "None",
+      "method": "DataHubClient.entities.delete",
+      "result": "VERIFIED_WORKING",
+      "version": "server-reported"
+    }
+  ],
+  "server": "http://localhost:8080"
+}
