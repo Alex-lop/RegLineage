@@ -1,0 +1,242 @@
+"""Additive SQLite persistence and hash-chained audit for analytics contracts."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from reglineage.canonical import canonical_data, canonical_sha256
+
+ANALYTICS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS analytics_runs (
+    analysis_id TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL,
+    payload_json TEXT NOT NULL, updated_at TEXT NOT NULL,
+    PRIMARY KEY (analysis_id, version)
+);
+CREATE TABLE IF NOT EXISTS analytics_purposes (
+    purpose_id TEXT NOT NULL, version INTEGER NOT NULL, content_hash TEXT NOT NULL,
+    payload_json TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (purpose_id, version)
+);
+CREATE TABLE IF NOT EXISTS analytics_plans (
+    plan_id TEXT NOT NULL, version INTEGER NOT NULL, plan_hash TEXT NOT NULL,
+    payload_json TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (plan_id, version)
+);
+CREATE TABLE IF NOT EXISTS analytics_manifests (
+    manifest_id TEXT NOT NULL, version INTEGER NOT NULL, manifest_hash TEXT NOT NULL,
+    payload_json TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (manifest_id, version)
+);
+CREATE TABLE IF NOT EXISTS analytics_approvals (
+    approval_id TEXT PRIMARY KEY, analysis_id TEXT NOT NULL, boundary TEXT NOT NULL,
+    bound_hash TEXT NOT NULL, payload_json TEXT NOT NULL, approved_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS analytics_audit_events (
+    event_id TEXT PRIMARY KEY, analysis_id TEXT NOT NULL, event_type TEXT NOT NULL,
+    created_at TEXT NOT NULL, previous_event_hash TEXT, event_hash TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_audit
+    ON analytics_audit_events (analysis_id, created_at, event_id);
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class AnalyticsAuditEvent:
+    event_id: str
+    analysis_id: str
+    event_type: str
+    actor: str
+    previous_state: str | None
+    new_state: str | None
+    input_hash: str | None
+    output_hash: str | None
+    detail: str | None
+    created_at: datetime
+    previous_event_hash: str | None
+    event_hash: str
+
+
+def _json(value: object) -> str:
+    return json.dumps(
+        canonical_data(value), ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    )
+
+
+class AnalyticsStore:
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(db_path))
+        self._conn.row_factory = sqlite3.Row
+        self._conn.executescript(ANALYTICS_SCHEMA)
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def save_purpose(self, purpose: object) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO analytics_purposes VALUES (?, ?, ?, ?, ?)",
+            (
+                purpose.purpose_id,
+                purpose.version,
+                purpose.purpose_hash,
+                _json(purpose),
+                canonical_data(purpose.created_at),
+            ),
+        )
+        self._conn.commit()
+
+    def save_run(self, run: object) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO analytics_runs VALUES (?, ?, ?, ?, ?)",
+            (
+                run.analysis_id,
+                run.version,
+                run.state.value,
+                _json(run),
+                canonical_data(run.updated_at),
+            ),
+        )
+        self._conn.commit()
+
+    def save_plan(self, plan: object) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO analytics_plans VALUES (?, ?, ?, ?, ?)",
+            (
+                plan.plan_id,
+                plan.version,
+                plan.plan_hash,
+                _json(plan),
+                canonical_data(plan.created_at),
+            ),
+        )
+        self._conn.commit()
+
+    def save_manifest(self, manifest: object) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO analytics_manifests VALUES (?, ?, ?, ?, ?)",
+            (
+                manifest.manifest_id,
+                manifest.version,
+                manifest.manifest_hash,
+                _json(manifest),
+                canonical_data(manifest.created_at),
+            ),
+        )
+        self._conn.commit()
+
+    def save_approval(self, approval: object) -> None:
+        self._conn.execute(
+            "INSERT INTO analytics_approvals VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                approval.approval_id,
+                approval.analysis_id,
+                approval.boundary.value,
+                approval.bound_hash,
+                _json(approval),
+                canonical_data(approval.approved_at),
+            ),
+        )
+        self._conn.commit()
+
+    def load_payload(
+        self, table: str, identity_column: str, identity: str
+    ) -> dict[str, object]:
+        allowed = {
+            ("analytics_runs", "analysis_id"),
+            ("analytics_purposes", "purpose_id"),
+            ("analytics_plans", "plan_id"),
+            ("analytics_manifests", "manifest_id"),
+            ("analytics_approvals", "approval_id"),
+        }
+        if (table, identity_column) not in allowed:
+            raise ValueError("Unsupported analytics persistence target")
+        row = self._conn.execute(
+            f"SELECT payload_json FROM {table} WHERE {identity_column} = ? "
+            "ORDER BY rowid DESC LIMIT 1",
+            (identity,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(identity)
+        return json.loads(row["payload_json"])
+
+    def _latest_hash(self, analysis_id: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT event_hash FROM analytics_audit_events "
+            "WHERE analysis_id = ? ORDER BY rowid DESC LIMIT 1",
+            (analysis_id,),
+        ).fetchone()
+        return None if row is None else str(row["event_hash"])
+
+    def append_audit(
+        self,
+        *,
+        analysis_id: str,
+        event_type: str,
+        actor: str,
+        previous_state: str | None = None,
+        new_state: str | None = None,
+        input_hash: str | None = None,
+        output_hash: str | None = None,
+        detail: str | None = None,
+        now: datetime | None = None,
+    ) -> AnalyticsAuditEvent:
+        clock = now or datetime.now(timezone.utc)
+        previous_hash = self._latest_hash(analysis_id)
+        body = {
+            "event_id": f"analytics-audit:{uuid4().hex[:12]}",
+            "analysis_id": analysis_id,
+            "event_type": event_type,
+            "actor": actor,
+            "previous_state": previous_state,
+            "new_state": new_state,
+            "input_hash": input_hash,
+            "output_hash": output_hash,
+            "detail": detail,
+            "created_at": canonical_data(clock),
+            "previous_event_hash": previous_hash,
+        }
+        event_hash = canonical_sha256(body)
+        event = AnalyticsAuditEvent(
+            event_id=body["event_id"],
+            analysis_id=analysis_id,
+            event_type=event_type,
+            actor=actor,
+            previous_state=previous_state,
+            new_state=new_state,
+            input_hash=input_hash,
+            output_hash=output_hash,
+            detail=detail,
+            created_at=clock,
+            previous_event_hash=previous_hash,
+            event_hash=event_hash,
+        )
+        self._conn.execute(
+            "INSERT INTO analytics_audit_events VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                event.event_id,
+                analysis_id,
+                event_type,
+                canonical_data(clock),
+                previous_hash,
+                event_hash,
+                _json(event),
+            ),
+        )
+        self._conn.commit()
+        return event
+
+    def list_audit(self, analysis_id: str) -> list[dict[str, object]]:
+        rows = self._conn.execute(
+            "SELECT payload_json FROM analytics_audit_events WHERE analysis_id = ? "
+            "ORDER BY rowid ASC",
+            (analysis_id,),
+        ).fetchall()
+        return [json.loads(row["payload_json"]) for row in rows]

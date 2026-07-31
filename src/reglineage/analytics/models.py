@@ -372,10 +372,16 @@ class AnalysisPlan:
             for decision in (*self.field_decisions, *self.join_decisions)
         ):
             raise ValueError("Denied or consent-blocked decisions cannot enter a plan")
-        if set(self.metadata_snapshot_hashes) != {
+        required_hashes = {
             decision.passport_snapshot_hash for decision in self.field_decisions
-        }:
-            raise ValueError("Plan metadata hashes must bind every field passport")
+        }
+        required_hashes.update(
+            value
+            for decision in self.join_decisions
+            for value in (decision.left_passport_hash, decision.right_passport_hash)
+        )
+        if set(self.metadata_snapshot_hashes) != required_hashes:
+            raise ValueError("Plan metadata hashes must bind every field and join passport")
         _aware(self.created_at, "Plan created_at")
         _aware(self.expires_at, "Plan expires_at")
         if self.expires_at <= self.created_at:

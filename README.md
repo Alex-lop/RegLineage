@@ -34,7 +34,7 @@ When a team wants to use that data — or when a privacy rule changes — organi
 
 - Which purpose is this analysis for?
 - Which data categories are involved, and are they necessary and proportionate?
-- What notice diddocker compose config --services this user receive, and is this use compatible with it?
+- What notice did this user receive, and is this use compatible with it?
 - Which permissions, restrictions, or opt-out states apply?
 - Where has information been transformed, copied, or inferred downstream?
 - What evidence supports each proposed use or impact?
@@ -95,7 +95,7 @@ Governance Write-Back to DataHub
 
 
 
-### Four enforcement decisions per field
+### Per-field enforcement decisions
 
 The Policy Gate returns one decision for every field — achieving permissive but governed data use:
 
@@ -246,10 +246,10 @@ The backend is designed and implemented incrementally.
 | ------ | ----------------------------------------------------------------------------------------------------- | -------- |
 | **1A** | Pinned CPPA evidence extraction, deterministic matching, citation validation, lineage-path validation | Complete |
 | **1B** | Deterministic retry, CLI human review, SQLite audit trail, gated Context Document publication         | Complete |
-| **2**  | Data Steward Agent with DataHub MCP asset discovery                                                   | Planned  |
-| **3**  | Deterministic Policy Gate with per-field enforcement decisions                                        | Planned  |
-| **4**  | Purpose Contract ingestion, secure analytics execution, Insight Agent                                 | Planned  |
-| **5**  | Policy Evidence Agent, Data Use Passport, full DataHub write-back                                     | Planned  |
+| **2A** | Governed analytics contracts, field/join policy gate, lifecycle, synthetic metadata                   | Complete |
+| **2B** | Approved-plan compilation and narrow DuckDB secure analytics slice                                    | Planned  |
+| **3**  | Verified DataHub field-metadata integration and governed write-back                                   | Planned  |
+| **4**  | Data Steward, Insight, and Policy Evidence agents behind deterministic gates                          | Planned  |
 
 
 
