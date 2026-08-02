@@ -36,6 +36,23 @@ CREATE TABLE IF NOT EXISTS analytics_approvals (
     approval_id TEXT PRIMARY KEY, analysis_id TEXT NOT NULL, boundary TEXT NOT NULL,
     bound_hash TEXT NOT NULL, payload_json TEXT NOT NULL, approved_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS analytics_compiled_queries (
+    query_hash TEXT PRIMARY KEY, analysis_id TEXT NOT NULL, plan_hash TEXT NOT NULL,
+    payload_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS analytics_runtime_attestations (
+    attestation_hash TEXT PRIMARY KEY, analysis_id TEXT NOT NULL,
+    plan_hash TEXT NOT NULL, query_hash TEXT NOT NULL,
+    payload_json TEXT NOT NULL, executed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS analytics_aggregate_outputs (
+    output_hash TEXT PRIMARY KEY, analysis_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS analytics_result_review_packages (
+    package_hash TEXT PRIMARY KEY, analysis_id TEXT NOT NULL,
+    manifest_hash TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS analytics_audit_events (
     event_id TEXT PRIMARY KEY, analysis_id TEXT NOT NULL, event_type TEXT NOT NULL,
     created_at TEXT NOT NULL, previous_event_hash TEXT, event_hash TEXT NOT NULL,
@@ -146,6 +163,64 @@ class AnalyticsStore:
         )
         self._conn.commit()
 
+    def save_compiled_query(
+        self, analysis_id: str, compiled_query: object, *, created_at: datetime
+    ) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO analytics_compiled_queries VALUES (?, ?, ?, ?, ?)",
+            (
+                compiled_query.query_hash,
+                analysis_id,
+                compiled_query.approved_plan_hash,
+                _json(compiled_query),
+                canonical_data(created_at),
+            ),
+        )
+        self._conn.commit()
+
+    def save_runtime_attestation(self, analysis_id: str, attestation: object) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO analytics_runtime_attestations "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                attestation.attestation_hash,
+                analysis_id,
+                attestation.approved_plan_hash,
+                attestation.compiled_query_hash,
+                _json(attestation),
+                canonical_data(attestation.executed_at),
+            ),
+        )
+        self._conn.commit()
+
+    def save_aggregate_outputs(
+        self,
+        analysis_id: str,
+        output_hash: str,
+        outputs: object,
+        *,
+        created_at: datetime,
+    ) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO analytics_aggregate_outputs VALUES (?, ?, ?, ?)",
+            (output_hash, analysis_id, _json(outputs), canonical_data(created_at)),
+        )
+        self._conn.commit()
+
+    def save_result_review_package(self, package: object) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO analytics_result_review_packages "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                package.package_hash,
+                package.analysis_id,
+                package.manifest_hash,
+                _json(package),
+                canonical_data(package.created_at),
+            ),
+        )
+        self._conn.commit()
+
     def load_payload(
         self, table: str, identity_column: str, identity: str
     ) -> dict[str, object]:
@@ -155,6 +230,10 @@ class AnalyticsStore:
             ("analytics_plans", "plan_id"),
             ("analytics_manifests", "manifest_id"),
             ("analytics_approvals", "approval_id"),
+            ("analytics_compiled_queries", "query_hash"),
+            ("analytics_runtime_attestations", "attestation_hash"),
+            ("analytics_aggregate_outputs", "output_hash"),
+            ("analytics_result_review_packages", "package_hash"),
         }
         if (table, identity_column) not in allowed:
             raise ValueError("Unsupported analytics persistence target")

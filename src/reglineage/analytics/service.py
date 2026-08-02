@@ -21,6 +21,7 @@ from reglineage.analytics.models import (
     RequestedJoin,
     UserPermissionState,
 )
+from reglineage.analytics.execution_models import CompiledQuery, RuntimeAttestation, SourceSnapshot
 from reglineage.analytics.policy import PolicyGateResult, evaluate_policy
 from reglineage.analytics.store import AnalyticsStore
 from reglineage.analytics.validation import validate_manifest
@@ -199,8 +200,25 @@ class AnalyticsWorkflowService:
         plan: AnalysisPlan,
         manifest: AnalysisManifest,
         now: datetime | None = None,
+        attestation: RuntimeAttestation | None = None,
+        compiled_query: CompiledQuery | None = None,
+        current_source_snapshots: tuple[SourceSnapshot, ...] | None = None,
     ) -> AnalyticsRun:
-        failures = validate_manifest(plan, manifest)
+        if manifest.execution_attestation_hash is not None and (
+            attestation is None
+            or compiled_query is None
+            or current_source_snapshots is None
+        ):
+            raise ValueError(
+                "Runtime-backed manifest requires query, attestation, and source evidence"
+            )
+        failures = validate_manifest(
+            plan,
+            manifest,
+            attestation=attestation,
+            compiled_query=compiled_query,
+            current_source_snapshots=current_source_snapshots,
+        )
         clock = now or datetime.now(timezone.utc)
         if failures:
             blocked = transition_run(
@@ -250,6 +268,9 @@ class AnalyticsWorkflowService:
         reviewer_id: str,
         rationale: str,
         now: datetime | None = None,
+        attestation: RuntimeAttestation | None = None,
+        compiled_query: CompiledQuery | None = None,
+        current_source_snapshots: tuple[SourceSnapshot, ...] | None = None,
     ) -> tuple[AnalyticsRun, AnalyticsApproval]:
         clock = now or datetime.now(timezone.utc)
         approval = approve_result(
@@ -259,6 +280,9 @@ class AnalyticsWorkflowService:
             reviewer_id=reviewer_id,
             rationale=rationale,
             approved_at=clock,
+            attestation=attestation,
+            compiled_query=compiled_query,
+            current_source_snapshots=current_source_snapshots,
         )
         approved = transition_run(
             run,

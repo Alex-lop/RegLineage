@@ -401,6 +401,26 @@ def evaluate_policy(
             "cohort_level_product_recommendations",
         ),
         expected_aggregate_outputs=("week_2_abandonment_cohorts",),
+        approved_grouping_dimensions=(
+            "plan_difficulty",
+            "workout_frequency_band",
+            "subscription_tier",
+            "recovery_trend_band",
+        ),
+        approved_aggregate_metrics=(
+            "cohort_size",
+            "abandonment_count",
+            "week_2_abandonment_rate",
+        ),
+        approved_output_schema=(
+            "plan_difficulty",
+            "workout_frequency_band",
+            "subscription_tier",
+            "recovery_trend_band",
+            "cohort_size",
+            "abandonment_count",
+            "week_2_abandonment_rate",
+        ),
         prohibited_outputs=purpose.prohibited_outputs,
         minimum_cohort_size=minimum_cohort_size,
         metadata_snapshot_hashes=tuple(

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from reglineage.canonical import canonical_data
 from reglineage.config import Settings
 from reglineage.datahub.publisher import InMemoryDataHubPublisher
-from reglineage.datahub.sdk_gateway import SDKDataHubGateway
 from reglineage.workflow.service import WorkflowService, default_db_path
 from reglineage.workflow.store import WorkflowStore
 
@@ -29,6 +29,8 @@ def _build_service(args: argparse.Namespace) -> WorkflowService:
         gateway = build_demo_gateway()
         publisher: object = InMemoryDataHubPublisher()
     else:
+        from reglineage.datahub.sdk_gateway import SDKDataHubGateway
+
         gateway = SDKDataHubGateway(
             settings.datahub_gms_url,
             settings.datahub_gms_token,
@@ -55,6 +57,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Use in-memory DataHub fake (unit/demo without live GMS writes)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    analytics_demo = sub.add_parser(
+        "analytics-demo",
+        help="Run the governed Phase 2B DuckDB slice through result review",
+    )
+    analytics_demo.add_argument(
+        "--tokenization-key-env",
+        default="REGLINEAGE_TOKENIZATION_KEY",
+        help="Environment variable containing a 32+ byte HMAC tokenization key",
+    )
 
     analyze = sub.add_parser("analyze", help="Create flawed draft, validate, retry, freeze")
     analyze.add_argument("--analysis-id", default=None)
@@ -89,6 +101,34 @@ def main(argv: list[str] | None = None) -> int:
     show_audit.add_argument("analysis_id")
 
     args = parser.parse_args(argv)
+    if args.command == "analytics-demo":
+        from reglineage.analytics.demo import run_analytics_demo
+
+        key = os.getenv(args.tokenization_key_env)
+        if key is None:
+            print(
+                f"Missing tokenization key environment variable: "
+                f"{args.tokenization_key_env}",
+                file=sys.stderr,
+            )
+            return 2
+        db_path = (
+            Path(args.db)
+            if args.db
+            else Path("var/reglineage_analytics_workflow.db")
+        )
+        try:
+            _print(
+                run_analytics_demo(
+                    db_path=db_path,
+                    tokenization_key=key.encode("utf-8"),
+                )
+            )
+        except Exception as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        return 0
+
     service = _build_service(args)
 
     if args.command == "analyze":

@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"/></a>
-  <img src="https://img.shields.io/badge/status-Phase%202A%20complete-brightgreen" alt="Project status"/>
+  <img src="https://img.shields.io/badge/status-Phase%202B%20complete-brightgreen" alt="Project status"/>
   <img src="https://img.shields.io/badge/platform-DataHub-0066FF" alt="Built on DataHub"/>
 </p>
 
@@ -64,10 +64,20 @@ This repo is the DataHub Hackathon entry. Implementation is incremental:
 |---|---|---|
 | 1A–1B | Regulatory corpus, deterministic matching, citation validation, human review, publication gate | Complete |
 | 2A | Analytics contracts, field/join policy gate, synthetic metadata | Complete |
-| 2B | Approved-plan compilation, DuckDB secure analytics | Planned |
-| 3–4 | DataHub write-back, Data Steward / Insight / Evidence agents | Planned |
+| 2B | Restricted compilation, HMAC linkage, DuckDB execution, runtime attestation, suppression | Complete |
+| 2C | Governed DataHub analytics publication and agent-facing discovery | Planned |
+| 3–4 | Data Steward / Insight / Evidence agents | Planned |
 
 The current validation scenario uses the **California Delete Act** (DROP regulations, §§ 7612–7614) with three synthetic policies and thirteen expected findings. See [`evaluation/README.md`](evaluation/README.md) for details.
+
+Run the governed analytics demonstration with an injected 32+ byte tokenization key:
+
+```shell
+REGLINEAGE_TOKENIZATION_KEY="replace-with-a-secure-demo-key-of-32-bytes" \
+  uv run python -m reglineage --db var/phase2b-demo.db analytics-demo
+```
+
+The demo stops at `RESULT_AWAITING_REVIEW`; it does not approve or publish the result.
 
 ---
 

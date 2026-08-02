@@ -71,7 +71,10 @@ def build_purpose_contract(**overrides: object) -> PurposeContract:
             "medical diagnosis",
             "individual health conclusion",
             "named-user ranking",
+            "individual intervention target",
             "advertising audience",
+            "insurance recommendation",
+            "employment recommendation",
         ),
         "requested_by": "Product Analytics",
         "required_reviewers": ("urn:li:corpuser:reglineage_probe_privacy_owner",),
@@ -180,27 +183,26 @@ def _passport(
 
 def build_passports() -> tuple[DataUsePassport, ...]:
     privacy = ("urn:li:corpuser:reglineage_probe_privacy_owner",)
-    profile_join_targets = tuple(
-        f"{urn}#customer_id"
+    profile_email_targets = tuple(
+        f"{urn}#email"
         for urn in (
             WORKOUT_SESSIONS_URN,
             SUBSCRIPTION_EVENTS_URN,
             BIOMETRIC_SUMMARIES_URN,
         )
     )
-    analytics = (PermissionCategory.ANALYTICS_USE,)
     sensitive = (
         PermissionCategory.ANALYTICS_USE,
         PermissionCategory.SENSITIVE_DATA_USE,
     )
     return (
-        _passport(CUSTOMER_PROFILES_URN, "customer_id", "identifier",
-                  ("pseudonymous_identifier", "join_key"),
-                  (ProcessingMode.ALLOW_TOKENIZED,),
-                  join_targets=profile_join_targets),
         _passport(CUSTOMER_PROFILES_URN, "email", "identifier",
                   ("direct_identifier", "identity_resolution_only"),
-                  (ProcessingMode.ALLOW_TOKENIZED,), reviewers=privacy),
+                  (ProcessingMode.ALLOW_TOKENIZED,), reviewers=privacy,
+                  join_targets=profile_email_targets),
+        _passport(CUSTOMER_PROFILES_URN, "customer_id", "identifier",
+                  ("pseudonymous_identifier", "join_key"),
+                  (ProcessingMode.ALLOW_TOKENIZED,)),
         _passport(CUSTOMER_PROFILES_URN, "age", "demographics",
                   ("demographic",), (ProcessingMode.ALLOW_DERIVED,),
                   permissions=(PermissionCategory.ANALYTICS_USE,
@@ -219,6 +221,10 @@ def build_passports() -> tuple[DataUsePassport, ...]:
                   ("pseudonymous_identifier", "join_key"),
                   (ProcessingMode.ALLOW_TOKENIZED,),
                   join_targets=(f"{CUSTOMER_PROFILES_URN}#customer_id",)),
+        _passport(WORKOUT_SESSIONS_URN, "email", "identifier",
+                  ("direct_identifier", "identity_resolution_only", "join_key"),
+                  (ProcessingMode.ALLOW_TOKENIZED,), reviewers=privacy,
+                  join_targets=(f"{CUSTOMER_PROFILES_URN}#email",)),
         _passport(WORKOUT_SESSIONS_URN, "week_number", "product_usage",
                   ("behavioral",), (ProcessingMode.ALLOW_AGGREGATED,)),
         _passport(WORKOUT_SESSIONS_URN, "workout_frequency", "product_usage",
@@ -229,6 +235,10 @@ def build_passports() -> tuple[DataUsePassport, ...]:
                   ("pseudonymous_identifier", "join_key"),
                   (ProcessingMode.ALLOW_TOKENIZED,),
                   join_targets=(f"{CUSTOMER_PROFILES_URN}#customer_id",)),
+        _passport(SUBSCRIPTION_EVENTS_URN, "email", "identifier",
+                  ("direct_identifier", "identity_resolution_only", "join_key"),
+                  (ProcessingMode.ALLOW_TOKENIZED,), reviewers=privacy,
+                  join_targets=(f"{CUSTOMER_PROFILES_URN}#email",)),
         _passport(SUBSCRIPTION_EVENTS_URN, "subscription_tier", "subscription",
                   ("commercial_attribute",), (ProcessingMode.ALLOW_AGGREGATED,)),
         _passport(SUBSCRIPTION_EVENTS_URN, "plan_abandoned", "subscription",
@@ -238,6 +248,14 @@ def build_passports() -> tuple[DataUsePassport, ...]:
                   ("pseudonymous_identifier", "join_key"),
                   (ProcessingMode.ALLOW_TOKENIZED,),
                   join_targets=(f"{CUSTOMER_PROFILES_URN}#customer_id",)),
+        _passport(BIOMETRIC_SUMMARIES_URN, "email", "identifier",
+                  ("direct_identifier", "identity_resolution_only", "join_key"),
+                  (ProcessingMode.ALLOW_TOKENIZED,), reviewers=privacy,
+                  join_targets=(f"{CUSTOMER_PROFILES_URN}#email",)),
+        _passport(BIOMETRIC_SUMMARIES_URN, "baseline_resting_heart_rate",
+                  "biometric", ("biometric", "health_like"),
+                  (ProcessingMode.ALLOW_SECURE_COMPUTE_ONLY,),
+                  permissions=sensitive, reviewers=privacy),
         _passport(BIOMETRIC_SUMMARIES_URN, "resting_heart_rate", "biometric",
                   ("biometric", "health_like"),
                   (ProcessingMode.ALLOW_SECURE_COMPUTE_ONLY,),
@@ -245,6 +263,9 @@ def build_passports() -> tuple[DataUsePassport, ...]:
         _passport(BIOMETRIC_SUMMARIES_URN, "resting_heart_rate_trend", "biometric",
                   ("biometric", "derived"), (ProcessingMode.ALLOW_DERIVED,),
                   permissions=sensitive, reviewers=privacy),
+        _passport(BIOMETRIC_SUMMARIES_URN, "sensitive_permission", "biometric",
+                  ("permission_signal",),
+                  (ProcessingMode.ALLOW_SECURE_COMPUTE_ONLY,)),
     )
 
 
@@ -254,17 +275,25 @@ def build_metadata_gateway() -> InMemoryAnalyticsMetadataGateway:
 
 def build_requested_fields() -> tuple[RequestedField, ...]:
     return (
-        RequestedField(CUSTOMER_PROFILES_URN, "customer_id", "tokenize"),
         RequestedField(CUSTOMER_PROFILES_URN, "email", "tokenize"),
         RequestedField(CUSTOMER_PROFILES_URN, "age", "age_band"),
+        RequestedField(CUSTOMER_PROFILES_URN, "device_type"),
+        RequestedField(CUSTOMER_PROFILES_URN, "time_zone", "time_zone_region"),
+        RequestedField(WORKOUT_SESSIONS_URN, "email", "tokenize"),
         RequestedField(WORKOUT_SESSIONS_URN, "week_number"),
-        RequestedField(WORKOUT_SESSIONS_URN, "workout_frequency"),
+        RequestedField(WORKOUT_SESSIONS_URN, "workout_frequency",
+                       "workout_frequency_band"),
         RequestedField(WORKOUT_SESSIONS_URN, "plan_difficulty"),
+        RequestedField(SUBSCRIPTION_EVENTS_URN, "email", "tokenize"),
         RequestedField(SUBSCRIPTION_EVENTS_URN, "subscription_tier"),
         RequestedField(SUBSCRIPTION_EVENTS_URN, "plan_abandoned"),
+        RequestedField(BIOMETRIC_SUMMARIES_URN, "email", "tokenize"),
+        RequestedField(BIOMETRIC_SUMMARIES_URN,
+                       "baseline_resting_heart_rate"),
         RequestedField(BIOMETRIC_SUMMARIES_URN, "resting_heart_rate"),
         RequestedField(BIOMETRIC_SUMMARIES_URN, "resting_heart_rate_trend",
                        "trend_band"),
+        RequestedField(BIOMETRIC_SUMMARIES_URN, "sensitive_permission"),
     )
 
 
@@ -274,8 +303,8 @@ def build_requested_joins() -> tuple[RequestedJoin, ...]:
             name,
             CUSTOMER_PROFILES_URN,
             right,
-            "customer_id",
-            "customer_id",
+            "email",
+            "email",
             "ONE_TO_MANY",
             True,
         )

@@ -7,7 +7,7 @@ models.  Every record that crosses an approval boundary carries a canonical hash
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, fields
+from dataclasses import MISSING, dataclass, fields
 from datetime import datetime
 from enum import StrEnum
 
@@ -353,6 +353,9 @@ class AnalysisPlan:
     secure_compute_only_inputs: tuple[str, ...]
     model_visible_outputs: tuple[str, ...]
     expected_aggregate_outputs: tuple[str, ...]
+    approved_grouping_dimensions: tuple[str, ...]
+    approved_aggregate_metrics: tuple[str, ...]
+    approved_output_schema: tuple[str, ...]
     prohibited_outputs: tuple[str, ...]
     minimum_cohort_size: int
     metadata_snapshot_hashes: tuple[str, ...]
@@ -366,6 +369,12 @@ class AnalysisPlan:
             raise ValueError("Plan version and minimum cohort size must be valid")
         if not self.approved_datasets or not self.field_decisions:
             raise ValueError("Plan requires approved datasets and fields")
+        if not (
+            self.approved_grouping_dimensions
+            and self.approved_aggregate_metrics
+            and self.approved_output_schema
+        ):
+            raise ValueError("Plan requires an explicit aggregate output contract")
         if any(
             decision.mode
             in {ProcessingMode.DENY, ProcessingMode.REQUIRE_CONSENT}
@@ -426,6 +435,14 @@ class AnalysisManifest:
     created_at: datetime
     expires_at: datetime
     manifest_hash: str
+    source_snapshot_hashes: tuple[str, ...] = ()
+    execution_attestation_hash: str | None = None
+    aggregate_output_schema: tuple[str, ...] = ()
+    aggregate_output_hash: str | None = None
+    permission_filter_summary: tuple[str, ...] = ()
+    expected_dataflow_urn: str | None = None
+    expected_datajob_urn: str | None = None
+    output_asset_urn: str | None = None
 
     def __post_init__(self) -> None:
         if self.version < 1 or not self.runtime_identifier.strip():
@@ -438,6 +455,12 @@ class AnalysisManifest:
         ):
             if not _SHA256.fullmatch(getattr(self, name)):
                 raise ValueError(f"{name} must be SHA-256 hex")
+        for name in ("execution_attestation_hash", "aggregate_output_hash"):
+            value = getattr(self, name)
+            if value is not None and not _SHA256.fullmatch(value):
+                raise ValueError(f"{name} must be SHA-256 hex when present")
+        if any(not _SHA256.fullmatch(value) for value in self.source_snapshot_hashes):
+            raise ValueError("Source snapshot hashes must be SHA-256 hex")
         _aware(self.created_at, "Manifest created_at")
         _aware(self.expires_at, "Manifest expires_at")
         if self.expires_at <= self.created_at:
@@ -498,5 +521,13 @@ def with_canonical_hash(cls: type, /, **values: object):
     hash_field = hash_fields.get(cls)
     if hash_field is None:
         raise TypeError(f"No canonical hash constructor registered for {cls.__name__}")
-    digest = canonical_sha256(values)
-    return cls(**values, **{hash_field: digest})
+    complete = dict(values)
+    for field in fields(cls):
+        if field.name == hash_field or field.name in complete:
+            continue
+        if field.default is not MISSING:
+            complete[field.name] = field.default
+        elif field.default_factory is not MISSING:
+            complete[field.name] = field.default_factory()
+    digest = canonical_sha256(complete)
+    return cls(**complete, **{hash_field: digest})

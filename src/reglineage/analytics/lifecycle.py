@@ -17,6 +17,7 @@ from reglineage.analytics.models import (
     UserPermissionState,
     with_canonical_hash,
 )
+from reglineage.analytics.execution_models import CompiledQuery, RuntimeAttestation, SourceSnapshot
 from reglineage.analytics.validation import validate_manifest
 
 
@@ -35,11 +36,16 @@ ALLOWED_ANALYTICS_TRANSITIONS: dict[AnalyticsState, frozenset[AnalyticsState]] =
         {
             AnalyticsState.PLAN_APPROVED,
             AnalyticsState.PLAN_REJECTED,
+            AnalyticsState.EXECUTION_BLOCKED,
             AnalyticsState.ESCALATED,
         }
     ),
     AnalyticsState.PLAN_APPROVED: frozenset(
-        {AnalyticsState.READY_FOR_EXECUTION, AnalyticsState.APPROVAL_INVALIDATED}
+        {
+            AnalyticsState.READY_FOR_EXECUTION,
+            AnalyticsState.EXECUTION_BLOCKED,
+            AnalyticsState.APPROVAL_INVALIDATED,
+        }
     ),
     AnalyticsState.READY_FOR_EXECUTION: frozenset(
         {
@@ -162,8 +168,25 @@ def approve_result(
     reviewer_id: str,
     rationale: str,
     approved_at: datetime | None = None,
+    attestation: RuntimeAttestation | None = None,
+    compiled_query: CompiledQuery | None = None,
+    current_source_snapshots: tuple[SourceSnapshot, ...] | None = None,
 ) -> AnalyticsApproval:
-    failures = validate_manifest(plan, manifest)
+    if manifest.execution_attestation_hash is not None and (
+        attestation is None
+        or compiled_query is None
+        or current_source_snapshots is None
+    ):
+        raise ValueError(
+            "Runtime-backed result approval requires query, attestation, and source evidence"
+        )
+    failures = validate_manifest(
+        plan,
+        manifest,
+        attestation=attestation,
+        compiled_query=compiled_query,
+        current_source_snapshots=current_source_snapshots,
+    )
     if failures:
         raise ValueError(f"Manifest is outside approved plan: {', '.join(failures)}")
     if reviewer_id not in plan.required_reviewers:
