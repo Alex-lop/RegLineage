@@ -8,8 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"/></a>
-  <img src="https://img.shields.io/badge/status-Phase%202B%20complete-brightgreen" alt="Project status"/>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-apache2.0-blue.svg" alt="License"/></a>
   <img src="https://img.shields.io/badge/platform-DataHub-0066FF" alt="Built on DataHub"/>
 </p>
 
