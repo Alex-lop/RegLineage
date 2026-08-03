@@ -1,4 +1,4 @@
-"""CLI human-review and publication commands for Phase 1B."""
+"""CLI commands for regulatory review and governed analytics publication."""
 
 from __future__ import annotations
 
@@ -43,8 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="reglineage",
         description=(
-            "RegLineage Phase 1B CLI. Technical potential-impact review only. "
-            "Not legal advice."
+            "RegLineage deterministic governance CLI. Technical review and "
+            "synthetic analytics only. Not legal advice."
         ),
     )
     parser.add_argument(
@@ -67,6 +67,45 @@ def main(argv: list[str] | None = None) -> int:
         default="REGLINEAGE_TOKENIZATION_KEY",
         help="Environment variable containing a 32+ byte HMAC tokenization key",
     )
+
+    sub.add_parser(
+        "analytics-seed-datahub",
+        help="Idempotently seed and verify live Phase 2C field governance",
+    )
+    analytics_live = sub.add_parser(
+        "analytics-run-live",
+        help="Run from live DataHub governance through RESULT_AWAITING_REVIEW",
+    )
+    analytics_live.add_argument(
+        "--tokenization-key-env", default="REGLINEAGE_TOKENIZATION_KEY"
+    )
+    analytics_live.add_argument(
+        "--plan-reviewer",
+        default="urn:li:corpuser:reglineage_probe_privacy_owner",
+    )
+    analytics_live.add_argument(
+        "--plan-rationale",
+        default="Explicit Phase 2C demo plan approval for controlled execution.",
+    )
+    approve_analytics = sub.add_parser(
+        "analytics-approve-result",
+        help="Approve a final manifest-bound analytics result",
+    )
+    approve_analytics.add_argument("analysis_id")
+    approve_analytics.add_argument("--reviewer", required=True)
+    approve_analytics.add_argument("--rationale", required=True)
+    publish_analytics = sub.add_parser(
+        "analytics-publish",
+        help="Publish and verify an approved analytics graph and Context Document",
+    )
+    publish_analytics.add_argument("analysis_id")
+    publish_analytics.add_argument("--requested-by", required=True)
+    publish_analytics.add_argument("--idempotency-key", required=True)
+    show_analytics_publication = sub.add_parser(
+        "analytics-show-publication",
+        help="Show the persisted analytics publication request and receipt",
+    )
+    show_analytics_publication.add_argument("analysis_id")
 
     analyze = sub.add_parser("analyze", help="Create flawed draft, validate, retry, freeze")
     analyze.add_argument("--analysis-id", default=None)
@@ -101,6 +140,21 @@ def main(argv: list[str] | None = None) -> int:
     show_audit.add_argument("analysis_id")
 
     args = parser.parse_args(argv)
+    if args.command == "analytics-seed-datahub":
+        settings = Settings.from_env()
+        try:
+            from reglineage.datahub.analytics_seed import SDKAnalyticsDataHubSeeder
+
+            _print(
+                SDKAnalyticsDataHubSeeder(
+                    settings.datahub_gms_url, settings.datahub_gms_token
+                ).seed()
+            )
+        except Exception as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        return 0
+
     if args.command == "analytics-demo":
         from reglineage.analytics.demo import run_analytics_demo
 
@@ -124,6 +178,73 @@ def main(argv: list[str] | None = None) -> int:
                     tokenization_key=key.encode("utf-8"),
                 )
             )
+        except Exception as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        return 0
+
+    if args.command == "analytics-run-live":
+        key = os.getenv(args.tokenization_key_env)
+        if key is None:
+            print(
+                f"Missing tokenization key environment variable: {args.tokenization_key_env}",
+                file=sys.stderr,
+            )
+            return 2
+        settings = Settings.from_env()
+        db_path = (
+            Path(args.db)
+            if args.db
+            else Path("var/reglineage_analytics_workflow.db")
+        )
+        try:
+            _print(
+                _run_analytics_live(
+                    db_path=db_path,
+                    tokenization_key=key.encode("utf-8"),
+                    server=settings.datahub_gms_url,
+                    token=settings.datahub_gms_token,
+                    plan_reviewer=args.plan_reviewer,
+                    plan_rationale=args.plan_rationale,
+                )
+            )
+        except Exception as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        return 0
+
+    if args.command in {
+        "analytics-approve-result",
+        "analytics-publish",
+        "analytics-show-publication",
+    }:
+        db_path = (
+            Path(args.db)
+            if args.db
+            else Path("var/reglineage_analytics_workflow.db")
+        )
+        try:
+            if args.command == "analytics-approve-result":
+                _print(
+                    _approve_analytics_result(
+                        db_path,
+                        args.analysis_id,
+                        reviewer=args.reviewer,
+                        rationale=args.rationale,
+                    )
+                )
+            elif args.command == "analytics-publish":
+                _print(
+                    _publish_analytics_result(
+                        db_path,
+                        args.analysis_id,
+                        requested_by=args.requested_by,
+                        idempotency_key=args.idempotency_key,
+                        in_memory=args.in_memory_publisher,
+                    )
+                )
+            else:
+                _print(_show_analytics_publication(db_path, args.analysis_id))
         except Exception as exc:
             print(str(exc), file=sys.stderr)
             return 2
@@ -216,6 +337,285 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     parser.error(f"Unknown command: {args.command}")
     return 2
+
+
+def _analytics_artifacts(store: object, analysis_id: str) -> dict[str, object]:
+    from reglineage.analytics.execution_models import (
+        CompiledQuery,
+        ResultReviewPackage,
+        RuntimeAttestation,
+    )
+    from reglineage.analytics.models import (
+        AnalysisManifest,
+        AnalysisPlan,
+        AnalyticsApproval,
+        AnalyticsRun,
+        PurposeContract,
+        UserPermissionState,
+    )
+    from reglineage.analytics.serialization import from_canonical
+
+    purpose_id = analysis_id.removeprefix("analytics:")
+    run_data = store.latest_for_analysis("analytics_runs", analysis_id)
+    run = from_canonical(AnalyticsRun, run_data)
+    purpose = from_canonical(
+        PurposeContract,
+        store.load_payload("analytics_purposes", "purpose_id", purpose_id),
+    )
+    plan = from_canonical(
+        AnalysisPlan,
+        store.load_payload(
+            "analytics_plans", "plan_id", f"plan:{purpose_id}:v{run.version}"
+        ),
+    )
+    manifest = from_canonical(
+        AnalysisManifest,
+        store.load_payload(
+            "analytics_manifests", "manifest_id", f"manifest:{analysis_id}"
+        ),
+    )
+    permission = from_canonical(
+        UserPermissionState,
+        store.latest_for_analysis("analytics_permission_states", analysis_id),
+    )
+    compiled = from_canonical(
+        CompiledQuery,
+        store.latest_for_analysis("analytics_compiled_queries", analysis_id),
+    )
+    attestation = from_canonical(
+        RuntimeAttestation,
+        store.latest_for_analysis("analytics_runtime_attestations", analysis_id),
+    )
+    package = from_canonical(
+        ResultReviewPackage,
+        store.latest_for_analysis("analytics_result_review_packages", analysis_id),
+    )
+    values: dict[str, object] = {
+        "run": run,
+        "purpose": purpose,
+        "plan": plan,
+        "manifest": manifest,
+        "permission": permission,
+        "compiled": compiled,
+        "attestation": attestation,
+        "package": package,
+    }
+    try:
+        values["result_approval"] = from_canonical(
+            AnalyticsApproval,
+            store.latest_for_analysis(
+                "analytics_approvals", analysis_id, boundary="RESULT"
+            ),
+        )
+    except KeyError:
+        pass
+    return values
+
+
+def _metadata_hashes(gateway: object) -> tuple[str, ...]:
+    from reglineage.analytics.fixtures import (
+        build_requested_fields,
+        build_requested_joins,
+    )
+
+    identities = {
+        (item.asset_urn, item.field_path) for item in build_requested_fields()
+    }
+    for join in build_requested_joins():
+        identities.add((join.left_asset_urn, join.left_key))
+        identities.add((join.right_asset_urn, join.right_key))
+    passports = [gateway.get_field_passport(*identity) for identity in identities]
+    if any(item is None for item in passports):
+        raise RuntimeError("Live DataHub field governance is incomplete")
+    return tuple(sorted({item.metadata_snapshot_hash for item in passports}))
+
+
+def _run_analytics_live(
+    *,
+    db_path: Path,
+    tokenization_key: bytes,
+    server: str,
+    token: str | None,
+    plan_reviewer: str,
+    plan_rationale: str,
+) -> dict[str, object]:
+    from datetime import datetime, timezone
+
+    from reglineage.analytics.duckdb_engine import DuckDBAnalyticsEngine
+    from reglineage.analytics.execution_service import GovernedExecutionService
+    from reglineage.analytics.fixtures import (
+        build_permission_state,
+        build_purpose_contract,
+        build_requested_fields,
+        build_requested_joins,
+    )
+    from reglineage.analytics.service import AnalyticsWorkflowService
+    from reglineage.analytics.store import AnalyticsStore
+    from reglineage.analytics.synthetic_data import (
+        build_synthetic_sources,
+        source_snapshots,
+    )
+    from reglineage.datahub.analytics_gateway import SDKAnalyticsMetadataGateway
+
+    clock = datetime.now(timezone.utc)
+    purpose = build_purpose_contract()
+    permission = build_permission_state()
+    metadata = SDKAnalyticsMetadataGateway(server, token)
+    sources = build_synthetic_sources()
+    store = AnalyticsStore(db_path)
+    try:
+        workflow = AnalyticsWorkflowService(store)
+        run = workflow.create(purpose, now=clock)
+        run, gate = workflow.evaluate(
+            run,
+            purpose=purpose,
+            permission_state=permission,
+            requested_fields=build_requested_fields(),
+            requested_joins=build_requested_joins(),
+            metadata=metadata,
+            now=clock,
+        )
+        if gate.plan is None:
+            raise RuntimeError(
+                "Live DataHub governance rejected the plan: "
+                + ",".join(item.code.value for item in gate.rejections)
+            )
+        run, approval = workflow.approve_plan(
+            run,
+            gate.plan,
+            reviewer_id=plan_reviewer,
+            rationale=plan_rationale,
+            now=clock,
+        )
+        run, manifest, result, package = GovernedExecutionService(
+            store, DuckDBAnalyticsEngine()
+        ).execute(
+            run,
+            plan=gate.plan,
+            purpose=purpose,
+            permission_state=permission,
+            current_metadata_hashes=_metadata_hashes(metadata),
+            plan_approval=approval,
+            sources=sources,
+            tokenization_key=tokenization_key,
+            approved_source_snapshots=source_snapshots(sources),
+            now=clock,
+        )
+        return {
+            "analysis_id": run.analysis_id,
+            "state": run.state.value,
+            "metadata_capability": metadata.capabilities().field_property_mode,
+            "plan_hash": gate.plan.plan_hash,
+            "manifest_hash": manifest.manifest_hash,
+            "attestation_hash": result.attestation.attestation_hash,
+            "review_package_hash": package.package_hash,
+            "next_action": (
+                "Run analytics-approve-result with an explicit reviewer and rationale."
+            ),
+        }
+    finally:
+        store.close()
+
+
+def _approve_analytics_result(
+    db_path: Path,
+    analysis_id: str,
+    *,
+    reviewer: str,
+    rationale: str,
+) -> dict[str, object]:
+    from reglineage.analytics.service import AnalyticsWorkflowService
+    from reglineage.analytics.store import AnalyticsStore
+
+    store = AnalyticsStore(db_path)
+    try:
+        item = _analytics_artifacts(store, analysis_id)
+        run, approval = AnalyticsWorkflowService(store).approve_result(
+            item["run"],
+            plan=item["plan"],
+            manifest=item["manifest"],
+            reviewer_id=reviewer,
+            rationale=rationale,
+            attestation=item["attestation"],
+            compiled_query=item["compiled"],
+            current_source_snapshots=item["attestation"].source_snapshots,
+        )
+        return {
+            "analysis_id": analysis_id,
+            "state": run.state.value,
+            "manifest_hash": item["manifest"].manifest_hash,
+            "result_approval_hash": approval.approval_hash,
+        }
+    finally:
+        store.close()
+
+
+def _publish_analytics_result(
+    db_path: Path,
+    analysis_id: str,
+    *,
+    requested_by: str,
+    idempotency_key: str,
+    in_memory: bool,
+) -> dict[str, object]:
+    from reglineage.analytics.fixtures import build_metadata_gateway
+    from reglineage.analytics.publication_service import AnalyticsPublicationService
+    from reglineage.analytics.store import AnalyticsStore
+    from reglineage.config import Settings
+    from reglineage.datahub.analytics_gateway import SDKAnalyticsMetadataGateway
+    from reglineage.datahub.analytics_publisher import (
+        InMemoryAnalyticsPublisher,
+        SDKAnalyticsPublisher,
+    )
+
+    settings = Settings.from_env()
+    store = AnalyticsStore(db_path)
+    try:
+        item = _analytics_artifacts(store, analysis_id)
+        if "result_approval" not in item:
+            raise PermissionError("Analytics result has no explicit result approval")
+        if in_memory:
+            metadata = build_metadata_gateway()
+            publisher = InMemoryAnalyticsPublisher()
+        else:
+            metadata = SDKAnalyticsMetadataGateway(
+                settings.datahub_gms_url, settings.datahub_gms_token
+            )
+            publisher = SDKAnalyticsPublisher(
+                settings.datahub_gms_url, settings.datahub_gms_token
+            )
+        run, receipt = AnalyticsPublicationService(store, publisher).publish(
+            item["run"],
+            purpose=item["purpose"],
+            plan=item["plan"],
+            manifest=item["manifest"],
+            attestation=item["attestation"],
+            compiled_query=item["compiled"],
+            review_package=item["package"],
+            result_approval=item["result_approval"],
+            permission_state=item["permission"],
+            current_metadata_hashes=_metadata_hashes(metadata),
+            requested_by=requested_by,
+            idempotency_key=idempotency_key,
+        )
+        return {
+            "analysis_id": analysis_id,
+            "state": run.state.value,
+            "receipt": receipt,
+        }
+    finally:
+        store.close()
+
+
+def _show_analytics_publication(db_path: Path, analysis_id: str) -> dict[str, object]:
+    from reglineage.analytics.store import AnalyticsStore
+
+    store = AnalyticsStore(db_path)
+    try:
+        request, receipt = store.latest_publication(analysis_id)
+        return {"request": request, "receipt": receipt}
+    finally:
+        store.close()
 
 
 if __name__ == "__main__":

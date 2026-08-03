@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS analytics_purposes (
     payload_json TEXT NOT NULL, created_at TEXT NOT NULL,
     PRIMARY KEY (purpose_id, version)
 );
+CREATE TABLE IF NOT EXISTS analytics_permission_states (
+    permission_hash TEXT PRIMARY KEY, analysis_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL, observed_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS analytics_plans (
     plan_id TEXT NOT NULL, version INTEGER NOT NULL, plan_hash TEXT NOT NULL,
     payload_json TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -53,6 +57,20 @@ CREATE TABLE IF NOT EXISTS analytics_result_review_packages (
     package_hash TEXT PRIMARY KEY, analysis_id TEXT NOT NULL,
     manifest_hash TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS analytics_publication_requests (
+    request_hash TEXT PRIMARY KEY, analysis_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL, payload_hash TEXT NOT NULL,
+    payload_json TEXT NOT NULL, requested_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_publication_idempotency
+    ON analytics_publication_requests (idempotency_key);
+CREATE TABLE IF NOT EXISTS analytics_publication_receipts (
+    receipt_hash TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
+    analysis_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,
+    payload_json TEXT NOT NULL, published_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_publication_receipt_analysis
+    ON analytics_publication_receipts (analysis_id, published_at);
 CREATE TABLE IF NOT EXISTS analytics_audit_events (
     event_id TEXT PRIMARY KEY, analysis_id TEXT NOT NULL, event_type TEXT NOT NULL,
     created_at TEXT NOT NULL, previous_event_hash TEXT, event_hash TEXT NOT NULL,
@@ -119,6 +137,18 @@ class AnalyticsStore:
                 run.state.value,
                 _json(run),
                 canonical_data(run.updated_at),
+            ),
+        )
+        self._conn.commit()
+
+    def save_permission_state(self, analysis_id: str, permission_state: object) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO analytics_permission_states VALUES (?, ?, ?, ?)",
+            (
+                permission_state.permission_hash,
+                analysis_id,
+                _json(permission_state),
+                canonical_data(permission_state.observed_at),
             ),
         )
         self._conn.commit()
@@ -221,12 +251,119 @@ class AnalyticsStore:
         )
         self._conn.commit()
 
+    def save_publication_request(self, request: object) -> None:
+        self._conn.execute(
+            "INSERT OR IGNORE INTO analytics_publication_requests "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                request.request_hash,
+                request.analysis_id,
+                request.idempotency_key,
+                request.payload_hash,
+                _json(request),
+                canonical_data(request.requested_at),
+            ),
+        )
+        self._conn.commit()
+
+    def save_publication_receipt(
+        self,
+        analysis_id: str,
+        idempotency_key: str,
+        receipt: object,
+    ) -> None:
+        self._conn.execute(
+            "INSERT OR IGNORE INTO analytics_publication_receipts "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                receipt.receipt_hash,
+                receipt.request_hash,
+                analysis_id,
+                idempotency_key,
+                _json(receipt),
+                canonical_data(receipt.published_at),
+            ),
+        )
+        self._conn.commit()
+
+    def publication_by_idempotency(
+        self, idempotency_key: str
+    ) -> tuple[dict[str, object], dict[str, object] | None] | None:
+        request = self._conn.execute(
+            "SELECT request_hash, payload_json FROM analytics_publication_requests "
+            "WHERE idempotency_key = ? ORDER BY rowid DESC LIMIT 1",
+            (idempotency_key,),
+        ).fetchone()
+        if request is None:
+            return None
+        receipt = self._conn.execute(
+            "SELECT payload_json FROM analytics_publication_receipts "
+            "WHERE request_hash = ? ORDER BY rowid DESC LIMIT 1",
+            (request["request_hash"],),
+        ).fetchone()
+        return (
+            json.loads(request["payload_json"]),
+            None if receipt is None else json.loads(receipt["payload_json"]),
+        )
+
+    def latest_publication(
+        self, analysis_id: str
+    ) -> tuple[dict[str, object], dict[str, object] | None]:
+        request = self._conn.execute(
+            "SELECT request_hash, payload_json FROM analytics_publication_requests "
+            "WHERE analysis_id = ? ORDER BY rowid DESC LIMIT 1",
+            (analysis_id,),
+        ).fetchone()
+        if request is None:
+            raise KeyError(analysis_id)
+        receipt = self._conn.execute(
+            "SELECT payload_json FROM analytics_publication_receipts "
+            "WHERE request_hash = ? ORDER BY rowid DESC LIMIT 1",
+            (request["request_hash"],),
+        ).fetchone()
+        return (
+            json.loads(request["payload_json"]),
+            None if receipt is None else json.loads(receipt["payload_json"]),
+        )
+
+    def latest_for_analysis(
+        self,
+        table: str,
+        analysis_id: str,
+        *,
+        boundary: str | None = None,
+    ) -> dict[str, object]:
+        allowed = {
+            "analytics_runs",
+            "analytics_approvals",
+            "analytics_compiled_queries",
+            "analytics_runtime_attestations",
+            "analytics_result_review_packages",
+            "analytics_aggregate_outputs",
+            "analytics_permission_states",
+        }
+        if table not in allowed:
+            raise ValueError("Unsupported analytics lookup")
+        sql = f"SELECT payload_json FROM {table} WHERE analysis_id = ?"
+        params: list[object] = [analysis_id]
+        if boundary is not None:
+            if table != "analytics_approvals":
+                raise ValueError("Boundary is supported only for approvals")
+            sql += " AND boundary = ?"
+            params.append(boundary)
+        sql += " ORDER BY rowid DESC LIMIT 1"
+        row = self._conn.execute(sql, params).fetchone()
+        if row is None:
+            raise KeyError(f"{table}:{analysis_id}")
+        return json.loads(row["payload_json"])
+
     def load_payload(
         self, table: str, identity_column: str, identity: str
     ) -> dict[str, object]:
         allowed = {
             ("analytics_runs", "analysis_id"),
             ("analytics_purposes", "purpose_id"),
+            ("analytics_permission_states", "permission_hash"),
             ("analytics_plans", "plan_id"),
             ("analytics_manifests", "manifest_id"),
             ("analytics_approvals", "approval_id"),
@@ -234,6 +371,8 @@ class AnalyticsStore:
             ("analytics_runtime_attestations", "attestation_hash"),
             ("analytics_aggregate_outputs", "output_hash"),
             ("analytics_result_review_packages", "package_hash"),
+            ("analytics_publication_requests", "request_hash"),
+            ("analytics_publication_receipts", "receipt_hash"),
         }
         if (table, identity_column) not in allowed:
             raise ValueError("Unsupported analytics persistence target")

@@ -72,6 +72,7 @@ class AnalyticsWorkflowService:
         now: datetime | None = None,
     ) -> tuple[AnalyticsRun, PolicyGateResult]:
         clock = now or datetime.now(timezone.utc)
+        self.store.save_permission_state(run.analysis_id, permission_state)
         result = evaluate_policy(
             purpose=purpose,
             permission_state=permission_state,

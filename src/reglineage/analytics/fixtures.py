@@ -156,6 +156,17 @@ def _passport(
     join_targets: tuple[str, ...] = (),
     quality: float = 0.95,
 ) -> DataUsePassport:
+    native_types = {
+        "age": "BIGINT",
+        "height_cm": "DOUBLE",
+        "weight_kg": "DOUBLE",
+        "week_number": "BIGINT",
+        "workout_frequency": "BIGINT",
+        "plan_abandoned": "BOOLEAN",
+        "baseline_resting_heart_rate": "DOUBLE",
+        "resting_heart_rate": "DOUBLE",
+        "sensitive_permission": "BOOLEAN",
+    }
     return with_canonical_hash(
         DataUsePassport,
         passport_id=f"{asset_urn}#{field_path}",
@@ -163,21 +174,23 @@ def _passport(
         field_path=field_path,
         data_category=category,
         source_system="synthetic-fitness-product",
+        schema_field_type=native_types.get(field_path, "VARCHAR"),
         provenance=("synthetic-generator-v1", asset_urn),
         owners=("urn:li:corpuser:reglineage_probe_data_owner",),
-        classifications=classifications,
+        domains=("urn:li:domain:reglineage_probe_fitness_analytics",),
+        classifications=tuple(sorted(classifications)),
         sensitivity="sensitive" if "biometric" in classifications else "internal",
         permitted_purposes=(PURPOSE,),
-        prohibited_purposes=("advertising", "model_training", "eligibility"),
+        prohibited_purposes=("advertising", "eligibility", "model_training"),
         allowed_processing_modes=modes,
-        required_permissions=permissions,
+        required_permissions=tuple(sorted(permissions, key=lambda item: item.value)),
         jurisdictions=(JURISDICTION,),
         retention_expires_at=FIXTURE_EXPIRY,
         quality_score=quality,
         freshness_observed_at=FIXTURE_TIME,
         required_reviewers=reviewers,
-        allowed_join_targets=join_targets,
-        metadata_source="synthetic-datahub-field-metadata-v1",
+        allowed_join_targets=tuple(sorted(join_targets)),
+        metadata_source="datahub-field-governance:reglineage-v1",
     )
 
 

@@ -157,8 +157,10 @@ class DataUsePassport:
     field_path: str
     data_category: str
     source_system: str
+    schema_field_type: str
     provenance: tuple[str, ...]
     owners: tuple[str, ...]
+    domains: tuple[str, ...]
     classifications: tuple[str, ...]
     sensitivity: str
     permitted_purposes: tuple[str, ...]
@@ -184,13 +186,16 @@ class DataUsePassport:
                 self.field_path,
                 self.data_category,
                 self.source_system,
+                self.schema_field_type,
                 self.sensitivity,
                 self.metadata_source,
             )
         ):
             raise ValueError("Passport identity and metadata are required")
-        if not self.owners or not self.classifications:
-            raise ValueError("Passport requires ownership and classification")
+        if not self.owners or not self.domains or not self.classifications:
+            raise ValueError(
+                "Passport requires ownership, domain, and classification"
+            )
         if not self.permitted_purposes or not self.allowed_processing_modes:
             raise ValueError("Passport requires purpose and processing metadata")
         if not 0.0 <= self.quality_score <= 1.0:
