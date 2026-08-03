@@ -28,6 +28,7 @@ from datahub.sdk import DataHubClient
 from datahub.sdk.dataflow import DataFlow
 from datahub.sdk.datajob import DataJob
 from datahub.sdk.dataset import Dataset
+from datahub.sdk.document import Document
 from datahub.sdk.tag import Tag
 
 from reglineage.analytics.fixtures import (
@@ -44,6 +45,7 @@ from reglineage.analytics.fixtures import (
 from reglineage.analytics.models import DataUsePassport, ProcessingMode
 from reglineage.canonical import canonical_data
 from reglineage.datahub.analytics_gateway import SDKAnalyticsMetadataGateway
+from reglineage.datahub.context_fixtures import build_approved_context_documents
 
 ANALYTICS_OWNER_URN = "urn:li:corpuser:reglineage_probe_data_owner"
 ANALYTICS_REVIEWER_URN = "urn:li:corpuser:reglineage_probe_privacy_owner"
@@ -106,7 +108,9 @@ def _governance(passport: DataUsePassport) -> dict[str, Any]:
         "sensitivity": passport.sensitivity,
         "permitted_purposes": list(passport.permitted_purposes),
         "prohibited_purposes": list(passport.prohibited_purposes),
-        "allowed_processing_modes": [item.value for item in passport.allowed_processing_modes],
+        "allowed_processing_modes": [
+            item.value for item in passport.allowed_processing_modes
+        ],
         "required_permissions": [item.value for item in passport.required_permissions],
         "jurisdictions": list(passport.jurisdictions),
         "retention_expires_at": canonical_data(passport.retention_expires_at),
@@ -140,7 +144,8 @@ class SDKAnalyticsDataHubSeeder:
     def seed(
         self,
         *,
-        processing_overrides: dict[tuple[str, str], tuple[ProcessingMode, ...]] | None = None,
+        processing_overrides: dict[tuple[str, str], tuple[ProcessingMode, ...]]
+        | None = None,
     ) -> AnalyticsSeedReport:
         overrides = processing_overrides or {}
         passports = {
@@ -183,11 +188,16 @@ class SDKAnalyticsDataHubSeeder:
                             "are seeded metadata, not warehouse-native observations."
                         ),
                         globalTags=GlobalTagsClass(
-                            tags=[TagAssociationClass(tag=urn) for urn in classification_urns]
+                            tags=[
+                                TagAssociationClass(tag=urn)
+                                for urn in classification_urns
+                            ]
                         ),
                         glossaryTerms=GlossaryTermsClass(
                             terms=[GlossaryTermAssociationClass(urn=term_urn)],
-                            auditStamp=AuditStampClass(time=0, actor=ANALYTICS_OWNER_URN),
+                            auditStamp=AuditStampClass(
+                                time=0, actor=ANALYTICS_OWNER_URN
+                            ),
                         ),
                         jsonProps=json.dumps(
                             {"reglineage": governance},
@@ -238,6 +248,26 @@ class SDKAnalyticsDataHubSeeder:
         )
         self._client.entities.upsert(flow)
         self._client.entities.upsert(job)
+        context_documents = build_approved_context_documents()
+        for urn, values in context_documents.items():
+            self._client.entities.upsert(
+                Document.create_document(
+                    id=urn.removeprefix("urn:li:document:"),
+                    title=str(values["title"]),
+                    text=str(values["text"]),
+                    status="PUBLISHED",
+                    show_in_global_context=True,
+                    subtype=str(values["custom_properties"]["reglineage_context_kind"]),
+                    related_assets=list(values["related_asset_urns"]),
+                    owners=[ANALYTICS_REVIEWER_URN],
+                    domain=ANALYTICS_DOMAIN_URN,
+                    tags=[ANALYTICS_SYNTHETIC_TAG_URN],
+                    custom_properties={
+                        str(key): str(value)
+                        for key, value in values["custom_properties"].items()
+                    },
+                )
+            )
 
         reader = SDKAnalyticsMetadataGateway(client=self._client)
         for asset_urn, field_path in selected:
@@ -280,6 +310,7 @@ class SDKAnalyticsDataHubSeeder:
                 *INPUT_URNS,
                 ANALYTICS_FLOW_URN,
                 ANALYTICS_JOB_URN,
+                *context_documents,
             ),
             verified_passport_count=len(selected),
             field_property_mode=reader.capabilities().field_property_mode,
@@ -294,7 +325,9 @@ class SDKAnalyticsDataHubSeeder:
             self._emitter.emit(
                 MetadataChangeProposalWrapper(
                     entityUrn=urn,
-                    aspect=CorpUserInfoClass(active=True, displayName=name, system=False),
+                    aspect=CorpUserInfoClass(
+                        active=True, displayName=name, system=False
+                    ),
                 )
             )
         self._emitter.emit(

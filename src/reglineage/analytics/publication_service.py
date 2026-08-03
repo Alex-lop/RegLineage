@@ -23,7 +23,6 @@ from reglineage.analytics.models import (
 from reglineage.analytics.publication import (
     AnalyticsPublicationError,
     AnalyticsPublicationReceipt,
-    AnalyticsPublicationRequest,
     build_approved_publication_payload,
     duplicate_receipt,
     make_publication_request,

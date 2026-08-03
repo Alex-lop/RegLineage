@@ -78,6 +78,26 @@ CREATE TABLE IF NOT EXISTS analytics_audit_events (
 );
 CREATE INDEX IF NOT EXISTS idx_analytics_audit
     ON analytics_audit_events (analysis_id, created_at, event_id);
+CREATE TABLE IF NOT EXISTS agent_sessions (
+    session_id TEXT PRIMARY KEY, analysis_id TEXT, state TEXT NOT NULL,
+    question_hash TEXT NOT NULL, payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_messages (
+    message_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL,
+    text_hash TEXT NOT NULL, sanitized_text TEXT NOT NULL, created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES agent_sessions(session_id)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_messages
+    ON agent_messages (session_id, created_at);
+CREATE TABLE IF NOT EXISTS agent_tool_events (
+    event_id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
+    directive_type TEXT NOT NULL, input_hash TEXT NOT NULL,
+    output_hash TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES agent_sessions(session_id)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_tool_events
+    ON agent_tool_events (session_id, created_at);
 """
 
 
@@ -107,7 +127,8 @@ class AnalyticsStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(db_path))
+        # ponytail: one process/connection; add a connection pool with multi-user mode.
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(ANALYTICS_SCHEMA)
         self._conn.commit()
@@ -458,3 +479,120 @@ class AnalyticsStore:
             (analysis_id,),
         ).fetchall()
         return [json.loads(row["payload_json"]) for row in rows]
+
+    def save_agent_session(
+        self,
+        *,
+        session_id: str,
+        analysis_id: str | None,
+        state: str,
+        question_hash: str,
+        payload: object,
+        created_at: datetime,
+        updated_at: datetime,
+    ) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO agent_sessions VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                session_id,
+                analysis_id,
+                state,
+                question_hash,
+                _json(payload),
+                canonical_data(created_at),
+                canonical_data(updated_at),
+            ),
+        )
+        self._conn.commit()
+
+    def load_agent_session(self, session_id: str) -> dict[str, object]:
+        row = self._conn.execute(
+            "SELECT session_id, analysis_id, state, question_hash, payload_json, "
+            "created_at, updated_at FROM agent_sessions WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(session_id)
+        return {
+            "session_id": row["session_id"],
+            "analysis_id": row["analysis_id"],
+            "state": row["state"],
+            "question_hash": row["question_hash"],
+            "payload": json.loads(row["payload_json"]),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def append_agent_message(
+        self,
+        *,
+        session_id: str,
+        role: str,
+        sanitized_text: str,
+        created_at: datetime,
+    ) -> dict[str, str]:
+        if role not in {"user", "assistant", "system"}:
+            raise ValueError("Unsupported agent message role")
+        message = {
+            "message_id": f"agent-message:{uuid4().hex[:12]}",
+            "session_id": session_id,
+            "role": role,
+            "text_hash": canonical_sha256(sanitized_text),
+            "sanitized_text": sanitized_text,
+            "created_at": canonical_data(created_at),
+        }
+        self._conn.execute(
+            "INSERT INTO agent_messages VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                message["message_id"],
+                session_id,
+                role,
+                message["text_hash"],
+                sanitized_text,
+                message["created_at"],
+            ),
+        )
+        self._conn.commit()
+        return message
+
+    def list_agent_messages(self, session_id: str) -> list[dict[str, object]]:
+        rows = self._conn.execute(
+            "SELECT message_id, role, text_hash, sanitized_text, created_at "
+            "FROM agent_messages WHERE session_id = ? ORDER BY rowid ASC",
+            (session_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def append_agent_tool_event(
+        self,
+        *,
+        session_id: str,
+        directive_type: str,
+        input_hash: str,
+        output_hash: str,
+        state: str,
+        created_at: datetime,
+    ) -> dict[str, str]:
+        event = {
+            "event_id": f"agent-tool:{uuid4().hex[:12]}",
+            "session_id": session_id,
+            "directive_type": directive_type,
+            "input_hash": input_hash,
+            "output_hash": output_hash,
+            "state": state,
+            "created_at": canonical_data(created_at),
+        }
+        self._conn.execute(
+            "INSERT INTO agent_tool_events VALUES (?, ?, ?, ?, ?, ?, ?)",
+            tuple(event.values()),
+        )
+        self._conn.commit()
+        return event
+
+    def list_agent_tool_events(self, session_id: str) -> list[dict[str, object]]:
+        rows = self._conn.execute(
+            "SELECT event_id, directive_type, input_hash, output_hash, state, "
+            "created_at FROM agent_tool_events WHERE session_id = ? ORDER BY rowid ASC",
+            (session_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]

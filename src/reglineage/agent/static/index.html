@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07111d">
+  <title>RegLineage · Governed Analyst Copilot</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="RegLineage home"><span class="brand-mark">R</span><span><b>RegLineage</b><small>Auditable right to exist</small></span></a>
+      <div class="top-status" aria-live="polite">
+        <span id="mode-badge" class="badge">Loading mode</span>
+        <span class="badge badge-safe">MCP · read-only external verifier</span>
+        <span id="state-badge" class="state-badge">NEW SESSION</span>
+      </div>
+    </header>
+
+    <main>
+      <aside class="left-rail" aria-label="Workflow controls">
+        <section class="question-card">
+          <p class="eyebrow">The governed question</p>
+          <label class="sr-only" for="question">Business question</label>
+          <textarea id="question">Why are California fitness customers abandoning their plans in week two, and may we segment results by plan difficulty, workout frequency, subscription tier, and recovery trend?</textarea>
+          <button id="start" class="primary">Start analysis</button>
+          <p id="error" class="error" role="alert"></p>
+        </section>
+
+        <nav aria-label="Analysis workflow">
+          <ol id="workflow" class="workflow"></ol>
+        </nav>
+
+        <section class="next-action" aria-labelledby="next-title">
+          <p class="eyebrow">Next valid human action</p>
+          <h2 id="next-title">Start a governed analysis</h2>
+          <div id="controls"><p class="muted">Submit the question to discover governed context.</p></div>
+        </section>
+      </aside>
+
+      <section class="center-stage" aria-label="Analysis workspace">
+        <div class="stage-heading">
+          <div><p class="eyebrow">Deterministic authority</p><h1 id="scene-title">Intent</h1></div>
+          <button id="next-scene" class="ghost" type="button">Next scene <span aria-hidden="true">→</span></button>
+        </div>
+        <div id="tabs" class="tabs" role="tablist" aria-label="Analysis views">
+          <button role="tab" data-tab="intent" aria-selected="true">Intent</button>
+          <button role="tab" data-tab="plan" aria-selected="false">Governance Plan</button>
+          <button role="tab" data-tab="execution" aria-selected="false">Execution</button>
+          <button role="tab" data-tab="publication" aria-selected="false">Publication</button>
+          <button role="tab" data-tab="trust" aria-selected="false">Trust</button>
+        </div>
+        <div id="stage" class="stage-panel" role="tabpanel" tabindex="0">
+          <div class="empty-state"><span>01</span><h2>Purpose before data</h2><p>Start the analysis to interpret intent and discover governed assets.</p></div>
+        </div>
+      </section>
+
+      <aside class="evidence-rail" aria-label="Evidence from DataHub and RegLineage">
+        <div class="evidence-heading"><div><p class="eyebrow">Independent evidence</p><h2>Evidence rail</h2></div><span id="analysis-id" class="mono">Not started</span></div>
+        <div id="evidence" class="evidence-scroll"><p class="muted">Assets, approved context, lineage, and integrity anchors appear here.</p></div>
+      </aside>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

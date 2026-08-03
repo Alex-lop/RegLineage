@@ -20,6 +20,10 @@ from reglineage.workflow.service import WorkflowService
 from reglineage.workflow.store import WorkflowStore
 
 
+@unittest.skipUnless(
+    os.getenv("RUN_DATAHUB_INTEGRATION") == "1" and os.getenv("DATAHUB_GMS_TOKEN"),
+    "Set RUN_DATAHUB_INTEGRATION=1 and DATAHUB_GMS_TOKEN for live mutations",
+)
 class Phase1BLivePublicationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

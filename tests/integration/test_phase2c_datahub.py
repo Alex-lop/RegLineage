@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import tempfile
 import time
 import unittest
@@ -27,6 +28,7 @@ from reglineage.config import Settings
 from reglineage.datahub.analytics_gateway import SDKAnalyticsMetadataGateway
 from reglineage.datahub.analytics_publisher import SDKAnalyticsPublisher
 from reglineage.datahub.analytics_seed import SDKAnalyticsDataHubSeeder
+from reglineage.datahub.discovery import SDKCatalogDiscoveryGateway
 
 REVIEWER = "urn:li:corpuser:reglineage_probe_privacy_owner"
 KEY = hashlib.sha256(b"reglineage-phase2c-live-test-key").digest()
@@ -45,6 +47,10 @@ def _hashes(gateway: SDKAnalyticsMetadataGateway) -> tuple[str, ...]:
     return tuple(sorted({item.metadata_snapshot_hash for item in passports}))
 
 
+@unittest.skipUnless(
+    os.getenv("RUN_DATAHUB_INTEGRATION") == "1" and os.getenv("DATAHUB_GMS_TOKEN"),
+    "Set RUN_DATAHUB_INTEGRATION=1 and DATAHUB_GMS_TOKEN for live mutations",
+)
 class Phase2CLiveDataHubTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -64,6 +70,9 @@ class Phase2CLiveDataHubTest(unittest.TestCase):
         cls.metadata = SDKAnalyticsMetadataGateway(
             cls.settings.datahub_gms_url, cls.settings.datahub_gms_token
         )
+        cls.catalog = SDKCatalogDiscoveryGateway(
+            cls.settings.datahub_gms_url, cls.settings.datahub_gms_token
+        )
 
     def test_seed_is_idempotent_and_every_requested_passport_reads_back(self) -> None:
         self.assertEqual(self.first.upserted_urns, self.second.upserted_urns)
@@ -79,6 +88,10 @@ class Phase2CLiveDataHubTest(unittest.TestCase):
                         request.asset_urn, request.field_path
                     )
                 )
+        discovered = self.catalog.search_assets("fitness retention", 4)
+        self.assertEqual(len(discovered), 4)
+        self.assertTrue(all(item.schema_fields for item in discovered))
+        self.assertTrue(all(item.quality_status == "PASS" for item in discovered))
 
     def test_live_processing_change_changes_hash_and_policy_decision(self) -> None:
         target = build_requested_fields()[0]
@@ -207,6 +220,13 @@ class Phase2CLiveDataHubTest(unittest.TestCase):
                         break
                     time.sleep(0.5)
                 self.assertIn(receipt.document_urn, found)
+                contexts = self.catalog.search_approved_context(
+                    "week two abandonment governed analysis", 5
+                )
+                self.assertIn(
+                    receipt.document_urn,
+                    {item.document_urn for item in contexts},
+                )
             finally:
                 store.close()
 

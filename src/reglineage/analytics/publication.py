@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 
 from reglineage.analytics.execution_models import (
@@ -51,7 +51,12 @@ class AnalyticsPublicationRequest:
     def __post_init__(self) -> None:
         if self.analysis_version < 1 or not all(
             value.strip()
-            for value in (self.request_id, self.analysis_id, self.idempotency_key, self.requested_by)
+            for value in (
+                self.request_id,
+                self.analysis_id,
+                self.idempotency_key,
+                self.requested_by,
+            )
         ):
             raise ValueError("Publication request identity is required")
         if self.requested_at.tzinfo is None or self.requested_at.utcoffset() is None:
@@ -86,6 +91,7 @@ class AnalyticsPublicationPayload:
     manifest_hash: str
     permission_snapshot_hash: str
     metadata_snapshot_hashes: tuple[str, ...]
+    context_snapshot_hashes: tuple[str, ...]
     policy_decision_hashes: tuple[str, ...]
     result_approval_hash: str
     result_review_package_hash: str
@@ -114,6 +120,7 @@ class AnalyticsPublicationPayload:
             self.result_approval_hash,
             self.result_review_package_hash,
             *self.metadata_snapshot_hashes,
+            *self.context_snapshot_hashes,
             *self.policy_decision_hashes,
         )
         if self.suppression_count < 0 or any(
@@ -186,7 +193,8 @@ def _validate_contract(value: object, hash_field: str) -> None:
 
 def make_publication_request(**values: object) -> AnalyticsPublicationRequest:
     request = AnalyticsPublicationRequest(
-        **values, request_hash=canonical_sha256(values)  # type: ignore[arg-type]
+        **values,
+        request_hash=canonical_sha256(values),  # type: ignore[arg-type]
     )
     _validate_contract(request, "request_hash")
     return request
@@ -194,7 +202,8 @@ def make_publication_request(**values: object) -> AnalyticsPublicationRequest:
 
 def make_publication_receipt(**values: object) -> AnalyticsPublicationReceipt:
     receipt = AnalyticsPublicationReceipt(
-        **values, receipt_hash=canonical_sha256(values)  # type: ignore[arg-type]
+        **values,
+        receipt_hash=canonical_sha256(values),  # type: ignore[arg-type]
     )
     _validate_contract(receipt, "receipt_hash")
     return receipt
@@ -289,9 +298,13 @@ def build_approved_publication_payload(
     if run.manifest_hash != manifest.manifest_hash or not result_approval_is_current(
         result_approval, manifest
     ):
-        raise AnalyticsPublicationError("Result approval is not bound to the final manifest")
+        raise AnalyticsPublicationError(
+            "Result approval is not bound to the final manifest"
+        )
     if result_approval.analysis_id != run.analysis_id:
-        raise AnalyticsPublicationError("Result approval belongs to a different analysis")
+        raise AnalyticsPublicationError(
+            "Result approval belongs to a different analysis"
+        )
     if (
         purpose.purpose_hash != manifest.purpose_hash
         or plan.purpose_contract.purpose_hash != purpose.purpose_hash
@@ -324,7 +337,9 @@ def build_approved_publication_payload(
         or review_package.attestation_hash != attestation.attestation_hash
         or review_package.aggregate_output_hash != attestation.output_hash
     ):
-        raise AnalyticsPublicationError("Result review package does not match runtime evidence")
+        raise AnalyticsPublicationError(
+            "Result review package does not match runtime evidence"
+        )
     if not manifest.findings:
         raise AnalyticsPublicationError("Approved manifest has no finding")
 
@@ -346,6 +361,7 @@ def build_approved_publication_payload(
         ("compiled_query_hash", compiled_query.query_hash),
         ("permission_snapshot_hash", permission_state.permission_hash),
         ("metadata_snapshot_hashes", ",".join(metadata_hashes)),
+        ("context_snapshot_hashes", ",".join(plan.context_snapshot_hashes)),
         ("policy_decision_hashes", ",".join(policy_hashes)),
         ("attestation_hash", attestation.attestation_hash),
         ("manifest_hash", manifest.manifest_hash),
@@ -353,9 +369,7 @@ def build_approved_publication_payload(
         ("result_approval_hash", result_approval.approval_hash),
         ("expiration", expiration.isoformat()),
     )
-    markdown, aggregate_evidence = _safe_markdown(
-        manifest, attestation, anchors
-    )
+    markdown, aggregate_evidence = _safe_markdown(manifest, attestation, anchors)
     lineage = tuple(
         (source, attestation.expected_datajob_urn)
         for source in manifest.concrete_assets
@@ -387,6 +401,7 @@ def build_approved_publication_payload(
         "manifest_hash": manifest.manifest_hash,
         "permission_snapshot_hash": permission_state.permission_hash,
         "metadata_snapshot_hashes": metadata_hashes,
+        "context_snapshot_hashes": plan.context_snapshot_hashes,
         "policy_decision_hashes": policy_hashes,
         "result_approval_hash": result_approval.approval_hash,
         "result_review_package_hash": review_package.package_hash,

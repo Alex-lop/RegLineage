@@ -21,7 +21,11 @@ from reglineage.analytics.models import (
     RequestedJoin,
     UserPermissionState,
 )
-from reglineage.analytics.execution_models import CompiledQuery, RuntimeAttestation, SourceSnapshot
+from reglineage.analytics.execution_models import (
+    CompiledQuery,
+    RuntimeAttestation,
+    SourceSnapshot,
+)
 from reglineage.analytics.policy import PolicyGateResult, evaluate_policy
 from reglineage.analytics.store import AnalyticsStore
 from reglineage.analytics.validation import validate_manifest
@@ -70,6 +74,7 @@ class AnalyticsWorkflowService:
         requested_joins: tuple[RequestedJoin, ...],
         metadata: AnalyticsMetadataGateway,
         now: datetime | None = None,
+        context_snapshot_hashes: tuple[str, ...] = (),
     ) -> tuple[AnalyticsRun, PolicyGateResult]:
         clock = now or datetime.now(timezone.utc)
         self.store.save_permission_state(run.analysis_id, permission_state)
@@ -80,6 +85,7 @@ class AnalyticsWorkflowService:
             requested_joins=requested_joins,
             metadata=metadata,
             evaluated_at=clock,
+            context_snapshot_hashes=context_snapshot_hashes,
         )
         if result.plan is None:
             rejected = transition_run(run, AnalyticsState.PLAN_REJECTED, now=clock)
@@ -149,7 +155,6 @@ class AnalyticsWorkflowService:
             new_state=approved.state.value,
             input_hash=plan.plan_hash,
             output_hash=approval.approval_hash,
-            detail=rationale,
             now=clock,
         )
         return approved, approval
@@ -222,9 +227,7 @@ class AnalyticsWorkflowService:
         )
         clock = now or datetime.now(timezone.utc)
         if failures:
-            blocked = transition_run(
-                run, AnalyticsState.EXECUTION_BLOCKED, now=clock
-            )
+            blocked = transition_run(run, AnalyticsState.EXECUTION_BLOCKED, now=clock)
             self.store.save_run(blocked)
             self.store.append_audit(
                 analysis_id=run.analysis_id,
@@ -301,7 +304,6 @@ class AnalyticsWorkflowService:
             new_state=approved.state.value,
             input_hash=manifest.manifest_hash,
             output_hash=approval.approval_hash,
-            detail=rationale,
             now=clock,
         )
         return approved, approval

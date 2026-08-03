@@ -140,7 +140,10 @@ def _field_decision(
     if "biometric" in passport.classifications and (
         mode not in {ProcessingMode.DENY, ProcessingMode.REQUIRE_CONSENT}
     ):
-        if ProcessingMode.ALLOW_SECURE_COMPUTE_ONLY in passport.allowed_processing_modes:
+        if (
+            ProcessingMode.ALLOW_SECURE_COMPUTE_ONLY
+            in passport.allowed_processing_modes
+        ):
             mode = ProcessingMode.ALLOW_SECURE_COMPUTE_ONLY
             reasons.append(ReasonCode.BIOMETRIC_SECURE_COMPUTE_ONLY)
     if passport.required_reviewers:
@@ -258,6 +261,7 @@ def evaluate_policy(
     metadata: AnalyticsMetadataGateway,
     evaluated_at: datetime | None = None,
     minimum_cohort_size: int = DEFAULT_MINIMUM_COHORT_SIZE,
+    context_snapshot_hashes: tuple[str, ...] = (),
 ) -> PolicyGateResult:
     """Evaluate requested use and return an immutable plan or structured rejection."""
 
@@ -317,9 +321,7 @@ def evaluate_policy(
             )
             continue
         passports[(request.asset_urn, request.field_path)] = passport
-        decision = _field_decision(
-            purpose, permission_state, passport, request, now
-        )
+        decision = _field_decision(purpose, permission_state, passport, request, now)
         field_decisions.append(decision)
         if decision.mode in {ProcessingMode.DENY, ProcessingMode.REQUIRE_CONSENT}:
             code = (
@@ -346,9 +348,7 @@ def evaluate_policy(
             continue
         passports[(left.asset_urn, left.field_path)] = left
         passports[(right.asset_urn, right.field_path)] = right
-        decision = _join_decision(
-            purpose, permission_state, join, left, right, now
-        )
+        decision = _join_decision(purpose, permission_state, join, left, right, now)
         join_decisions.append(decision)
         if decision.mode in {ProcessingMode.DENY, ProcessingMode.REQUIRE_CONSENT}:
             rejections.append(
@@ -374,7 +374,9 @@ def evaluate_policy(
         passport = passports[(request.asset_urn, request.field_path)]
         required_reviewers.update(passport.required_reviewers)
         if decision.required_transformation:
-            transformations.add(f"{request.identity}:{decision.required_transformation}")
+            transformations.add(
+                f"{request.identity}:{decision.required_transformation}"
+            )
         if decision.mode == ProcessingMode.ALLOW_SECURE_COMPUTE_ONLY:
             secure_inputs.add(request.identity)
     for decision in join_decisions:
@@ -425,10 +427,7 @@ def evaluate_policy(
         minimum_cohort_size=minimum_cohort_size,
         metadata_snapshot_hashes=tuple(
             sorted(
-                {
-                    decision.passport_snapshot_hash
-                    for decision in field_decisions
-                }
+                {decision.passport_snapshot_hash for decision in field_decisions}
                 | {
                     value
                     for decision in join_decisions
@@ -446,5 +445,6 @@ def evaluate_policy(
             *(decision.expires_at for decision in field_decisions),
             *(decision.expires_at for decision in join_decisions),
         ),
+        context_snapshot_hashes=tuple(sorted(set(context_snapshot_hashes))),
     )
     return PolicyGateResult(plan, tuple(field_decisions), tuple(join_decisions), ())

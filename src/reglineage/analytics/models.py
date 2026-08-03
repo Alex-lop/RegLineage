@@ -53,9 +53,7 @@ class ProcessingMode(StrEnum):
 class ReasonCode(StrEnum):
     PURPOSE_ALLOWED = "PURPOSE_ALLOWED"
     PURPOSE_NOT_ALLOWED = "PURPOSE_NOT_ALLOWED"
-    DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED = (
-        "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED"
-    )
+    DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED = "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED"
     BIOMETRIC_SECURE_COMPUTE_ONLY = "BIOMETRIC_SECURE_COMPUTE_ONLY"
     CONSENT_MISSING = "CONSENT_MISSING"
     QUALITY_BELOW_THRESHOLD = "QUALITY_BELOW_THRESHOLD"
@@ -69,9 +67,7 @@ class ReasonCode(StrEnum):
     JOIN_KEY_TOKENIZATION_REQUIRED = "JOIN_KEY_TOKENIZATION_REQUIRED"
     JOIN_NOT_AUTHORIZED = "JOIN_NOT_AUTHORIZED"
     CROSS_PURPOSE_JOIN = "CROSS_PURPOSE_JOIN"
-    SENSITIVE_COMBINATION_REVIEW_REQUIRED = (
-        "SENSITIVE_COMBINATION_REVIEW_REQUIRED"
-    )
+    SENSITIVE_COMBINATION_REVIEW_REQUIRED = "SENSITIVE_COMBINATION_REVIEW_REQUIRED"
     JOIN_METADATA_MISSING = "JOIN_METADATA_MISSING"
 
 
@@ -136,7 +132,9 @@ class PurposeContract:
                 self.requested_by,
             )
         ):
-            raise ValueError("Purpose identity, scope, question, and requester are required")
+            raise ValueError(
+                "Purpose identity, scope, question, and requester are required"
+            )
         if self.version < 1:
             raise ValueError("Purpose version must be positive")
         if not self.requested_data_categories:
@@ -193,9 +191,7 @@ class DataUsePassport:
         ):
             raise ValueError("Passport identity and metadata are required")
         if not self.owners or not self.domains or not self.classifications:
-            raise ValueError(
-                "Passport requires ownership, domain, and classification"
-            )
+            raise ValueError("Passport requires ownership, domain, and classification")
         if not self.permitted_purposes or not self.allowed_processing_modes:
             raise ValueError("Passport requires purpose and processing metadata")
         if not 0.0 <= self.quality_score <= 1.0:
@@ -338,9 +334,13 @@ class InsightFinding:
                 self.evidence_quality,
             )
         ):
-            raise ValueError("Finding identity, evidence, and recommendation are required")
+            raise ValueError(
+                "Finding identity, evidence, and recommendation are required"
+            )
         if not self.limitations or not self.prohibited_interpretations:
-            raise ValueError("Finding requires limitations and prohibited interpretations")
+            raise ValueError(
+                "Finding requires limitations and prohibited interpretations"
+            )
         if not self.provenance_references:
             raise ValueError("Finding requires provenance")
 
@@ -368,6 +368,7 @@ class AnalysisPlan:
     created_at: datetime
     expires_at: datetime
     plan_hash: str
+    context_snapshot_hashes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.version < 1 or self.minimum_cohort_size < 2:
@@ -381,8 +382,7 @@ class AnalysisPlan:
         ):
             raise ValueError("Plan requires an explicit aggregate output contract")
         if any(
-            decision.mode
-            in {ProcessingMode.DENY, ProcessingMode.REQUIRE_CONSENT}
+            decision.mode in {ProcessingMode.DENY, ProcessingMode.REQUIRE_CONSENT}
             for decision in (*self.field_decisions, *self.join_decisions)
         ):
             raise ValueError("Denied or consent-blocked decisions cannot enter a plan")
@@ -395,7 +395,11 @@ class AnalysisPlan:
             for value in (decision.left_passport_hash, decision.right_passport_hash)
         )
         if set(self.metadata_snapshot_hashes) != required_hashes:
-            raise ValueError("Plan metadata hashes must bind every field and join passport")
+            raise ValueError(
+                "Plan metadata hashes must bind every field and join passport"
+            )
+        if any(not _SHA256.fullmatch(value) for value in self.context_snapshot_hashes):
+            raise ValueError("Plan context snapshot hashes must be SHA-256 hex")
         _aware(self.created_at, "Plan created_at")
         _aware(self.expires_at, "Plan expires_at")
         if self.expires_at <= self.created_at:

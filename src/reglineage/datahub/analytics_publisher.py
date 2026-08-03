@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 from uuid import uuid4
 
@@ -11,6 +10,7 @@ from reglineage.analytics.fixtures import (
     ANALYTICS_FLOW_URN,
     ANALYTICS_JOB_URN,
     COHORT_OUTPUT_URN,
+    INPUT_URNS,
 )
 from reglineage.analytics.publication import (
     AnalyticsPublicationPayload,
@@ -33,7 +33,10 @@ class AnalyticsPublisher(Protocol):
         self,
         request: AnalyticsPublicationRequest,
         payload: AnalyticsPublicationPayload,
-    ) -> AnalyticsPublicationReceipt:
+    ) -> AnalyticsPublicationReceipt: ...
+
+    def read_published_graph(self, document_urn: str) -> dict[str, object]:
+        """Perform a fresh read of the evidence a trust receipt must verify."""
         ...
 
 
@@ -44,9 +47,7 @@ class InMemoryAnalyticsPublisher:
         self.entities: dict[str, dict[str, object]] = {}
         self.lineage: set[tuple[str, str]] = set()
         self.documents: dict[str, dict[str, object]] = {}
-        self._idempotency: dict[
-            str, tuple[str, AnalyticsPublicationReceipt]
-        ] = {}
+        self._idempotency: dict[str, tuple[str, AnalyticsPublicationReceipt]] = {}
         self.force_read_back_mismatch = force_read_back_mismatch
 
     def publish_analytics_graph(
@@ -135,8 +136,28 @@ class InMemoryAnalyticsPublisher:
         return tuple(
             urn
             for urn, document in self.documents.items()
-            if all(term in f"{document['title']} {document['text']}".lower() for term in terms)
+            if all(
+                term in f"{document['title']} {document['text']}".lower()
+                for term in terms
+            )
         )
+
+    def read_published_graph(self, document_urn: str) -> dict[str, object]:
+        if document_urn not in self.documents or COHORT_OUTPUT_URN not in self.entities:
+            raise KeyError("Published DataHub graph is not readable")
+        schema = tuple(self.entities[COHORT_OUTPUT_URN].get("schema", ()))
+        expected = {
+            *((urn, ANALYTICS_JOB_URN) for urn in INPUT_URNS),
+            (ANALYTICS_JOB_URN, COHORT_OUTPUT_URN),
+        }
+        return {
+            "document": self.documents[document_urn],
+            "output_schema": schema,
+            "output_schema_types": tuple(
+                (field, _output_type(field)) for field in schema
+            ),
+            "lineage": tuple(sorted(self.lineage.intersection(expected))),
+        }
 
 
 class SDKAnalyticsPublisher:
@@ -155,13 +176,13 @@ class SDKAnalyticsPublisher:
             client = DataHubClient(server=server, token=token)
             client.test_connection()
         self._client = client
-        self._idempotency: dict[
-            str, tuple[str, AnalyticsPublicationReceipt]
-        ] = {}
+        self._idempotency: dict[str, tuple[str, AnalyticsPublicationReceipt]] = {}
 
     @staticmethod
     def _aspect(entity: Any, name: str) -> dict[str, Any]:
-        aspects = getattr(entity, "_aspects", None) or getattr(entity, "aspects", None) or {}
+        aspects = (
+            getattr(entity, "_aspects", None) or getattr(entity, "aspects", None) or {}
+        )
         aspect = aspects.get(name) if isinstance(aspects, dict) else None
         if aspect is None:
             return {}
@@ -228,7 +249,9 @@ class SDKAnalyticsPublisher:
             env="PROD",
             display_name="Approved week-two abandonment cohorts",
             description="Approved aggregate-only output from RegLineage.",
-            schema=[(field, _output_type(field)) for field in payload.approved_output_schema],
+            schema=[
+                (field, _output_type(field)) for field in payload.approved_output_schema
+            ],
             owners=[ANALYTICS_OWNER_URN],
             domain=ANALYTICS_DOMAIN_URN,
             tags=[ANALYTICS_SYNTHETIC_TAG_URN],
@@ -257,7 +280,7 @@ class SDKAnalyticsPublisher:
         last_error: Exception | None = None
         for _ in range(12):
             try:
-                read_back = self._read_back(document_urn, payload)
+                read_back = self._read_back(document_urn, payload.governed_lineage)
                 _verify_read_back(read_back, request, payload)
                 break
             except (KeyError, RuntimeError, ValueError) as exc:
@@ -286,8 +309,15 @@ class SDKAnalyticsPublisher:
         self._idempotency[request.idempotency_key] = (payload.payload_hash, receipt)
         return receipt
 
+    def read_published_graph(self, document_urn: str) -> dict[str, object]:
+        lineage = (
+            *((urn, ANALYTICS_JOB_URN) for urn in INPUT_URNS),
+            (ANALYTICS_JOB_URN, COHORT_OUTPUT_URN),
+        )
+        return self._read_back(document_urn, lineage)
+
     def _read_back(
-        self, document_urn: str, payload: AnalyticsPublicationPayload
+        self, document_urn: str, governed_lineage: tuple[tuple[str, str], ...]
     ) -> dict[str, object]:
         output = self._client.entities.get(COHORT_OUTPUT_URN)
         document = self._client.entities.get(document_urn)
@@ -326,7 +356,7 @@ class SDKAnalyticsPublisher:
             else str(status_raw)
         )
         edges: list[tuple[str, str]] = []
-        for upstream, downstream in payload.governed_lineage:
+        for upstream, downstream in governed_lineage:
             neighbors = self._client.lineage.get_lineage(
                 source_urn=upstream, direction="downstream", max_hops=1
             )
@@ -360,6 +390,7 @@ def _custom_properties(
         "manifest_hash": payload.manifest_hash,
         "permission_snapshot_hash": payload.permission_snapshot_hash,
         "metadata_snapshot_hashes": ",".join(payload.metadata_snapshot_hashes),
+        "context_snapshot_hashes": ",".join(payload.context_snapshot_hashes),
         "policy_decision_hashes": ",".join(payload.policy_decision_hashes),
         "result_approval_hash": payload.result_approval_hash,
         "result_review_package_hash": payload.result_review_package_hash,
@@ -368,6 +399,12 @@ def _custom_properties(
         "request_hash": request.request_hash,
         "idempotency_key": request.idempotency_key,
         "expiration": payload.expires_at.isoformat(),
+        "reglineage_context_kind": "GOVERNED_ANALYSIS",
+        "reglineage_approval_status": "APPROVED",
+        "reglineage_jurisdiction": "US-CA",
+        "reglineage_effective_at": request.requested_at.isoformat(),
+        "reglineage_expires_at": payload.expires_at.isoformat(),
+        "reglineage_artifact_hash": sha256_text(payload.safe_markdown),
         "synthetic_demo": "true",
     }
 
@@ -395,15 +432,17 @@ def _verify_read_back(
     if set(document.get("related_asset_urns", ())) != set(payload.related_asset_urns):
         raise RuntimeError("Context Document related assets mismatch")
     custom = document.get("custom_properties")
-    if not isinstance(custom, dict) or custom.get("payload_hash") != payload.payload_hash:
+    if (
+        not isinstance(custom, dict)
+        or custom.get("payload_hash") != payload.payload_hash
+    ):
         raise RuntimeError("Context Document payload hash mismatch")
     if custom.get("request_hash") != request.request_hash:
         raise RuntimeError("Context Document request hash mismatch")
     observed_schema = tuple(read_back.get("output_schema", ()))
-    if (
-        len(observed_schema) != len(payload.approved_output_schema)
-        or set(observed_schema) != set(payload.approved_output_schema)
-    ):
+    if len(observed_schema) != len(payload.approved_output_schema) or set(
+        observed_schema
+    ) != set(payload.approved_output_schema):
         raise RuntimeError("Published output schema mismatch")
     expected_types = {
         (field, _output_type(field)) for field in payload.approved_output_schema

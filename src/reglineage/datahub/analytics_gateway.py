@@ -9,7 +9,7 @@ RegLineage policy property can be normalized into one immutable passport.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
@@ -45,10 +45,7 @@ class AnalyticsMetadataCapabilities:
                 self.schema_fields,
                 self.field_tags,
                 self.field_glossary_terms,
-                (
-                    self.field_structured_properties
-                    or self.field_jsonprops_compat
-                ),
+                (self.field_structured_properties or self.field_jsonprops_compat),
                 self.ownership,
                 self.domain,
                 self.quality_freshness,
@@ -59,13 +56,11 @@ class AnalyticsMetadataCapabilities:
 
 @runtime_checkable
 class AnalyticsMetadataGateway(Protocol):
-    def capabilities(self) -> AnalyticsMetadataCapabilities:
-        ...
+    def capabilities(self) -> AnalyticsMetadataCapabilities: ...
 
     def get_field_passport(
         self, asset_urn: str, field_path: str
-    ) -> DataUsePassport | None:
-        ...
+    ) -> DataUsePassport | None: ...
 
 
 class InMemoryAnalyticsMetadataGateway:
@@ -74,6 +69,7 @@ class InMemoryAnalyticsMetadataGateway:
             (passport.asset_urn, passport.field_path): passport
             for passport in passports
         }
+        self._baseline = dict(self._passports)
 
     def capabilities(self) -> AnalyticsMetadataCapabilities:
         return AnalyticsMetadataCapabilities(
@@ -97,6 +93,30 @@ class InMemoryAnalyticsMetadataGateway:
         self, asset_urn: str, field_path: str
     ) -> DataUsePassport | None:
         return self._passports.get((asset_urn, field_path))
+
+    def set_processing_modes(
+        self,
+        asset_urn: str,
+        field_path: str,
+        modes: tuple[ProcessingMode, ...],
+    ) -> DataUsePassport:
+        """Apply a reversible synthetic governance change for the demo challenge."""
+        current = self._passports.get((asset_urn, field_path))
+        if current is None:
+            raise KeyError(f"Unknown governed field: {asset_urn}#{field_path}")
+        values = {
+            item.name: getattr(current, item.name)
+            for item in fields(current)
+            if item.name != "metadata_snapshot_hash"
+        }
+        values["allowed_processing_modes"] = modes
+        values["metadata_source"] = "synthetic-governance-drift"
+        changed = with_canonical_hash(DataUsePassport, **values)
+        self._passports[(asset_urn, field_path)] = changed
+        return changed
+
+    def reset_demo_governance(self) -> None:
+        self._passports = dict(self._baseline)
 
 
 class SDKAnalyticsMetadataGateway:
@@ -183,7 +203,9 @@ class SDKAnalyticsMetadataGateway:
         return value if isinstance(value, dict) else {}
 
     @staticmethod
-    def _associations(aspect: dict[str, Any], list_key: str, urn_key: str) -> tuple[str, ...]:
+    def _associations(
+        aspect: dict[str, Any], list_key: str, urn_key: str
+    ) -> tuple[str, ...]:
         values: list[str] = []
         for item in aspect.get(list_key, []) or []:
             if isinstance(item, dict) and item.get(urn_key):
@@ -222,9 +244,7 @@ class SDKAnalyticsMetadataGateway:
                 continue
             raw_urn = str(assignment["propertyUrn"])
             tail = raw_urn.rsplit(":", 1)[-1]
-            if not tail.startswith(
-                ("reglineage_probe_", "reglineage.", "reglineage_")
-            ):
+            if not tail.startswith(("reglineage_probe_", "reglineage.", "reglineage_")):
                 continue
             values = [self._unwrap(item) for item in assignment.get("values", [])]
             name = self._property_name(raw_urn)
@@ -282,7 +302,8 @@ class SDKAnalyticsMetadataGateway:
             domains = tuple(
                 sorted(
                     str(item)
-                    for item in self._aspect(dataset, "domains").get("domains", []) or []
+                    for item in self._aspect(dataset, "domains").get("domains", [])
+                    or []
                     if item
                 )
             )
@@ -295,7 +316,11 @@ class SDKAnalyticsMetadataGateway:
             tags = set(
                 self._associations(schema_field.get("globalTags") or {}, "tags", "tag")
             )
-            tags.update(self._associations(self._aspect(field_entity, "globalTags"), "tags", "tag"))
+            tags.update(
+                self._associations(
+                    self._aspect(field_entity, "globalTags"), "tags", "tag"
+                )
+            )
             terms = set(
                 self._associations(
                     schema_field.get("glossaryTerms") or {}, "terms", "urn"
@@ -309,7 +334,13 @@ class SDKAnalyticsMetadataGateway:
             classifications = tuple(
                 sorted({self._classification(value) for value in (*tags, *terms)})
             )
-            if not owners or not domains or not tags or not terms or not classifications:
+            if (
+                not owners
+                or not domains
+                or not tags
+                or not terms
+                or not classifications
+            ):
                 return None
 
             values = self._structured_values(field_entity)

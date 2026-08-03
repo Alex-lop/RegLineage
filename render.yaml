@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: reglineage-demo
+    runtime: docker
+    healthCheckPath: /
+    envVars:
+      - key: REGLINEAGE_AGENT_DB
+        value: /var/data/reglineage_agent.db
+      - key: REGLINEAGE_TOKENIZATION_KEY
+        generateValue: true
+      - key: REGLINEAGE_DATAHUB_MODE
+        value: synthetic
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: REGLINEAGE_AGENT_MODEL
+        sync: false
+    disk:
+      name: reglineage-data
+      mountPath: /var/data
+      sizeGB: 1

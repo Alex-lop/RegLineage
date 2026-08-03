@@ -58,6 +58,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    serve = sub.add_parser("serve", help="Run the Phase 3A governed analyst web app")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
+
     analytics_demo = sub.add_parser(
         "analytics-demo",
         help="Run the governed Phase 2B DuckDB slice through result review",
@@ -140,6 +144,14 @@ def main(argv: list[str] | None = None) -> int:
     show_audit.add_argument("analysis_id")
 
     args = parser.parse_args(argv)
+    if args.command == "serve":
+        import uvicorn
+
+        from reglineage.agent.web import create_app
+
+        uvicorn.run(create_app(), host=args.host, port=args.port)
+        return 0
+
     if args.command == "analytics-seed-datahub":
         settings = Settings.from_env()
         try:
