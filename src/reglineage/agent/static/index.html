@@ -3,66 +3,102 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#07111d">
+  <meta name="theme-color" content="#F5F5F0">
   <title>RegLineage · Governed Analyst Copilot</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/app.js" defer></script>
+  <script src="/static/constellation.js" type="module"></script>
 </head>
 <body>
+  <canvas id="constellation" aria-hidden="true"></canvas>
+
   <div class="app-shell">
     <header class="topbar">
-      <a class="brand" href="/" aria-label="RegLineage home"><span class="brand-mark">R</span><span><b>RegLineage</b><small>Auditable right to exist</small></span></a>
-      <div class="top-status" aria-live="polite">
-        <span id="mode-badge" class="badge">Loading mode</span>
-        <span class="badge badge-safe">MCP · read-only external verifier</span>
-        <span id="state-badge" class="state-badge">NEW SESSION</span>
-      </div>
+      <a class="wordmark" href="/" aria-label="RegLineage home">RegLineage<span>.</span></a>
+      <p id="workflow-state" class="workflow-state" aria-live="polite">Ready for intent</p>
+      <button id="open-evidence" class="text-button" type="button" aria-haspopup="dialog">Evidence <span aria-hidden="true">↗</span></button>
     </header>
 
     <main>
-      <aside class="left-rail" aria-label="Workflow controls">
-        <section class="question-card">
-          <p class="eyebrow">The governed question</p>
+      <nav id="tabs" class="scene-tabs" role="tablist" aria-label="Analysis scenes">
+        <button role="tab" data-tab="intent" aria-selected="true">Intent</button>
+        <button role="tab" data-tab="plan" aria-selected="false">Plan</button>
+        <button role="tab" data-tab="execution" aria-selected="false">Execution</button>
+        <button role="tab" data-tab="publication" aria-selected="false">Publication</button>
+        <button role="tab" data-tab="trust" aria-selected="false">Trust</button>
+      </nav>
+
+      <section id="stage" class="stage" role="tabpanel" tabindex="-1" aria-live="polite">
+        <div class="scene">
+          <p class="kicker">Intent</p>
+          <h1>Does this use have a right to exist?</h1>
+          <p class="lede">State the question. RegLineage will find the governed context before it touches data.</p>
           <label class="sr-only" for="question">Business question</label>
-          <textarea id="question">Why are California fitness customers abandoning their plans in week two, and may we segment results by plan difficulty, workout frequency, subscription tier, and recovery trend?</textarea>
-          <button id="start" class="primary">Start analysis</button>
-          <p id="error" class="error" role="alert"></p>
-        </section>
-
-        <nav aria-label="Analysis workflow">
-          <ol id="workflow" class="workflow"></ol>
-        </nav>
-
-        <section class="next-action" aria-labelledby="next-title">
-          <p class="eyebrow">Next valid human action</p>
-          <h2 id="next-title">Start a governed analysis</h2>
-          <div id="controls"><p class="muted">Submit the question to discover governed context.</p></div>
-        </section>
-      </aside>
-
-      <section class="center-stage" aria-label="Analysis workspace">
-        <div class="stage-heading">
-          <div><p class="eyebrow">Deterministic authority</p><h1 id="scene-title">Intent</h1></div>
-          <button id="next-scene" class="ghost" type="button">Next scene <span aria-hidden="true">→</span></button>
-        </div>
-        <div id="tabs" class="tabs" role="tablist" aria-label="Analysis views">
-          <button role="tab" data-tab="intent" aria-selected="true">Intent</button>
-          <button role="tab" data-tab="plan" aria-selected="false">Governance Plan</button>
-          <button role="tab" data-tab="execution" aria-selected="false">Execution</button>
-          <button role="tab" data-tab="publication" aria-selected="false">Publication</button>
-          <button role="tab" data-tab="trust" aria-selected="false">Trust</button>
-        </div>
-        <div id="stage" class="stage-panel" role="tabpanel" tabindex="0">
-          <div class="empty-state"><span>01</span><h2>Purpose before data</h2><p>Start the analysis to interpret intent and discover governed assets.</p></div>
+          <textarea id="question" class="question" rows="2">Why are California fitness customers abandoning their plans in week two, and may we segment results by plan difficulty, workout frequency, subscription tier, and recovery trend?</textarea>
+          <div class="facts">
+            <div><span>Jurisdiction</span><strong>California</strong></div>
+            <div><span>Output class</span><strong>Aggregate</strong></div>
+            <div><span>Sources</span><strong>Awaiting discovery</strong></div>
+          </div>
         </div>
       </section>
-
-      <aside class="evidence-rail" aria-label="Evidence from DataHub and RegLineage">
-        <div class="evidence-heading"><div><p class="eyebrow">Independent evidence</p><h2>Evidence rail</h2></div><span id="analysis-id" class="mono">Not started</span></div>
-        <div id="evidence" class="evidence-scroll"><p class="muted">Assets, approved context, lineage, and integrity anchors appear here.</p></div>
-      </aside>
     </main>
+
+    <footer class="action-dock">
+      <div>
+        <span>Next valid human action</span>
+        <strong id="next-action-label">Submit the governed question</strong>
+      </div>
+      <div id="controls"><button class="primary" data-action="start" type="button">Start analysis <span aria-hidden="true">→</span></button></div>
+      <p id="error" class="error" role="alert"></p>
+    </footer>
   </div>
+
+  <dialog id="evidence-drawer" class="evidence-drawer" aria-labelledby="evidence-title">
+    <header>
+      <div><p class="kicker">Independent evidence</p><h2 id="evidence-title">The complete record</h2></div>
+      <button class="icon-button" data-close="evidence-drawer" type="button" aria-label="Close evidence">×</button>
+    </header>
+    <p id="analysis-id" class="analysis-id">No analysis started</p>
+    <div id="evidence-sections" class="evidence-sections"></div>
+  </dialog>
+
+  <dialog id="plan-dialog" class="sheet" aria-labelledby="plan-dialog-title">
+    <form id="plan-form">
+      <button class="icon-button close" data-close="plan-dialog" type="button" aria-label="Close">×</button>
+      <p class="kicker">Human gate 01</p>
+      <h2 id="plan-dialog-title">Approve the purpose-bound plan</h2>
+      <p>Confirm the permitted use, transformations, and output limits.</p>
+      <label>Reviewer<input id="plan-reviewer" name="reviewer" autocomplete="off"></label>
+      <label>Rationale<textarea id="plan-rationale" name="rationale" rows="3"></textarea></label>
+      <button class="primary" type="submit">Approve plan</button>
+    </form>
+  </dialog>
+
+  <dialog id="result-dialog" class="sheet" aria-labelledby="result-dialog-title">
+    <form id="result-form">
+      <button class="icon-button close" data-close="result-dialog" type="button" aria-label="Close">×</button>
+      <p class="kicker">Human gate 02</p>
+      <h2 id="result-dialog-title">Approve the aggregate result</h2>
+      <p>Confirm the finding, suppression, and stated limitations.</p>
+      <label>Reviewer<input id="result-reviewer" name="reviewer" autocomplete="off"></label>
+      <label>Rationale<textarea id="result-rationale" name="rationale" rows="3"></textarea></label>
+      <button class="primary" type="submit">Approve result</button>
+    </form>
+  </dialog>
+
+  <dialog id="publication-dialog" class="sheet" aria-labelledby="publication-dialog-title">
+    <form id="publication-form">
+      <button class="icon-button close" data-close="publication-dialog" type="button" aria-label="Close">×</button>
+      <p class="kicker">Publication</p>
+      <h2 id="publication-dialog-title">Publish approved evidence</h2>
+      <p>Write the fixed job, aggregate output, lineage, and Context Document to DataHub.</p>
+      <label>Requester<input id="requester" name="requester" autocomplete="off"></label>
+      <label>Idempotency key<input id="idempotency-key" name="idempotency-key" value="reglineage-video-demo" autocomplete="off"></label>
+      <button class="primary" type="submit">Publish to DataHub</button>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

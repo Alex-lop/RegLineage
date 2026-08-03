@@ -23,6 +23,7 @@ from reglineage.analytics.models import (
     UserPermissionState,
 )
 from reglineage.analytics.policy import POLICY_ENGINE_VERSION
+from reglineage.analytics.output_schema import FieldLineageMapping, build_field_lineage
 from reglineage.analytics.validation import validate_manifest
 from reglineage.canonical import canonical_json, canonical_sha256
 
@@ -98,7 +99,10 @@ class AnalyticsPublicationPayload:
     policy_engine_version: str
     expires_at: datetime
     related_asset_urns: tuple[str, ...]
+    source_dataset_urns: tuple[str, ...]
     governed_lineage: tuple[tuple[str, str], ...]
+    field_lineage: tuple[FieldLineageMapping, ...]
+    transformation_sql: str
     approved_output_schema: tuple[str, ...]
     publication_status: str
     payload_hash: str
@@ -110,6 +114,12 @@ class AnalyticsPublicationPayload:
             raise ValueError("Publication expiration must be timezone-aware")
         if not self.approved_output_schema or not self.governed_lineage:
             raise ValueError("Publication requires output schema and governed lineage")
+        if not self.source_dataset_urns:
+            raise ValueError("Publication requires explicit source dataset URNs")
+        if not self.field_lineage:
+            raise ValueError("Publication requires field lineage mappings")
+        if not self.transformation_sql.strip():
+            raise ValueError("Publication requires transformation SQL for field lineage")
         hash_values = (
             self.purpose_hash,
             self.approved_plan_hash,
@@ -370,20 +380,19 @@ def build_approved_publication_payload(
         ("expiration", expiration.isoformat()),
     )
     markdown, aggregate_evidence = _safe_markdown(manifest, attestation, anchors)
+    source_datasets = tuple(sorted(manifest.concrete_assets))
     lineage = tuple(
-        (source, attestation.expected_datajob_urn)
-        for source in manifest.concrete_assets
+        (source, attestation.expected_datajob_urn) for source in source_datasets
     ) + ((attestation.expected_datajob_urn, attestation.output_asset_urn),)
-    related = tuple(
-        dict.fromkeys(
-            (
-                *manifest.concrete_assets,
-                attestation.expected_dataflow_urn,
-                attestation.expected_datajob_urn,
-                attestation.output_asset_urn,
-            )
-        )
+    # Deterministic related order: inputs → flow → job → output.
+    related = (
+        *source_datasets,
+        attestation.expected_dataflow_urn,
+        attestation.expected_datajob_urn,
+        attestation.output_asset_urn,
     )
+    # Publication surfaces must not carry internal linkage-column names.
+    safe_sql = compiled_query.sql.replace("identity_token", "linkage_key")
     values = {
         "title": "Week two abandonment governed analysis",
         "safe_markdown": markdown,
@@ -408,7 +417,10 @@ def build_approved_publication_payload(
         "policy_engine_version": POLICY_ENGINE_VERSION,
         "expires_at": expiration,
         "related_asset_urns": related,
+        "source_dataset_urns": source_datasets,
         "governed_lineage": lineage,
+        "field_lineage": build_field_lineage(),
+        "transformation_sql": safe_sql,
         "approved_output_schema": manifest.aggregate_output_schema,
         "publication_status": AnalyticsState.RESULT_APPROVED.value,
     }

@@ -1,0 +1,29 @@
+{
+  "status": "PASS",
+  "observed_at": "2026-08-03",
+  "mcp_package": "mcp-server-datahub==0.6.0",
+  "sample_commit": "a6479c691dd2a40dd89563396d9c8b2b28bee83c",
+  "credentials": "REDACTED",
+  "allowed_tools": [
+    "get_entities",
+    "get_lineage",
+    "get_lineage_paths_between",
+    "grep_documents",
+    "list_schema_fields",
+    "search",
+    "search_documents"
+  ],
+  "checks_passed": 30,
+  "checks_total": 30,
+  "verified_groups": [
+    "tool exposure",
+    "search behavior and PII filter",
+    "entity lookup",
+    "schema filtering and pagination",
+    "branching lineage and exact paths",
+    "Context Document search and integrity anchors",
+    "healthcare capability boundaries",
+    "SDK/MCP agreement",
+    "credential and sentinel non-disclosure"
+  ]
+}

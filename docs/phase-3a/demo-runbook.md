@@ -20,7 +20,7 @@ automates either approval.
 - **1:18–1:52 — Execution:** approve the fresh plan, run the fixed compiler, and show exclusions, suppression, and the finding.
 - **1:52–2:15 — Publication:** approve and publish the DataFlow, DataJob, aggregate Dataset, five edges, and Context Document.
 - **2:15–2:35 — DataHub:** cut to the document and lineage at `http://localhost:9002`.
-- **2:35–2:53 — MCP:** show a separate read-only MCP session corroborating document, schema, lineage, and hashes.
+- **2:35–2:53 — Skill + MCP:** invoke `datahub-purpose-bound-analysis` in a separate read-only MCP session and corroborate document, schema, lineage, and hashes.
 - **2:53–3:00 — Finale:** return to the green trust receipt and “auditable right to exist.”
 
 ## Presenter language

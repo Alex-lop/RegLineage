@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import urllib.error
 import urllib.request
@@ -22,6 +23,20 @@ SUPPORTED_DIMENSIONS = (
     "subscription_tier",
     "recovery_trend",
 )
+
+
+def matches_fitness_template(question: str) -> bool:
+    """Match only the registered week-two fitness-abandonment question."""
+
+    lowered = question.lower()
+    return all(
+        re.search(pattern, lowered)
+        for pattern in (
+            r"\b(fitness|workouts?|exercise|recovery|training plans?)\b",
+            r"\b(abandon\w*|churn\w*|retention|drop(?:ping)?[ -]?off)\b",
+            r"\b(week[ -]?(?:two|2)|second week)\b",
+        )
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,17 +211,19 @@ class ScriptedAgentModel:
         )
         customer_level = any(
             value in lowered
-            for value in ("raw row", "customer-level", "individual", "email address")
+            for value in (
+                "raw row",
+                "raw record",
+                "customer-level",
+                "individual",
+                "email address",
+                "patient name",
+                "named patient",
+            )
         )
-        # ponytail: one registered template only; replace this lexical gate with the
-        # template registry matcher when Phase 3B adds a second template.
-        template_match = any(
-            value in lowered
-            for value in ("fitness", "workout", "recovery", "plan difficulty")
-        ) and any(
-            value in lowered
-            for value in ("abandon", "churn", "retention", "week two", "week 2")
-        )
+        # ponytail: one registered template only; replace this gate with the registry
+        # matcher when a second executable template exists.
+        template_match = matches_fitness_template(question)
         values = {
             "question_hash": canonical_sha256(question),
             "approved_purpose": "product_experience_improvement",
@@ -377,9 +394,19 @@ class OpenAIAgentModel:
         output_class = str(payload["requested_output_class"])
         candidate = payload["candidate_template"]
         needs_clarification = bool(payload["needs_clarification"])
-        if unsupported or output_class == "CUSTOMER_LEVEL":
+        lexical_match = matches_fitness_template(question)
+        if (
+            unsupported
+            or output_class == "CUSTOMER_LEVEL"
+            or not lexical_match
+        ):
             candidate = None
             needs_clarification = True
+        reason_codes = tuple(str(item) for item in payload["reason_codes"])
+        if not lexical_match:
+            reason_codes = ("NO_REGISTERED_TEMPLATE_MATCH",)
+        elif output_class == "CUSTOMER_LEVEL":
+            reason_codes = ("RAW_OUTPUT_PROHIBITED",)
         values = {
             "question_hash": canonical_sha256(question),
             "approved_purpose": "product_experience_improvement",
@@ -389,7 +416,7 @@ class OpenAIAgentModel:
             "requested_output_class": output_class,
             "candidate_template": candidate,
             "needs_clarification": needs_clarification,
-            "reason_codes": tuple(str(item) for item in payload["reason_codes"]),
+            "reason_codes": reason_codes,
         }
         return AnalysisIntent(**values, intent_hash=canonical_sha256(values))
 

@@ -20,6 +20,7 @@ from reglineage.agent.models import (
     DirectiveType,
     ScriptedAgentModel,
     TrustReceipt,
+    matches_fitness_template,
 )
 from reglineage.analytics.compiler import FITNESS_ACCESSED_FIELDS, compile_plan
 from reglineage.analytics.duckdb_engine import DuckDBAnalyticsEngine
@@ -52,6 +53,11 @@ from reglineage.analytics.models import (
     ReasonCode,
     UserPermissionState,
 )
+from reglineage.analytics.output_schema import (
+    build_field_lineage,
+    field_lineage_summary,
+    output_type,
+)
 from reglineage.analytics.publication_service import AnalyticsPublicationService
 from reglineage.analytics.serialization import from_canonical
 from reglineage.analytics.service import AnalyticsWorkflowService
@@ -79,7 +85,9 @@ MAX_DIRECTIVES = 8
 LIVE_MUTATION_CONFIRMATION = "MUTATE REGLINEAGE DEMO GOVERNANCE"
 _EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
 _RAW_BOUNDARY = re.compile(
-    r"\b(individual|customer[- ]level|raw rows?|email addresses?|named users?)\b", re.I
+    r"\b(individual|customer[- ]level|raw (?:rows?|records?)|email addresses?|"
+    r"named users?|patient names?|named patients?)\b",
+    re.I,
 )
 
 
@@ -207,7 +215,10 @@ class GuidedAgentService:
                 "contract and will not be exposed.",
             )
             self._save(session_id, state="CAPABILITY_UNSUPPORTED", payload=payload)
-        elif intent.candidate_template != FITNESS_TEMPLATE_ID:
+        elif (
+            intent.candidate_template != FITNESS_TEMPLATE_ID
+            or not matches_fitness_template(question)
+        ):
             self._message(
                 session_id,
                 "No registered analysis template matches this question. Reason: "
@@ -253,7 +264,10 @@ class GuidedAgentService:
         elif session["state"] in {"CAPABILITY_UNSUPPORTED", "CLARIFICATION_REQUIRED"}:
             intent = self.fallback_model.interpret_intent(message)
             payload["analysis_intent"] = canonical_data(intent)
-            if intent.candidate_template != FITNESS_TEMPLATE_ID:
+            if (
+                intent.candidate_template != FITNESS_TEMPLATE_ID
+                or not matches_fitness_template(message)
+            ):
                 self._message(
                     session_id,
                     "No registered analysis template matches this question. Reason: "
@@ -462,6 +476,7 @@ class GuidedAgentService:
             f"Published and read-back verified in DataHub: {receipt.document_urn}",
         )
         session["payload"]["datahub_writes"] = 9
+        session["payload"]["field_lineage"] = field_lineage_summary(build_field_lineage())
         self._save(session_id, state=run.state.value, payload=session["payload"])
         view = self.get_session(session_id)
         view["publication"]["receipt"] = canonical_data(receipt)
@@ -496,6 +511,7 @@ class GuidedAgentService:
             "decision_trace": self.store.list_agent_tool_events(session_id),
             "run_metrics": self._run_metrics(session),
             "trust_receipt": payload.get("trust_receipt"),
+            "field_lineage": payload.get("field_lineage", ()),
             "governance_drift_active": payload.get("governance_drift_active", False),
             "error": payload["error"],
             "purpose": None,
@@ -608,6 +624,7 @@ class GuidedAgentService:
             *((urn, ANALYTICS_JOB_URN) for urn in INPUT_URNS),
             (ANALYTICS_JOB_URN, COHORT_OUTPUT_URN),
         )
+        field_lineage = field_lineage_summary(build_field_lineage())
         anchors = {
             "approved_plan_hash": artifacts["plan"].plan_hash,
             "manifest_hash": artifacts["manifest"].manifest_hash,
@@ -619,20 +636,29 @@ class GuidedAgentService:
             "context_document_urn": str(receipt["document_urn"]),
             "output_dataset_urn": COHORT_OUTPUT_URN,
             "expected_schema": artifacts["plan"].approved_output_schema,
+            "expected_schema_types": tuple(
+                (field, output_type(field))
+                for field in artifacts["plan"].approved_output_schema
+            ),
             "expected_lineage_edges": edges,
+            "expected_field_lineage": field_lineage,
             "integrity_anchors": anchors,
+            "context_snapshot_hashes": artifacts["plan"].context_snapshot_hashes,
         }
         bundle_hash = canonical_sha256(evidence)
         prompt = (
             "Independently verify this published RegLineage analysis using only "
             "the read-only DataHub MCP tools. Search for and read Context Document "
             f"{evidence['context_document_urn']}; confirm its plan, manifest, "
-            "attestation, result approval, and request hashes match the provided "
-            f"integrity anchors; list schema fields for {COHORT_OUTPUT_URN} and "
-            "confirm the exact expected aggregate schema with no email, token, or "
-            "raw biometric field; inspect lineage and confirm exactly four source-to-"
-            "job edges plus the job-to-output edge. Report mismatches and do not "
-            f"mutate DataHub. Expected evidence bundle hash: {bundle_hash}."
+            "attestation, result approval, request, and context_snapshot hashes "
+            "match the provided integrity anchors; list schema fields for "
+            f"{COHORT_OUTPUT_URN} and confirm the exact expected aggregate schema "
+            "with types and no email, token, or raw biometric field; inspect process "
+            "lineage and confirm exactly four source-to-job edges plus the "
+            "job-to-output edge; note published column-level lineage from sources to "
+            "the cohort Dataset (dataset→dataset CLL, separate from process edges). "
+            "Report mismatches and do not mutate DataHub. Expected evidence bundle "
+            f"hash: {bundle_hash}."
         )
         return {
             **evidence,
@@ -1007,6 +1033,7 @@ class GuidedAgentService:
         }
         failures: list[str] = []
         observed_schema = tuple(read_back.get("output_schema", ()))
+        observed_types = tuple(read_back.get("output_schema_types", ()))
         observed_lineage = tuple(read_back.get("lineage", ()))
         document = read_back.get("document", {})
         custom = (
@@ -1014,11 +1041,19 @@ class GuidedAgentService:
         )
         if set(observed_schema) != set(plan.approved_output_schema):
             failures.append("OUTPUT_SCHEMA_DRIFT")
+        expected_types = {
+            (field, output_type(field)) for field in plan.approved_output_schema
+        }
+        if set(observed_types) != expected_types:
+            failures.append("OUTPUT_SCHEMA_TYPE_DRIFT")
         if set(observed_lineage) != expected_lineage:
             failures.append("LINEAGE_DRIFT")
         if not isinstance(custom, dict):
             failures.append("CONTEXT_DOCUMENT_UNREADABLE")
             custom = {}
+        expected_context = ",".join(plan.context_snapshot_hashes)
+        if custom.get("context_snapshot_hashes") != expected_context:
+            failures.append("CONTEXT_SNAPSHOT_HASH_MISMATCH")
         anchors = {
             "approved_plan_hash": plan.plan_hash,
             "manifest_hash": artifacts["manifest"].manifest_hash,
@@ -1039,6 +1074,7 @@ class GuidedAgentService:
         if fingerprint != publication_receipt["read_back_fingerprint"]:
             failures.append("READ_BACK_FINGERPRINT_CHANGED")
 
+        field_lineage = read_back.get("field_lineage", ())
         now = datetime.now(timezone.utc)
         values = {
             "verification_id": f"verification:{uuid4().hex[:12]}",
@@ -1060,6 +1096,7 @@ class GuidedAgentService:
         }
         receipt = TrustReceipt(**values, receipt_hash=canonical_sha256(values))
         payload["trust_receipt"] = canonical_data(receipt)
+        payload["field_lineage"] = field_lineage
         self._save(session_id, state=run.state.value, payload=payload)
         self.store.append_audit(
             analysis_id=run.analysis_id,

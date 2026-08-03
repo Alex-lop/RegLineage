@@ -4,11 +4,11 @@
 STATUS: CAPTURED_LIVE
 DATE: 2026-08-03
 GMS: http://localhost:8080 (authorized read-only PAT supplied to the recording process)
-PACKAGE: mcp-server-datahub@latest
+PACKAGE: mcp-server-datahub==0.6.0
 EVIDENCE_RUN: analytics:fitness-retention-2026-07 / idempotency-key phase2c-mcp-evidence-v1
 PUBLISHED_DOCUMENT: urn:li:document:reglineage_probe_week_2_abandonment_ccb25d1195731c89
 CODEX ENABLED TOOLS: search, get_entities, list_schema_fields, get_lineage,
-  get_lineage_paths_between, search_documents, get_dataset_queries
+  get_lineage_paths_between, search_documents, grep_documents
 DISABLED BY ALLOWLIST INTENT: save_document and all mutations (SDK owns writes)
 ```
 
@@ -16,11 +16,10 @@ User-level MCP configuration is intentionally not committed. The seed → approv
 cycle below used the existing CLI scripts; MCP was used only afterward for read-only
 discovery by a later agent.
 
-This capture predates the hardened recording declaration. The current user-level
-declaration pins `mcp-server-datahub==0.6.0`, forwards `DATAHUB_GMS_TOKEN` by name,
-allows exactly seven read-only tools (including `grep_documents`), disables save,
-user, and mutation tools, and uses a 120-second startup timeout. A full Codex restart
-is required after supplying the replacement PAT from macOS Keychain.
+The recording declaration pins `mcp-server-datahub==0.6.0`, forwards
+`DATAHUB_GMS_TOKEN` by name, allows exactly seven read-only tools, and disables save,
+user, and mutation tools. Credentials and user-level MCP configuration are not
+committed.
 
 ```text
 STATUS: CAPTURED_AFTER_PUBLISH
@@ -67,13 +66,16 @@ STATUS: CAPTURED_AFTER_PUBLISH
     payload_hash=a886156a7dd8…62ccaa60
     attestation_hash=760efb771c87…8d3f6c10
 
-> GraphQL searchAcrossLineage(output dataset, UPSTREAM, count=20)
-< total=5
-  degree1: dataJob reglineage_probe_week_2_abandonment_analysis
-  degree2: biometric_summaries, customer_profiles, subscription_events, workout_sessions
-  NOTE: MCP get_lineage returned empty on this Core 1.5.0.6 build; the same
-  upstream set is verified by the publisher read-back receipt and by GraphQL.
+> get_lineage(raw_patients, downstream, max_hops=3)
+< staging_patients, mart_billing, mart_demographics
+
+> get_lineage_paths_between(raw_patients, mart_billing / mart_demographics)
+< both exact branch paths found; MCP and SDK URNs, 15 schema fields, lineage,
+  and Context Document observations agree
 ```
+
+The full authenticated healthcare contract passed 30/30 checks. See the redacted
+[`mcp-contract-evidence.json`](../phase-3a/mcp-contract-evidence.json).
 
 The Context Document and output are synthetic. Hashes above are truncated for the
 checked-in transcript; the live document retains full hashes for verification.
@@ -86,3 +88,15 @@ checked-in transcript; the live document retains full hashes for verification.
    with the Context Document so the next plan can bind approved-context hashes.
 4. Aggregate output schema stays free of raw identifiers — the inheritance surface is
    purpose-bound evidence, not raw data.
+
+## Lineage hardening note (2026-08-03)
+
+Post-hardening publications also write:
+
+- Explicit DataJob `inlets` = the four source Datasets (not a related-asset slice).
+- Aggregate field descriptions + `reglineage_output_class=AGGREGATE_ONLY` on the cohort Dataset.
+- Dataset→dataset column lineage (CLL) for cohort fields, separate from the five process edges.
+- Trust receipt checks for schema **types** and `context_snapshot_hashes`.
+
+Re-run seed → publish after pulling these changes before filming; prior documents remain valid
+process-lineage evidence but may lack field descriptions / CLL until republished.

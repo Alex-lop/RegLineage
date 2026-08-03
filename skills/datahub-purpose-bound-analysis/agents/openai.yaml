@@ -1,4 +1,10 @@
 interface:
   display_name: "DataHub Purpose-Bound Analysis"
-  short_description: "Plan and verify governed analytics with DataHub context."
-  default_prompt: "Use approved DataHub context to build a purpose-bound analytics plan, require human review, and verify publication lineage."
+  short_description: "Plan and verify governed DataHub analytics"
+  default_prompt: "Use $datahub-purpose-bound-analysis to build a purpose-bound analytics plan and verify its publication evidence."
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "datahub"
+      description: "Read-only DataHub catalog and document discovery"

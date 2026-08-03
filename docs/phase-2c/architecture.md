@@ -22,13 +22,21 @@ runtime attestation + manifest → result approval
 metadata/permission/expiry/manifest/leakage revalidation
                          │
                          ▼
-DataFlow + DataJob + aggregate Dataset + lineage + Document
+DataFlow + DataJob + aggregate Dataset + process lineage + field lineage + Document
                          │
                          ▼
 schema/edge/document/hash read-back → immutable receipt → PUBLISHED
 ```
 
 The output schema is fixed to four grouping dimensions and three aggregate metrics. Email, linkage tokens, tokenization keys, customer rows, raw biometric values, and suppressed-cell dimensions never enter the publication payload. A partial write is not destructively rolled back; the run becomes `PUBLICATION_FAILED` and retains its idempotent request for diagnosis or resumption.
+
+## Process lineage vs field lineage
+
+**Process lineage** (verified as exactly five edges): each of the four source Datasets → DataJob → aggregate output Dataset. DataJob `inlets` are the explicit `source_dataset_urns` from the publication payload (never a slice of `related_asset_urns`).
+
+**Field lineage** (column-level): published separately as dataset→dataset column lineage because the DataHub SDK only accepts `column_lineage` on dataset→dataset edges. Process edges remain Job-mediated; field mappings explain which output columns derive from which governed inputs (for example `recovery_trend_band` ← biometric `resting_heart_rate_trend`). Transformation SQL published with field lineage is redacted (`identity_token` → `linkage_key`) so publication surfaces stay leakage-clean.
+
+Output Dataset fields carry aggregate-only descriptions and `reglineage_output_class=AGGREGATE_ONLY`. Fresh trust receipts re-check schema names **and** types plus `context_snapshot_hashes` on the Context Document.
 
 ## Core 1.5 compatibility
 

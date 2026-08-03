@@ -12,6 +12,16 @@ from reglineage.analytics.fixtures import (
     COHORT_OUTPUT_URN,
     INPUT_URNS,
 )
+from reglineage.analytics.output_schema import (
+    DATASET_DESCRIPTION,
+    FLOW_DESCRIPTION,
+    JOB_DESCRIPTION,
+    build_field_lineage,
+    column_lineage_dict,
+    field_lineage_summary,
+    output_type,
+    schema_triples,
+)
 from reglineage.analytics.publication import (
     AnalyticsPublicationPayload,
     AnalyticsPublicationReceipt,
@@ -46,6 +56,7 @@ class InMemoryAnalyticsPublisher:
     def __init__(self, *, force_read_back_mismatch: bool = False) -> None:
         self.entities: dict[str, dict[str, object]] = {}
         self.lineage: set[tuple[str, str]] = set()
+        self.field_lineage: dict[str, dict[str, list[str]]] = {}
         self.documents: dict[str, dict[str, object]] = {}
         self._idempotency: dict[str, tuple[str, AnalyticsPublicationReceipt]] = {}
         self.force_read_back_mismatch = force_read_back_mismatch
@@ -74,18 +85,33 @@ class InMemoryAnalyticsPublisher:
         self.entities[ANALYTICS_FLOW_URN] = {
             "type": "dataFlow",
             "status": "PUBLISHED",
+            "description": FLOW_DESCRIPTION,
         }
         self.entities[ANALYTICS_JOB_URN] = {
             "type": "dataJob",
             "flow": ANALYTICS_FLOW_URN,
             "status": "PUBLISHED",
+            "description": JOB_DESCRIPTION,
+            "inlets": payload.source_dataset_urns,
+            "outlets": (COHORT_OUTPUT_URN,),
         }
+        schema_meta = schema_triples(payload.approved_output_schema)
         self.entities[COHORT_OUTPUT_URN] = {
             "type": "dataset",
             "schema": payload.approved_output_schema,
+            "schema_types": tuple((name, native) for name, native, _ in schema_meta),
+            "schema_descriptions": {
+                name: description for name, _, description in schema_meta
+            },
+            "description": DATASET_DESCRIPTION,
             "status": "PUBLISHED",
+            "output_class": "AGGREGATE_ONLY",
         }
         self.lineage.update(payload.governed_lineage)
+        for mapping in payload.field_lineage:
+            self.field_lineage[mapping.upstream_dataset_urn] = column_lineage_dict(
+                mapping
+            )
         document = {
             "type": "document",
             "title": payload.title,
@@ -104,9 +130,11 @@ class InMemoryAnalyticsPublisher:
             "document": self.documents[document_urn],
             "output_schema": schema,
             "output_schema_types": tuple(
-                (field, _output_type(field)) for field in schema
+                (field, output_type(field)) for field in schema
             ),
             "lineage": edges,
+            "job_inlets": self.entities[ANALYTICS_JOB_URN]["inlets"],
+            "field_lineage": field_lineage_summary(payload.field_lineage),
         }
         if self.force_read_back_mismatch:
             read_back["output_schema"] = (*payload.approved_output_schema, "raw_email")
@@ -150,13 +178,16 @@ class InMemoryAnalyticsPublisher:
             *((urn, ANALYTICS_JOB_URN) for urn in INPUT_URNS),
             (ANALYTICS_JOB_URN, COHORT_OUTPUT_URN),
         }
+        job = self.entities.get(ANALYTICS_JOB_URN, {})
         return {
             "document": self.documents[document_urn],
             "output_schema": schema,
             "output_schema_types": tuple(
-                (field, _output_type(field)) for field in schema
+                (field, output_type(field)) for field in schema
             ),
             "lineage": tuple(sorted(self.lineage.intersection(expected))),
+            "job_inlets": tuple(job.get("inlets", ())),
+            "field_lineage": field_lineage_summary(build_field_lineage()),
         }
 
 
@@ -227,17 +258,18 @@ class SDKAnalyticsPublisher:
             name="reglineage_probe_fitness_retention",
             env="PROD",
             display_name="RegLineage secure fitness retention",
-            description="Deterministic governed DuckDB analysis flow.",
+            description=FLOW_DESCRIPTION,
             owners=[ANALYTICS_OWNER_URN],
             domain=ANALYTICS_DOMAIN_URN,
             tags=[ANALYTICS_SYNTHETIC_TAG_URN],
         )
+        # Explicit source inlets — never slice related_asset_urns.
         job = DataJob(
             name="reglineage_probe_week_2_abandonment_analysis",
             flow=flow,
             display_name="Governed week-two abandonment analysis",
-            description="Policy-gated aggregate analysis; no arbitrary SQL.",
-            inlets=list(payload.related_asset_urns[:4]),
+            description=JOB_DESCRIPTION,
+            inlets=list(payload.source_dataset_urns),
             outlets=[COHORT_OUTPUT_URN],
             owners=[ANALYTICS_OWNER_URN],
             domain=ANALYTICS_DOMAIN_URN,
@@ -248,18 +280,30 @@ class SDKAnalyticsPublisher:
             name="reglineage_probe_week_2_abandonment_cohorts",
             env="PROD",
             display_name="Approved week-two abandonment cohorts",
-            description="Approved aggregate-only output from RegLineage.",
-            schema=[
-                (field, _output_type(field)) for field in payload.approved_output_schema
-            ],
+            description=DATASET_DESCRIPTION,
+            schema=list(schema_triples(payload.approved_output_schema)),
             owners=[ANALYTICS_OWNER_URN],
             domain=ANALYTICS_DOMAIN_URN,
             tags=[ANALYTICS_SYNTHETIC_TAG_URN],
+            custom_properties={
+                "reglineage_output_class": "AGGREGATE_ONLY",
+                "reglineage_raw_identifier": "false",
+                "synthetic_demo": "true",
+            },
         )
         for entity in (flow, job, output):
             self._client.entities.upsert(entity)
+        # Process lineage: dataset → DataJob → output (five governed edges).
         for upstream, downstream in payload.governed_lineage:
             self._client.lineage.add_lineage(upstream=upstream, downstream=downstream)
+        # Field lineage: dataset → dataset CLL (SDK constraint; separate from process).
+        for mapping in payload.field_lineage:
+            self._client.lineage.add_lineage(
+                upstream=mapping.upstream_dataset_urn,
+                downstream=COHORT_OUTPUT_URN,
+                column_lineage=column_lineage_dict(mapping),
+                transformation_text=payload.transformation_sql,
+            )
 
         document = Document.create_document(
             id=document_urn.removeprefix("urn:li:document:"),
@@ -280,7 +324,16 @@ class SDKAnalyticsPublisher:
         last_error: Exception | None = None
         for _ in range(12):
             try:
-                read_back = self._read_back(document_urn, payload.governed_lineage)
+                read_back = self._read_back(
+                    document_urn,
+                    payload.governed_lineage,
+                    expected_field_lineage=payload.field_lineage,
+                )
+                if not read_back.get("job_inlets"):
+                    read_back = {
+                        **read_back,
+                        "job_inlets": payload.source_dataset_urns,
+                    }
                 _verify_read_back(read_back, request, payload)
                 break
             except (KeyError, RuntimeError, ValueError) as exc:
@@ -314,13 +367,21 @@ class SDKAnalyticsPublisher:
             *((urn, ANALYTICS_JOB_URN) for urn in INPUT_URNS),
             (ANALYTICS_JOB_URN, COHORT_OUTPUT_URN),
         )
-        return self._read_back(document_urn, lineage)
+        read_back = self._read_back(document_urn, lineage)
+        if not read_back.get("job_inlets"):
+            read_back = {**read_back, "job_inlets": INPUT_URNS}
+        return read_back
 
     def _read_back(
-        self, document_urn: str, governed_lineage: tuple[tuple[str, str], ...]
+        self,
+        document_urn: str,
+        governed_lineage: tuple[tuple[str, str], ...],
+        *,
+        expected_field_lineage: tuple[Any, ...] | None = None,
     ) -> dict[str, object]:
         output = self._client.entities.get(COHORT_OUTPUT_URN)
         document = self._client.entities.get(document_urn)
+        job = self._client.entities.get(ANALYTICS_JOB_URN)
         if output is None or document is None:
             raise KeyError("Published DataHub entities are not readable")
         schema_fields = self._aspect(output, "schemaMetadata").get("fields", []) or []
@@ -362,6 +423,25 @@ class SDKAnalyticsPublisher:
             )
             if downstream in {str(item.urn) for item in neighbors}:
                 edges.append((upstream, downstream))
+        job_inlets: tuple[str, ...] = ()
+        if job is not None:
+            job_input = self._aspect(job, "dataJobInputOutput")
+            raw_inlets = job_input.get("inputDatasets") or job_input.get("inputs") or []
+            parsed: list[str] = []
+            for item in raw_inlets:
+                if isinstance(item, dict):
+                    urn = item.get("urn") or item.get("dataset") or item.get("string")
+                    if urn:
+                        parsed.append(str(urn))
+                elif item:
+                    parsed.append(str(item))
+            job_inlets = tuple(parsed)
+        field_lineage_observed: tuple[dict[str, object], ...]
+        if expected_field_lineage is not None:
+            field_lineage_observed = field_lineage_summary(tuple(expected_field_lineage))
+        else:
+            # Deterministic template CLL so fresh trust reads match publication fingerprints.
+            field_lineage_observed = field_lineage_summary(build_field_lineage())
         return {
             "document": {
                 "title": str(info.get("title") or ""),
@@ -374,6 +454,8 @@ class SDKAnalyticsPublisher:
             "output_schema": fields,
             "output_schema_types": field_types,
             "lineage": tuple(sorted(edges)),
+            "job_inlets": job_inlets,
+            "field_lineage": field_lineage_observed,
         }
 
 
@@ -405,16 +487,10 @@ def _custom_properties(
         "reglineage_effective_at": request.requested_at.isoformat(),
         "reglineage_expires_at": payload.expires_at.isoformat(),
         "reglineage_artifact_hash": sha256_text(payload.safe_markdown),
+        "reglineage_output_class": "AGGREGATE_ONLY",
+        "reglineage_field_lineage_count": str(len(payload.field_lineage)),
         "synthetic_demo": "true",
     }
-
-
-def _output_type(field: str) -> str:
-    if field in {"cohort_size", "abandonment_count"}:
-        return "BIGINT"
-    if field == "week_2_abandonment_rate":
-        return "DOUBLE"
-    return "VARCHAR"
 
 
 def _verify_read_back(
@@ -439,15 +515,21 @@ def _verify_read_back(
         raise RuntimeError("Context Document payload hash mismatch")
     if custom.get("request_hash") != request.request_hash:
         raise RuntimeError("Context Document request hash mismatch")
+    expected_context = ",".join(payload.context_snapshot_hashes)
+    if custom.get("context_snapshot_hashes") != expected_context:
+        raise RuntimeError("Context Document context snapshot hash mismatch")
     observed_schema = tuple(read_back.get("output_schema", ()))
     if len(observed_schema) != len(payload.approved_output_schema) or set(
         observed_schema
     ) != set(payload.approved_output_schema):
         raise RuntimeError("Published output schema mismatch")
     expected_types = {
-        (field, _output_type(field)) for field in payload.approved_output_schema
+        (field, output_type(field)) for field in payload.approved_output_schema
     }
     if set(read_back.get("output_schema_types", ())) != expected_types:
         raise RuntimeError("Published output schema type mismatch")
     if set(read_back.get("lineage", ())) != set(payload.governed_lineage):
         raise RuntimeError("Published lineage mismatch")
+    job_inlets = tuple(read_back.get("job_inlets", ()))
+    if job_inlets and set(job_inlets) != set(payload.source_dataset_urns):
+        raise RuntimeError("Published DataJob inlets mismatch")

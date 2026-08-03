@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/MainImage.png" alt="RegLineage — purpose-bound data activation" width="480"/>
+  <img src="docs/images/Horizontal_profile_baby_blue_transparent.png" alt="RegLineage — purpose-bound data activation" width="480"/>
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
 
 **Category:** Open / Wildcard (regulatory automation), with an **Agents That Do Real Work** write-back beat.
 
-RegLineage is not a chat wrapper over DataHub and not another text-to-SQL Analytics Agent. It closes the loop:
+RegLineage is a **DataHub Skill backed by a governed execution runtime**. It complements DataHub's Analytics Agent rather than rebuilding text-to-SQL: the skill handles discovery and explanation while deterministic application code owns authorization, execution, approval, and publication.
 
 ```text
 question → governed discovery → policy gate → dual human approvals
@@ -28,7 +28,7 @@ question → governed discovery → policy gate → dual human approvals
         → read-only MCP discovery by the next agent
 ```
 
-**Judge-proof demo (no live GMS required):**
+**Offline rehearsal (no live GMS required):**
 
 ```shell
 export REGLINEAGE_TOKENIZATION_KEY="replace-with-a-secure-demo-key-of-32-bytes!!"
@@ -36,12 +36,15 @@ uv run python scripts/rehearse_phase3a_demo.py   # golden path + drift + unsuppo
 uv run python -m reglineage serve                # open http://127.0.0.1:8000
 ```
 
+The final judged recording uses authenticated DataHub Core plus the pinned read-only MCP server; the offline rehearsal is a deterministic fallback, not integration evidence.
+
 Judged path: [`docs/phase-3a/demo-runbook.md`](docs/phase-3a/demo-runbook.md) · Video shot list: [`docs/phase-3a/video-shot-list.md`](docs/phase-3a/video-shot-list.md) · Fit thesis: [`docs/phase-3a/hackathon-fit.md`](docs/phase-3a/hackathon-fit.md)
 
 **Sample artifacts for judges**
 
 | Artifact | Where |
 |---|---|
+| Authenticated MCP contract evidence (30/30) | [`docs/phase-3a/mcp-contract-evidence.json`](docs/phase-3a/mcp-contract-evidence.json) |
 | Captured MCP discovery (post-publish inheritance) | [`docs/phase-2c/mcp-discovery-transcript.md`](docs/phase-2c/mcp-discovery-transcript.md) |
 | Example approved Context Document body | [`docs/phase-2c/example-approved-context.md`](docs/phase-2c/example-approved-context.md) |
 | Reusable OSS skill | [`skills/datahub-purpose-bound-analysis/`](skills/datahub-purpose-bound-analysis/) |
@@ -61,7 +64,7 @@ Privacy is a hard constraint — not the product goal. The goal is to let compan
 > **Subject to** user permissions, disclosed purposes, legal restrictions, and security requirements
 
 <p align="center">
-  <img src="docs/images/App_icon.png" alt="RegLineage app icon" width="120"/>
+  <img src="docs/images/App_icon_baby_blue_transparent.png" alt="RegLineage app icon" width="120"/>
 </p>
 
 ---
@@ -102,7 +105,7 @@ This repo is the DataHub Hackathon entry. Implementation is incremental:
 | 1A–1B | Regulatory corpus, deterministic matching, citation validation, human review, publication gate | Complete |
 | 2A | Analytics contracts, field/join policy gate, synthetic metadata | Complete |
 | 2B | Restricted compilation, HMAC linkage, DuckDB execution, runtime attestation, suppression | Complete |
-| 2C | Live field governance, verified aggregate publication, searchable Context Document | Implemented; captured read-only MCP discovery after publish |
+| 2C | Live field governance, verified aggregate publication, searchable Context Document | Implemented; authenticated MCP contract and post-publish discovery captured |
 | 3A | Guided analyst copilot, approved-context binding, explicit gates, drift challenge, fresh trust receipt | Implemented |
 | 3B–4 | More vetted templates and production hardening | Planned |
 
@@ -125,6 +128,15 @@ The synthetic app seeds two approved DataHub Context Documents (`DATA_USE_POLICY
 The only executable template is `fitness_week_2_abandonment`. Age-band and coarse-region grouping requests return `EXECUTION_TEMPLATE_UNSUPPORTED`; governance eligibility is not misrepresented as an available compiler. The optional OpenAI adapter selects typed navigation directives and interprets intent; a deterministic provider remains available for offline demos and provider failure.
 
 Container and Render deployment templates are included in [`Dockerfile`](Dockerfile) and [`render.yaml`](render.yaml). The reusable upstream-oriented skill is in [`skills/datahub-purpose-bound-analysis/`](skills/datahub-purpose-bound-analysis/) — package the same purpose-bound pattern for other DataHub agents. See the [Phase 3A demo runbook](docs/phase-3a/demo-runbook.md) for the judged path and [`docs/phase-3a/video-shot-list.md`](docs/phase-3a/video-shot-list.md) for the ≤3-minute Devpost recording order.
+
+Install DataHub's official discovery skills into Codex with the repository's verified command:
+
+```shell
+npx skills add datahub-project/datahub-skills -a codex
+npx skills add ./skills/datahub-purpose-bound-analysis -a codex -y --copy
+```
+
+The RegLineage skill permits only `search`, `get_entities`, `list_schema_fields`, `get_lineage`, `get_lineage_paths_between`, `search_documents`, and `grep_documents`. It cannot save documents, mutate catalog metadata, fetch dataset queries, execute SQL, approve, or publish.
 
 ## Phase 2C quickstart
 
@@ -200,6 +212,17 @@ RUN_DATAHUB_INTEGRATION=1 DATAHUB_GMS_TOKEN="<local-datahub-pat>" \
 See the [Phase 3A test evidence matrix](docs/phase-3a/test-evidence.md) for the
 DataHub scenarios adapted to RegLineage.
 
+The read-only MCP contract uses `mcp-server-datahub==0.6.0` and the official healthcare sample pinned at `a6479c691dd2a40dd89563396d9c8b2b28bee83c`. After ingesting that sample, run:
+
+```shell
+DATAHUB_GMS_URL="http://localhost:8080" \
+DATAHUB_GMS_TOKEN="<local-datahub-pat>" \
+DATAHUB_SAMPLE_ROOT="/path/to/static-assets/datasets/healthcare" \
+uv run python scripts/probes/datahub_mcp_contract_probe.py
+```
+
+The probe fails—not skips—when the sample pin, credentials, authentication, tool exposure, MCP behavior, SDK agreement, or leakage checks fail. Its redacted observed result is [`docs/phase-3a/mcp-contract-evidence.json`](docs/phase-3a/mcp-contract-evidence.json).
+
 ## Known limitations
 
 - The four input datasets, permissions, quality scores, and freshness timestamps are synthetic. Quality and freshness are DataHub properties, not warehouse-native observations.
@@ -207,7 +230,6 @@ DataHub scenarios adapted to RegLineage.
 - There is no arbitrary SQL, general analytics engine, production authentication/consent service, background worker, or digital-signature infrastructure.
 - The Context Document externally anchors content and approval hashes, but does not establish reviewer non-repudiation.
 - The Devpost gallery comparison must be rerun when the official gallery is available; this repository makes no submission-by-submission claims. Position against criteria in [`docs/phase-3a/hackathon-fit.md`](docs/phase-3a/hackathon-fit.md).
-- On DataHub Core 1.5.0.6, MCP `get_lineage` may return empty while GraphQL `searchAcrossLineage` and the publisher read-back both show the five governed edges; see the captured MCP transcript.
 ---
 
 ## Boundaries
@@ -217,7 +239,7 @@ RegLineage does not provide legal advice, declare compliance, or publish unrevie
 ---
 
 <p align="center">
-  <img src="docs/images/Stand_alone.png" alt="RegLineage icon" width="80"/>
+  <img src="docs/images/App_icon_baby_blue_transparent.png" alt="RegLineage icon" width="80"/>
 </p>
 
 <p align="center">

@@ -136,8 +136,11 @@ class VideoReadyApiTest(unittest.TestCase):
                     "context_document_urn",
                     "output_dataset_urn",
                     "expected_schema",
+                    "expected_schema_types",
                     "expected_lineage_edges",
+                    "expected_field_lineage",
                     "integrity_anchors",
+                    "context_snapshot_hashes",
                 )
             }
             self.assertEqual(handoff["canonical_bundle_hash"], canonical_sha256(evidence))

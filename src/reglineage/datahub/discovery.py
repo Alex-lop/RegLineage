@@ -299,12 +299,18 @@ class SDKCatalogDiscoveryGateway:
         if entity is None:
             raise KeyError(document_urn)
         info = self._aspect(entity, "documentInfo")
-        contents = info.get("contents") or {}
-        text = str(contents.get("text") or info.get("text") or "")
+        contents = info.get("contents")
+        custom_properties = info.get("customProperties")
+        related_assets = info.get("relatedAssets")
+        if not isinstance(contents, dict) or not isinstance(
+            custom_properties, dict
+        ) or not isinstance(related_assets, (list, tuple)):
+            raise ValueError("Context Document read-back shape is malformed")
+        text = str(contents.get("text") or "")
         related = tuple(
             sorted(
                 str(item.get("asset") or item.get("urn") or item.get("destinationUrn"))
-                for item in info.get("relatedAssets", []) or []
+                for item in related_assets
                 if isinstance(item, dict)
                 and (item.get("asset") or item.get("urn") or item.get("destinationUrn"))
             )
@@ -316,7 +322,7 @@ class SDKCatalogDiscoveryGateway:
             "related_asset_urns": related,
             "custom_properties": {
                 str(key): str(value)
-                for key, value in (info.get("customProperties") or {}).items()
+                for key, value in custom_properties.items()
             },
         }
         return _snapshot_from_document(document_urn, document)

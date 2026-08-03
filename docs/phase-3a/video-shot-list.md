@@ -1,7 +1,7 @@
 # Devpost video shot list (≤3 minutes)
 
-Record against synthetic mode unless a live DataHub tab is already warm.
-Rehearse first: `uv run python scripts/rehearse_phase3a_demo.py`.
+Rehearse in synthetic mode, then record against authenticated live DataHub with a
+separate read-only MCP session already warm.
 
 ## Setup (off camera)
 
@@ -11,8 +11,7 @@ uv run python -m reglineage serve
 ```
 
 Open `http://127.0.0.1:8000/?demo=1` (presenter mode). Clear any prior session
-(new private window). Keep a second tab ready with DataHub frontend or the MCP
-transcript for the inheritance beat.
+(new private window). Keep DataHub and the MCP session ready in separate tabs.
 
 ## Shot list
 
@@ -25,7 +24,7 @@ transcript for the inheritance beat.
 | 1:35–1:50 | Reset | Reset governance baseline → new session → approve → execute | “Fresh plan, fixed SQL, attestation, aggregate finding.” |
 | 1:50–2:20 | Publish | Approve result → Publish → Publication tab (Document/Dataset/Job links) | “Write-back: Context Document, output Dataset, DataJob, five lineage edges.” |
 | 2:20–2:40 | Verify | **Verify fresh DataHub state** → Trust tab green receipt | “Independent fresh read. Zero raw sensitive fields. Trust receipt.” |
-| 2:40–3:00 | MCP inherit | Trust tab MCP handoff / copy prompt, or transcript | “A later agent discovers the artifact read-only — the cycle continues.” |
+| 2:40–3:00 | Skill + MCP inherit | `datahub-purpose-bound-analysis` handoff, then live read-only MCP document/schema/lineage result | “The DataHub Skill discovers and explains; the governed runtime remains the authority.” |
 
 ## Language rules
 
@@ -36,7 +35,7 @@ Do **not** say: compliant, legal advice, cryptographically proves reviewer ident
 
 - [ ] Drift invalidation is visible before the happy-path publish
 - [ ] Trust receipt ends green (`VERIFIED`)
-- [ ] MCP handoff / document discovery beat shows write-back mattered
+- [ ] Live DataHub Skill/MCP discovery beat shows write-back mattered
 - [ ] Total runtime ≤ 3:00
 - [ ] No PATs, `.env`, or raw emails in frame
 - [ ] Prefer `?demo=1` so hashes stay truncated on camera
