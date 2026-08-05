@@ -10,15 +10,35 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, fields
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Protocol, runtime_checkable
 
 from reglineage.analytics.models import (
+    CAPABILITY_ORDER,
+    CAPABILITY_PROPERTY_KEYS,
+    CapabilityDecision,
     DataUsePassport,
     PermissionCategory,
     ProcessingMode,
+    capability_property_name,
     with_canonical_hash,
 )
+
+
+def _field_aspect_types() -> dict[str, Any]:
+    """Aspect classes read from a schemaField entity, resolved lazily."""
+    from datahub.metadata.schema_classes import (
+        GlobalTagsClass,
+        GlossaryTermsClass,
+        StructuredPropertiesClass,
+    )
+
+    return {
+        "structuredProperties": StructuredPropertiesClass,
+        "globalTags": GlobalTagsClass,
+        "glossaryTerms": GlossaryTermsClass,
+    }
+from reglineage.canonical import canonical_sha256
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,12 +159,31 @@ class SDKAnalyticsMetadataGateway:
             "required_permissions",
             "jurisdictions",
             "retention_expires_at",
-            "quality_score",
-            "freshness_observed_at",
             "allowed_join_targets",
             "required_reviewers",
             "provenance",
             "source_system",
+        }
+    )
+    # The five capability grants. Required on the structured-property path so
+    # DataHub is the authority for them; optional on the jsonProps compatibility
+    # path, which predates them.
+    _CAPABILITY_KEYS = frozenset(CAPABILITY_PROPERTY_KEYS)
+    _READABLE = _REQUIRED | _CAPABILITY_KEYS
+    # Empty is a meaningful value for these, and DataHub stores no empty
+    # assignment, so their absence means "none" rather than "unreadable".
+    _OPTIONAL_EMPTY = frozenset({"required_reviewers", "allowed_join_targets"})
+    # Multi-valued properties stay lists even when they hold a single value.
+    _MULTI_VALUED = frozenset(
+        {
+            "permitted_purposes",
+            "prohibited_purposes",
+            "allowed_processing_modes",
+            "required_permissions",
+            "jurisdictions",
+            "allowed_join_targets",
+            "required_reviewers",
+            "provenance",
         }
     )
 
@@ -154,6 +193,7 @@ class SDKAnalyticsMetadataGateway:
         token: str | None = None,
         *,
         client: Any | None = None,
+        graph: Any | None = None,
     ) -> None:
         if client is None:
             if not server:
@@ -163,6 +203,7 @@ class SDKAnalyticsMetadataGateway:
             client = DataHubClient(server=server, token=token)
             client.test_connection()
         self._client = client
+        self._graph = graph or getattr(client, "_graph", None)
         self._observed_mode = "live-datahub-jsonprops-compat"
 
     def capabilities(self) -> AnalyticsMetadataCapabilities:
@@ -176,7 +217,7 @@ class SDKAnalyticsMetadataGateway:
             ownership=True,
             domain=True,
             lineage=True,
-            quality_freshness=True,
+            quality_freshness=self._graph is not None,
             provenance=True,
             source=self._observed_mode,
             context_documents=True,
@@ -236,6 +277,27 @@ class SDKAnalyticsMetadataGateway:
                     return value[key]
         return value
 
+    def _field_aspects(self, field_urn: str) -> dict[str, Any] | None:
+        """Read a schemaField's aspects through the graph client.
+
+        ``entities.get`` raises ``Entity type schemaField is not yet supported``
+        on the pinned SDK, which is why field-level structured properties looked
+        unavailable.  The graph client reads the same aspects directly.
+        """
+
+        graph = getattr(self._client, "_graph", None)
+        if graph is None or not hasattr(graph, "get_aspect"):
+            return None
+        aspects: dict[str, Any] = {}
+        for name, aspect_type in _field_aspect_types().items():
+            try:
+                aspect = graph.get_aspect(entity_urn=field_urn, aspect_type=aspect_type)
+            except Exception:
+                continue
+            if aspect is not None:
+                aspects[name] = aspect
+        return {"aspects": aspects} if aspects else None
+
     def _structured_values(self, entity: Any) -> dict[str, Any]:
         aspect = self._aspect(entity, "structuredProperties")
         result: dict[str, Any] = {}
@@ -248,10 +310,35 @@ class SDKAnalyticsMetadataGateway:
                 continue
             values = [self._unwrap(item) for item in assignment.get("values", [])]
             name = self._property_name(raw_urn)
-            if name not in self._REQUIRED:
+            if name not in self._READABLE:
                 continue
-            result[name] = values[0] if len(values) == 1 else values
+            if name in self._MULTI_VALUED:
+                result[name] = values
+            else:
+                result[name] = values[0] if len(values) == 1 else values
         return result
+
+    @staticmethod
+    def _capability_grants(values: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+        """Read the capability ceiling DataHub holds for this field.
+
+        An unreadable or unknown decision becomes DENY rather than being
+        skipped, so a malformed catalog value narrows what the agent may do
+        instead of silently widening it.
+        """
+        grants: list[tuple[str, str]] = []
+        for capability in CAPABILITY_ORDER:
+            key = capability_property_name(capability)
+            if key not in values:
+                continue
+            raw = values[key]
+            if isinstance(raw, (list, tuple)):
+                raw = raw[0] if len(raw) == 1 else None
+            decision = str(raw).strip() if isinstance(raw, str) else ""
+            if decision not in {item.value for item in CapabilityDecision}:
+                decision = CapabilityDecision.DENY.value
+            grants.append((capability.value, decision))
+        return tuple(grants)
 
     @staticmethod
     def _strings(value: Any, *, allow_empty: bool = False) -> tuple[str, ...]:
@@ -270,6 +357,56 @@ class SDKAnalyticsMetadataGateway:
         if parsed.tzinfo is None or parsed.utcoffset() is None:
             raise ValueError("Governance timestamp must be timezone-aware")
         return parsed
+
+    def _field_profile(
+        self, asset_urn: str, field_path: str
+    ) -> tuple[float, datetime, dict[str, Any]] | None:
+        if self._graph is None:
+            return None
+        from datahub.metadata.schema_classes import DatasetProfileClass
+
+        try:
+            profile = self._graph.get_latest_timeseries_value(
+                asset_urn, DatasetProfileClass, {}
+            )
+        except Exception:
+            return None
+        if profile is None:
+            return None
+        value = profile.to_obj() if hasattr(profile, "to_obj") else profile
+        if not isinstance(value, dict):
+            return None
+        timestamp = value.get("timestampMillis")
+        if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
+            return None
+        matches = [
+            item
+            for item in value.get("fieldProfiles", []) or []
+            if isinstance(item, dict) and item.get("fieldPath") == field_path
+        ]
+        if len(matches) != 1:
+            return None
+        field_profile = matches[0]
+        proportion = field_profile.get("nullProportion")
+        if (
+            isinstance(proportion, bool)
+            or not isinstance(proportion, (int, float))
+            or not 0.0 <= float(proportion) <= 1.0
+        ):
+            return None
+        observed_at = datetime.fromtimestamp(float(timestamp) / 1000, timezone.utc)
+        evidence = {
+            "timestampMillis": int(timestamp),
+            "messageId": str(value.get("messageId") or ""),
+            "rowCount": value.get("rowCount"),
+            "columnCount": value.get("columnCount"),
+            "fieldProfile": {
+                "fieldPath": field_path,
+                "nullCount": field_profile.get("nullCount"),
+                "nullProportion": float(proportion),
+            },
+        }
+        return 1.0 - float(proportion), observed_at, evidence
 
     def get_field_passport(
         self, asset_urn: str, field_path: str
@@ -309,10 +446,7 @@ class SDKAnalyticsMetadataGateway:
             )
 
             field_urn = f"urn:li:schemaField:({asset_urn},{field_path})"
-            try:
-                field_entity = self._client.entities.get(field_urn)
-            except Exception:
-                field_entity = None
+            field_entity = self._field_aspects(field_urn)
             tags = set(
                 self._associations(schema_field.get("globalTags") or {}, "tags", "tag")
             )
@@ -345,10 +479,13 @@ class SDKAnalyticsMetadataGateway:
 
             values = self._structured_values(field_entity)
             if values:
-                if not self._REQUIRED.issubset(values):
+                # DataHub stores no empty assignment, so absence here means the
+                # owner listed nothing rather than that the read failed.
+                for key in self._OPTIONAL_EMPTY:
+                    values.setdefault(key, [])
+                if not self._READABLE.issubset(values):
                     return None
                 self._observed_mode = "live-datahub-structured-properties"
-                metadata_source = "datahub-field-governance:reglineage-v1"
             else:
                 raw_json = schema_field.get("jsonProps")
                 parsed = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
@@ -357,14 +494,69 @@ class SDKAnalyticsMetadataGateway:
                 ):
                     return None
                 values = parsed["reglineage"]
-                if set(values) != self._REQUIRED:
+                if set(values) - self._CAPABILITY_KEYS != self._REQUIRED:
                     return None
                 self._observed_mode = "live-datahub-jsonprops-compat"
-                metadata_source = "datahub-field-governance:reglineage-v1"
 
-            quality = values["quality_score"]
-            if isinstance(quality, bool) or not isinstance(quality, (int, float)):
+            profile = self._field_profile(asset_urn, field_path)
+            if profile is None:
                 return None
+            quality, freshness, profile_evidence = profile
+            provenance = self._strings(values["provenance"])
+            permitted = self._strings(values["permitted_purposes"])
+            prohibited = self._strings(values["prohibited_purposes"])
+            modes = tuple(
+                ProcessingMode(item)
+                for item in self._strings(values["allowed_processing_modes"])
+            )
+            permissions = tuple(
+                PermissionCategory(item)
+                for item in self._strings(values["required_permissions"])
+            )
+            jurisdictions = self._strings(values["jurisdictions"])
+            retention = self._datetime(values["retention_expires_at"])
+            reviewers = self._strings(values["required_reviewers"], allow_empty=True)
+            join_targets = self._strings(
+                values["allowed_join_targets"], allow_empty=True
+            )
+            capability_grants = self._capability_grants(values)
+            policy_evidence = {
+                "data_category": str(values["data_category"]).strip(),
+                "source_system": str(values["source_system"]).strip(),
+                "sensitivity": str(values["sensitivity"]).strip(),
+                "provenance": provenance,
+                "permitted_purposes": permitted,
+                "prohibited_purposes": prohibited,
+                "allowed_processing_modes": tuple(item.value for item in modes),
+                "required_permissions": tuple(item.value for item in permissions),
+                "jurisdictions": jurisdictions,
+                "retention_expires_at": retention,
+                "required_reviewers": reviewers,
+                "allowed_join_targets": join_targets,
+                "capability_grants": capability_grants,
+            }
+            aspect_fingerprints = (
+                (
+                    "schemaMetadata",
+                    canonical_sha256(
+                        {"fieldPath": field_path, "nativeDataType": native_type}
+                    ),
+                ),
+                ("ownership", canonical_sha256(owners)),
+                ("domains", canonical_sha256(domains)),
+                (
+                    "classification",
+                    canonical_sha256(
+                        {
+                            "tags": tuple(sorted(tags)),
+                            "terms": tuple(sorted(terms)),
+                            "classifications": classifications,
+                        }
+                    ),
+                ),
+                ("policyProperties", canonical_sha256(policy_evidence)),
+                ("datasetProfile", canonical_sha256(profile_evidence)),
+            )
             return with_canonical_hash(
                 DataUsePassport,
                 passport_id=f"{asset_urn}#{field_path}",
@@ -373,34 +565,26 @@ class SDKAnalyticsMetadataGateway:
                 data_category=str(values["data_category"]).strip(),
                 source_system=str(values["source_system"]).strip(),
                 schema_field_type=native_type,
-                provenance=self._strings(values["provenance"]),
+                provenance=provenance,
                 owners=owners,
                 domains=domains,
                 classifications=classifications,
                 sensitivity=str(values["sensitivity"]).strip(),
-                permitted_purposes=self._strings(values["permitted_purposes"]),
-                prohibited_purposes=self._strings(values["prohibited_purposes"]),
-                allowed_processing_modes=tuple(
-                    ProcessingMode(item)
-                    for item in self._strings(values["allowed_processing_modes"])
-                ),
-                required_permissions=tuple(
-                    PermissionCategory(item)
-                    for item in self._strings(values["required_permissions"])
-                ),
-                jurisdictions=self._strings(values["jurisdictions"]),
-                retention_expires_at=self._datetime(values["retention_expires_at"]),
-                quality_score=float(quality),
-                freshness_observed_at=self._datetime(values["freshness_observed_at"]),
-                required_reviewers=self._strings(
-                    values["required_reviewers"], allow_empty=True
-                ),
-                allowed_join_targets=self._strings(
-                    values["allowed_join_targets"], allow_empty=True
-                ),
-                metadata_source=metadata_source,
+                permitted_purposes=permitted,
+                prohibited_purposes=prohibited,
+                allowed_processing_modes=modes,
+                required_permissions=permissions,
+                jurisdictions=jurisdictions,
+                retention_expires_at=retention,
+                quality_score=quality,
+                freshness_observed_at=freshness,
+                required_reviewers=reviewers,
+                allowed_join_targets=join_targets,
+                metadata_source="datahub-versioned-aspects+datasetProfile:reglineage-v2",
+                capability_grants=capability_grants,
+                aspect_fingerprints=aspect_fingerprints,
             )
-        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError, RuntimeError):
             return None
 
 

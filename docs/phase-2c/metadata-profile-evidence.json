@@ -1,0 +1,50 @@
+{
+  "observed_at": "2026-08-04T00:00:00Z",
+  "passport_example": {
+    "aspect_names": [
+      "schemaMetadata",
+      "ownership",
+      "domains",
+      "classification",
+      "policyProperties",
+      "datasetProfile"
+    ],
+    "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#email",
+    "quality_score": 1.0
+  },
+  "profiles": [
+    {
+      "column_count": 4,
+      "field_profile_count": 4,
+      "profile_hash": "372448c3c0ed3682ac0bfdc475279237daa7072bf161fcc7d2aae98a418870dd",
+      "row_count": 55,
+      "sample_value_count": 0,
+      "urn": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)"
+    },
+    {
+      "column_count": 4,
+      "field_profile_count": 4,
+      "profile_hash": "d1fffc7bc777e09f49d35d06b318d684b5366a9874ec481580b55c136345ea2c",
+      "row_count": 55,
+      "sample_value_count": 0,
+      "urn": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)"
+    },
+    {
+      "column_count": 3,
+      "field_profile_count": 3,
+      "profile_hash": "b28f3da43dc5a9738fad68891b424c57a9818f9eb8f68e88796c7fe3d9474e6b",
+      "row_count": 55,
+      "sample_value_count": 0,
+      "urn": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)"
+    },
+    {
+      "column_count": 5,
+      "field_profile_count": 5,
+      "profile_hash": "1f8395f363890d385fd95d30b153c8bcbd4e582b30845972cecf980d5e937838",
+      "row_count": 55,
+      "sample_value_count": 0,
+      "urn": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)"
+    }
+  ],
+  "status": "VERIFIED"
+}

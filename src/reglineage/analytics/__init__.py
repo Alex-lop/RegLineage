@@ -1,6 +1,7 @@
 """Governed analytics contracts and deterministic policy evaluation."""
 
 from reglineage.analytics.models import (
+    CAPABILITY_ORDER,
     AggregateOutput,
     AnalysisManifest,
     AnalysisPlan,
@@ -8,8 +9,11 @@ from reglineage.analytics.models import (
     AnalyticsRun,
     AnalyticsState,
     ApprovalBoundary,
+    Capability,
+    CapabilityDecision,
     DataUsePassport,
     FieldAccessDecision,
+    FieldCapabilityGrant,
     InsightFinding,
     JoinAccessDecision,
     PermissionCategory,
@@ -24,6 +28,7 @@ from reglineage.analytics.models import (
 )
 
 __all__ = [
+    "CAPABILITY_ORDER",
     "AggregateOutput",
     "AnalysisManifest",
     "AnalysisPlan",
@@ -31,8 +36,11 @@ __all__ = [
     "AnalyticsRun",
     "AnalyticsState",
     "ApprovalBoundary",
+    "Capability",
+    "CapabilityDecision",
     "DataUsePassport",
     "FieldAccessDecision",
+    "FieldCapabilityGrant",
     "InsightFinding",
     "JoinAccessDecision",
     "PermissionCategory",

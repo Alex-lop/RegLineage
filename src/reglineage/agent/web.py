@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from reglineage.agent.egress import EgressBoundary, EgressViolation, screen
 from reglineage.agent.models import (
     AgentDirectiveError,
     OpenAIAgentModel,
     ScriptedAgentModel,
 )
+from reglineage.analytics.models import Capability
 from reglineage.agent.service import (
     ActionConflictError,
     GuidedAgentError,
@@ -147,6 +150,43 @@ def create_app(service: GuidedAgentService | None = None) -> FastAPI:
     @app.exception_handler(ValueError)
     async def invalid_input(_request, exc: ValueError):
         return JSONResponse({"detail": str(exc)}, 422)
+
+    @app.exception_handler(EgressViolation)
+    async def blocked_egress(_request, exc: EgressViolation):
+        return JSONResponse({"detail": str(exc), "reason": exc.reason}, 409)
+
+    @app.middleware("http")
+    async def screen_response_egress(request, call_next):
+        """Screen every API body leaving for the browser.
+
+        The service already screens what reaches the model.  This is the second
+        boundary: no response may carry a raw identifier or join key, whatever
+        route produced it.
+        """
+        response = await call_next(request)
+        if not request.url.path.startswith("/api/"):
+            return response
+        body = b"".join([chunk async for chunk in response.body_iterator])
+        try:
+            screen(
+                json.loads(body) if body else None,
+                EgressBoundary.closed(Capability.MODEL_CONTEXT),
+                where="response",
+            )
+        except EgressViolation as exc:
+            return JSONResponse({"detail": str(exc), "reason": exc.reason}, 409)
+        except json.JSONDecodeError:
+            pass
+        return Response(
+            content=body,
+            status_code=response.status_code,
+            headers={
+                key: value
+                for key, value in response.headers.items()
+                if key.lower() != "content-length"
+            },
+            media_type=response.media_type,
+        )
 
     @app.get("/", include_in_schema=False)
     async def index():

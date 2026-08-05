@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from reglineage.agent.models import ScriptedAgentModel
+from reglineage.agent.models import OpenAIAgentModel, ScriptedAgentModel
 from reglineage.agent.service import GuidedAgentService, LIVE_MUTATION_CONFIRMATION
 from reglineage.agent.web import create_app
 from reglineage.analytics.fixtures import (
@@ -86,15 +86,48 @@ class VideoReadyApiTest(unittest.TestCase):
         with TestClient(create_app(service)) as client:
             status = client.get("/api/system/status").json()
             self.assertEqual(status["mode"], "synthetic")
+            self.assertEqual(status["agent_provider"], "SCRIPTED")
             self.assertEqual(status["datahub_frontend_url"], "http://localhost:9002")
             self.assertEqual(status["mcp"]["role"], "EXTERNAL_READ_ONLY_VERIFIER")
             self.assertEqual(
                 status["mcp"]["connection_status"], "NOT_INSPECTABLE_FROM_BROWSER"
             )
+            service.model = OpenAIAgentModel("test-openai-key", "test-model")
+            openai_status = client.get("/api/system/status").json()
+            self.assertEqual(openai_status["agent_provider"], "OPENAI")
+            self.assertNotIn("test-openai-key", json.dumps(openai_status))
+            service.model = ScriptedAgentModel()
             page = client.get("/")
             self.assertIn("Governed Analyst Copilot", page.text)
-            self.assertIn("16 / 9", client.get("/static/app.css").text)
-            self.assertIn("MCP Handoff", client.get("/static/app.js").text)
+            css = client.get("/static/app.css").text
+            script = client.get("/static/app.js").text
+            constellation = client.get("/static/constellation.js").text
+            self.assertIn("16 / 9", css)
+            self.assertIn("body.presenter", css)
+            self.assertIn("MCP Handoff", script)
+            self.assertIn("Connections and authority", script)
+            self.assertIn("not inspectable from this browser", script)
+            self.assertIn('id="evidence-drawer"', page.text)
+            for dialog_id in (
+                "plan-dialog",
+                "result-dialog",
+                "publication-dialog",
+            ):
+                self.assertIn(f'id="{dialog_id}"', page.text)
+            self.assertIn(
+                "from '/static/vendor/three.module.min.js'", constellation
+            )
+            self.assertNotIn("cdn.", page.text + script + constellation)
+            self.assertEqual(
+                client.get("/static/vendor/three.module.min.js").status_code, 200
+            )
+            self.assertEqual(
+                client.get("/static/fonts/SpaceGrotesk-Variable.ttf").status_code,
+                200,
+            )
+            self.assertEqual(
+                client.get("/static/fonts/DMSans-Variable.ttf").status_code, 200
+            )
             session = client.post("/api/sessions", json={"question": QUESTION}).json()
             self.assertEqual(len(session["assets"]), 4)
             for asset in session["assets"]:
@@ -149,8 +182,14 @@ class VideoReadyApiTest(unittest.TestCase):
     def test_active_pat_is_redacted_from_responses_and_sqlite(self):
         token = "secret-demo-pat-that-must-never-persist"
         with patch.dict(os.environ, {"DATAHUB_GMS_TOKEN": token}):
-            service = service_at(self.db)
+            service = service_at(
+                self.db,
+                settings=Settings(datahub_mode="live", datahub_gms_token=token),
+            )
             with TestClient(create_app(service)) as client:
+                status = client.get("/api/system/status").json()
+                self.assertEqual(status["gms"]["authentication"], "AUTHENTICATED")
+                self.assertNotIn(token, json.dumps(status))
                 session = client.post(
                     "/api/sessions", json={"question": f"{QUESTION} {token}"}
                 ).json()

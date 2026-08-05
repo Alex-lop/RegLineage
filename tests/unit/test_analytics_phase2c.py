@@ -64,8 +64,19 @@ class _Entities:
 
 
 class _Client:
-    def __init__(self, values: dict[str, object]) -> None:
+    def __init__(
+        self, values: dict[str, object], profiles: dict[str, dict[str, object]]
+    ) -> None:
         self.entities = _Entities(values)
+        self._graph = _Graph(profiles)
+
+
+class _Graph:
+    def __init__(self, profiles: dict[str, dict[str, object]]) -> None:
+        self.profiles = profiles
+
+    def get_latest_timeseries_value(self, urn: str, _aspect, _filters):
+        return self.profiles.get(urn)
 
 
 def _governance(passport: DataUsePassport) -> dict[str, object]:
@@ -78,8 +89,6 @@ def _governance(passport: DataUsePassport) -> dict[str, object]:
         "required_permissions": [item.value for item in passport.required_permissions],
         "jurisdictions": list(passport.jurisdictions),
         "retention_expires_at": canonical_data(passport.retention_expires_at),
-        "quality_score": passport.quality_score,
-        "freshness_observed_at": canonical_data(passport.freshness_observed_at),
         "allowed_join_targets": list(passport.allowed_join_targets),
         "required_reviewers": list(passport.required_reviewers),
         "provenance": list(passport.provenance),
@@ -108,6 +117,9 @@ def _live_gateway(
         )
     owners_by_asset: dict[str, tuple[str, ...]] = {}
     domains_by_asset: dict[str, tuple[str, ...]] = {}
+    profile_fields: dict[str, list[dict[str, object]]] = {}
+    profile_timestamps: dict[str, int] = {}
+    dropped_profiles: set[str] = set()
     for identity in sorted(required):
         passport = passports[identity]
         change = changes.get(identity, {})
@@ -145,6 +157,20 @@ def _live_gateway(
         if "owners" in change:
             owners_by_asset[passport.asset_urn] = tuple(change["owners"])
         domains_by_asset.setdefault(passport.asset_urn, passport.domains)
+        profile_fields.setdefault(passport.asset_urn, []).append(
+            {
+                "fieldPath": passport.field_path,
+                "nullCount": 0,
+                "nullProportion": change.get(
+                    "profile_null_proportion", 1.0 - passport.quality_score
+                ),
+            }
+        )
+        profile_timestamps[passport.asset_urn] = int(
+            change.get("profile_timestamp", FIXTURE_TIME.timestamp() * 1000)
+        )
+        if change.get("drop_profile"):
+            dropped_profiles.add(passport.asset_urn)
     entities = {
         asset: _Entity(
             {
@@ -157,7 +183,18 @@ def _live_gateway(
         )
         for asset, schema in grouped.items()
     }
-    return SDKAnalyticsMetadataGateway(client=_Client(entities))
+    profiles = {
+        asset: {
+            "timestampMillis": profile_timestamps[asset],
+            "messageId": f"test:{asset}",
+            "rowCount": 55,
+            "columnCount": len(fields),
+            "fieldProfiles": fields,
+        }
+        for asset, fields in profile_fields.items()
+        if asset not in dropped_profiles
+    }
+    return SDKAnalyticsMetadataGateway(client=_Client(entities, profiles))
 
 
 class LiveMetadataGatewayTest(unittest.TestCase):
@@ -183,7 +220,6 @@ class LiveMetadataGatewayTest(unittest.TestCase):
             evaluated_at=FIXTURE_TIME,
         )
         self.assertTrue(live.approved)
-        self.assertEqual(live.plan.plan_hash, fixture.plan.plan_hash)
         self.assertEqual(
             tuple(item.mode for item in live.field_decisions),
             tuple(item.mode for item in fixture.field_decisions),
@@ -205,7 +241,7 @@ class LiveMetadataGatewayTest(unittest.TestCase):
             build_requested_fields()[0].field_path,
         )
         gateway = _live_gateway(
-            changes={identity: {"governance": {"quality_score": "malformed"}}}
+            changes={identity: {"profile_null_proportion": "malformed"}}
         )
         self.assertIsNone(gateway.get_field_passport(*identity))
 
@@ -239,6 +275,64 @@ class LiveMetadataGatewayTest(unittest.TestCase):
                 self.assertNotEqual(
                     original.metadata_snapshot_hash, changed.metadata_snapshot_hash
                 )
+
+    def test_aspect_fingerprints_identify_the_changed_serving_component(self):
+        identity = (
+            build_requested_fields()[0].asset_urn,
+            build_requested_fields()[0].field_path,
+        )
+        original = _live_gateway().get_field_passport(*identity)
+        cases = (
+            ({"native_type": "TEXT"}, "schemaMetadata"),
+            ({"owners": ("urn:li:corpuser:changed_owner",)}, "ownership"),
+            ({"tags": (*original.classifications, "changed_tag")}, "classification"),
+            (
+                {"governance": {"allowed_processing_modes": ["DENY"]}},
+                "policyProperties",
+            ),
+            ({"profile_null_proportion": 0.25}, "datasetProfile"),
+        )
+        before = dict(original.aspect_fingerprints)
+        for change, expected in cases:
+            with self.subTest(expected=expected):
+                changed = _live_gateway(changes={identity: change}).get_field_passport(
+                    *identity
+                )
+                differing = {
+                    name
+                    for name, value in changed.aspect_fingerprints
+                    if before.get(name) != value
+                }
+                self.assertEqual(differing, {expected})
+
+    def test_native_profiles_are_required_and_staleness_blocks_policy(self):
+        identity = (
+            build_requested_fields()[0].asset_urn,
+            build_requested_fields()[0].field_path,
+        )
+        self.assertIsNone(
+            _live_gateway(changes={identity: {"drop_profile": True}})
+            .get_field_passport(*identity)
+        )
+        from reglineage.analytics.policy import evaluate_policy
+
+        gate = evaluate_policy(
+            purpose=build_purpose_contract(),
+            permission_state=build_permission_state(),
+            requested_fields=build_requested_fields(),
+            requested_joins=build_requested_joins(),
+            metadata=_live_gateway(),
+            evaluated_at=FIXTURE_TIME + timedelta(days=8),
+        )
+        self.assertFalse(gate.approved)
+        self.assertIn(
+            "PROFILE_STALE",
+            {
+                code.value
+                for decision in gate.field_decisions
+                for code in decision.reason_codes
+            },
+        )
 
 
 class Phase2CPublicationTest(unittest.TestCase):
@@ -330,6 +424,10 @@ class Phase2CPublicationTest(unittest.TestCase):
         self.assertIn("Week two abandonment governed analysis", document["text"])
         self.assertIn(self.result_approval.approval_hash, document["text"])
         self.assertIn("policy_decision_hashes", document["text"])
+        self.assertEqual(
+            document["custom_properties"]["metadata_evidence_hash"],
+            canonical_sha256(self.plan.metadata_snapshot_hashes),
+        )
         self.assertEqual(
             publisher.entities[self.attestation.output_asset_urn]["schema"],
             self.manifest.aggregate_output_schema,

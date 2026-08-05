@@ -5,10 +5,39 @@ from __future__ import annotations
 import re
 
 from reglineage.analytics.execution_models import CompiledQuery, RuntimeAttestation, SourceSnapshot
-from reglineage.analytics.models import AnalysisManifest, AnalysisPlan
+from reglineage.analytics.models import (
+    CAPABILITY_ORDER,
+    AnalysisManifest,
+    AnalysisPlan,
+    Capability,
+)
 from reglineage.canonical import canonical_sha256
 
 _EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+
+
+def _capability_failures(
+    plan: AnalysisPlan, attestation: RuntimeAttestation
+) -> tuple[str, ...]:
+    """Confirm the run exercised no capability the plan withheld."""
+
+    failures: list[str] = []
+    for capability in CAPABILITY_ORDER:
+        record = attestation.enforcement(capability)
+        overreach = sorted(
+            identity
+            for identity in record.fields_exercised
+            if not plan.permits(identity, capability)
+        )
+        if overreach:
+            failures.append(f"CAPABILITY_OVERREACH_{capability.value}")
+    # A column the ACCESS chokepoint refused to materialize must not reappear
+    # in the compute set.  Derived columns legitimately compute without being
+    # registered, so the check runs one way only.
+    withheld = set(attestation.enforcement(Capability.ACCESS).fields_blocked)
+    if withheld & set(attestation.fields_accessed):
+        failures.append("WITHHELD_FIELD_REACHED_COMPUTE")
+    return tuple(failures)
 
 
 def validate_manifest(
@@ -124,6 +153,7 @@ def validate_manifest(
         }
         if secure_field_names.intersection(attestation.released_output_schema):
             failures.append("SECURE_FIELD_ESCAPED_BOUNDARY")
+        failures.extend(_capability_failures(plan, attestation))
         attested_sources = tuple(
             snapshot.content_hash for snapshot in attestation.source_snapshots
         )

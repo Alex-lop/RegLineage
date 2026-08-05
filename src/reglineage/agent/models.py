@@ -13,6 +13,8 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
+from reglineage.agent.egress import EgressBoundary, screen
+from reglineage.analytics.models import Capability
 from reglineage.canonical import canonical_data, canonical_sha256
 
 
@@ -316,6 +318,9 @@ class OpenAIAgentModel:
                 }
             },
         }
+        # Last checkpoint before the context window. The service screens against
+        # the approved plan; this screen holds even if a caller forgets to.
+        screen(body, EgressBoundary.closed(Capability.MODEL_CONTEXT), where="openai")
         request = urllib.request.Request(
             self.endpoint,
             data=json.dumps(body).encode("utf-8"),
@@ -439,6 +444,7 @@ class OpenAIAgentModel:
                 }
             },
         }
+        screen(body, EgressBoundary.closed(Capability.MODEL_CONTEXT), where="openai")
         request = urllib.request.Request(
             self.endpoint,
             data=json.dumps(body).encode("utf-8"),

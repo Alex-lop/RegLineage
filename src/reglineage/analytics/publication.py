@@ -19,11 +19,16 @@ from reglineage.analytics.models import (
     AnalyticsApproval,
     AnalyticsRun,
     AnalyticsState,
+    Capability,
     PurposeContract,
     UserPermissionState,
 )
 from reglineage.analytics.policy import POLICY_ENGINE_VERSION
-from reglineage.analytics.output_schema import FieldLineageMapping, build_field_lineage
+from reglineage.analytics.output_schema import (
+    FieldLineageMapping,
+    build_field_lineage,
+    capability_violations,
+)
 from reglineage.analytics.validation import validate_manifest
 from reglineage.canonical import canonical_json, canonical_sha256
 
@@ -257,6 +262,7 @@ def _safe_markdown(
         f"## Aggregate evidence\n\n{evidence_lines}\n\n"
         f"Suppressed cohort count: {attestation.suppressed_group_count}. "
         "No suppressed dimensions or cell values are published.\n\n"
+        f"## Capability enforcement\n\n{_capability_lines(attestation)}\n\n"
         f"## Limitations\n\n{limitation_lines}\n\n"
         f"## Prohibited interpretations\n\n{prohibited_lines}\n\n"
         f"## Integrity anchors\n\n{anchor_lines}\n\n"
@@ -265,6 +271,31 @@ def _safe_markdown(
         "non-repudiation.\n"
     )
     return markdown, aggregate_evidence
+
+
+def _capability_anchor(attestation: RuntimeAttestation) -> str:
+    """A compact, hashable summary: how many fields each capability released."""
+
+    return ";".join(
+        f"{record.capability.value}="
+        f"{len(record.fields_exercised)}/{len(record.fields_blocked)}"
+        for record in attestation.capability_enforcement
+    )
+
+
+def _capability_lines(attestation: RuntimeAttestation) -> str:
+    """Render what each capability permitted and refused during the run."""
+
+    def names(identities: tuple[str, ...]) -> str:
+        short = sorted({identity.rsplit("#", 1)[-1] for identity in identities})
+        return ", ".join(short) if short else "none"
+
+    return "\n".join(
+        f"- {record.capability.value} at `{record.chokepoint}` — "
+        f"exercised: {names(record.fields_exercised)}; "
+        f"blocked: {names(record.fields_blocked)}"
+        for record in attestation.capability_enforcement
+    )
 
 
 def _assert_no_leakage(payload: object) -> None:
@@ -353,6 +384,19 @@ def build_approved_publication_payload(
     if not manifest.findings:
         raise AnalyticsPublicationError("Approved manifest has no finding")
 
+    # PUBLISH is decided per source field.  A column may leave the boundary only
+    # when every upstream field whose value it exposes carries that grant.
+    unpublishable = capability_violations(
+        plan, Capability.PUBLISH, attestation.released_output_schema
+    )
+    if unpublishable:
+        detail = ", ".join(
+            f"{column} exposes {identity}" for column, identity in unpublishable
+        )
+        raise AnalyticsPublicationError(
+            f"Released schema lacks PUBLISH grants: {detail}"
+        )
+
     finding = manifest.findings[0]
     metadata_hashes = tuple(sorted(current_metadata_hashes))
     policy_hashes = tuple(
@@ -371,12 +415,14 @@ def build_approved_publication_payload(
         ("compiled_query_hash", compiled_query.query_hash),
         ("permission_snapshot_hash", permission_state.permission_hash),
         ("metadata_snapshot_hashes", ",".join(metadata_hashes)),
+        ("metadata_evidence_hash", canonical_sha256(metadata_hashes)),
         ("context_snapshot_hashes", ",".join(plan.context_snapshot_hashes)),
         ("policy_decision_hashes", ",".join(policy_hashes)),
         ("attestation_hash", attestation.attestation_hash),
         ("manifest_hash", manifest.manifest_hash),
         ("result_review_package_hash", review_package.package_hash),
         ("result_approval_hash", result_approval.approval_hash),
+        ("capability_enforcement", _capability_anchor(attestation)),
         ("expiration", expiration.isoformat()),
     )
     markdown, aggregate_evidence = _safe_markdown(manifest, attestation, anchors)

@@ -9,10 +9,13 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from datahub.metadata.schema_classes import DatasetProfileClass
+
 from reglineage.analytics.duckdb_engine import DuckDBAnalyticsEngine
 from reglineage.analytics.execution_service import GovernedExecutionService
 from reglineage.analytics.fixtures import (
     COHORT_OUTPUT_URN,
+    INPUT_URNS,
     build_permission_state,
     build_purpose_contract,
     build_requested_fields,
@@ -80,14 +83,25 @@ class Phase2CLiveDataHubTest(unittest.TestCase):
             self.first.verified_passport_count, self.second.verified_passport_count
         )
         self.assertGreater(self.first.verified_passport_count, 0)
+        self.assertEqual(self.first.synthetic_observations, ())
         self.assertTrue(self.metadata.capabilities().supports_policy_gate)
+        for urn in INPUT_URNS:
+            profile = self.metadata._graph.get_latest_timeseries_value(
+                urn, DatasetProfileClass, {}
+            )
+            self.assertIsNotNone(profile)
+            self.assertEqual(profile.rowCount, 55)
+            self.assertTrue(profile.fieldProfiles)
+            self.assertTrue(
+                all(item.sampleValues is None for item in profile.fieldProfiles)
+            )
         for request in build_requested_fields():
             with self.subTest(field=request.identity):
-                self.assertIsNotNone(
-                    self.metadata.get_field_passport(
-                        request.asset_urn, request.field_path
-                    )
+                passport = self.metadata.get_field_passport(
+                    request.asset_urn, request.field_path
                 )
+                self.assertIsNotNone(passport)
+                self.assertIn("datasetProfile", dict(passport.aspect_fingerprints))
         discovered = self.catalog.search_assets("fitness retention", 4)
         self.assertEqual(len(discovered), 4)
         self.assertTrue(all(item.schema_fields for item in discovered))

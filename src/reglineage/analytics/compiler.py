@@ -13,7 +13,7 @@ from reglineage.analytics.fixtures import (
     SUBSCRIPTION_EVENTS_URN,
     WORKOUT_SESSIONS_URN,
 )
-from reglineage.analytics.models import AnalysisPlan, ProcessingMode
+from reglineage.analytics.models import AnalysisPlan, Capability, ProcessingMode
 
 COMPILER_VERSION = "restricted-fitness-sql-1"
 
@@ -104,6 +104,18 @@ def compile_plan(
     if spec.output_schema != plan.approved_output_schema:
         raise PlanCompilationError("Output schema differs from the approved plan")
 
+    # COMPUTE is decided per field and is not implied by ACCESS.  Every column
+    # the fixed SQL touches must carry its own COMPUTE grant.
+    uncomputable = sorted(
+        identity
+        for identity in spec.accessed_fields
+        if not decisions[identity].permits(Capability.COMPUTE)
+    )
+    if uncomputable:
+        raise PlanCompilationError(
+            f"Compiler requested fields without a COMPUTE grant: {uncomputable}"
+        )
+
     secure_names = {
         decision.field_path
         for decision in decisions.values()
@@ -111,6 +123,19 @@ def compile_plan(
     }
     if secure_names.intersection(spec.output_schema):
         raise PlanCompilationError("Secure-compute-only field projected in output")
+
+    # A source column may only appear verbatim in the released schema when the
+    # field itself holds PUBLISH.
+    unpublishable = sorted(
+        decision.identity
+        for decision in decisions.values()
+        if decision.field_path in spec.output_schema
+        and not decision.permits(Capability.PUBLISH)
+    )
+    if unpublishable:
+        raise PlanCompilationError(
+            f"Output schema projects fields without a PUBLISH grant: {unpublishable}"
+        )
 
     transformations: set[str] = set()
     for identity in spec.accessed_fields:

@@ -50,6 +50,56 @@ class ProcessingMode(StrEnum):
     DENY = "DENY"
 
 
+class Capability(StrEnum):
+    """Independently authorized things an analysis may do with one field.
+
+    Accessing data, computing with it, exposing it to a model, describing a
+    subject with it, and publishing a derived value are distinct permissions.
+    A single processing mode cannot express them, so each is decided, enforced,
+    and attested separately.
+    """
+
+    ACCESS = "ACCESS"
+    COMPUTE = "COMPUTE"
+    MODEL_CONTEXT = "MODEL_CONTEXT"
+    DESCRIBE = "DESCRIBE"
+    PUBLISH = "PUBLISH"
+
+
+CAPABILITY_ORDER: tuple[Capability, ...] = (
+    Capability.ACCESS,
+    Capability.COMPUTE,
+    Capability.MODEL_CONTEXT,
+    Capability.DESCRIBE,
+    Capability.PUBLISH,
+)
+
+
+def capability_property_name(capability: Capability) -> str:
+    """The DataHub structured-property name that stores this capability."""
+    return f"cap_{capability.value.lower()}"
+
+
+CAPABILITY_PROPERTY_KEYS: tuple[str, ...] = tuple(
+    capability_property_name(item) for item in CAPABILITY_ORDER
+)
+
+
+class CapabilityDecision(StrEnum):
+    ALLOW = "ALLOW"
+    ALLOW_TRANSFORMED = "ALLOW_TRANSFORMED"
+    REQUIRE_CONSENT = "REQUIRE_CONSENT"
+    REQUIRE_REVIEW = "REQUIRE_REVIEW"
+    DENY = "DENY"
+
+    @property
+    def permits_use(self) -> bool:
+        return self in {
+            CapabilityDecision.ALLOW,
+            CapabilityDecision.ALLOW_TRANSFORMED,
+        }
+
+
 class ReasonCode(StrEnum):
     PURPOSE_ALLOWED = "PURPOSE_ALLOWED"
     PURPOSE_NOT_ALLOWED = "PURPOSE_NOT_ALLOWED"
@@ -57,6 +107,7 @@ class ReasonCode(StrEnum):
     BIOMETRIC_SECURE_COMPUTE_ONLY = "BIOMETRIC_SECURE_COMPUTE_ONLY"
     CONSENT_MISSING = "CONSENT_MISSING"
     QUALITY_BELOW_THRESHOLD = "QUALITY_BELOW_THRESHOLD"
+    PROFILE_STALE = "PROFILE_STALE"
     OWNER_REVIEW_REQUIRED = "OWNER_REVIEW_REQUIRED"
     METADATA_MISSING = "METADATA_MISSING"
     RETENTION_EXPIRED = "RETENTION_EXPIRED"
@@ -69,6 +120,13 @@ class ReasonCode(StrEnum):
     CROSS_PURPOSE_JOIN = "CROSS_PURPOSE_JOIN"
     SENSITIVE_COMBINATION_REVIEW_REQUIRED = "SENSITIVE_COMBINATION_REVIEW_REQUIRED"
     JOIN_METADATA_MISSING = "JOIN_METADATA_MISSING"
+    MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER = "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+    MODEL_CONTEXT_DENIED_BIOMETRIC = "MODEL_CONTEXT_DENIED_BIOMETRIC"
+    DESCRIBE_REQUIRES_COHORT_AGGREGATION = "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+    PUBLISH_DENIED_PERMISSION_SIGNAL = "PUBLISH_DENIED_PERMISSION_SIGNAL"
+    CAPABILITY_NOT_GRANTED_BY_CATALOG = "CAPABILITY_NOT_GRANTED_BY_CATALOG"
+    SOURCE_ASSERTION_FAILING = "SOURCE_ASSERTION_FAILING"
+    SOURCE_INCIDENT_ACTIVE = "SOURCE_INCIDENT_ACTIVE"
 
 
 class PermissionCategory(StrEnum):
@@ -173,10 +231,28 @@ class DataUsePassport:
     allowed_join_targets: tuple[str, ...]
     metadata_source: str
     metadata_snapshot_hash: str
+    # Capability ceilings read from the catalog, as (capability, decision) pairs.
+    # A ceiling may only tighten the derived grant, never widen it.
+    capability_grants: tuple[tuple[str, str], ...] = ()
+    # Canonical hashes of the DataHub aspect groups used to build this passport.
+    aspect_fingerprints: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         if not self.asset_urn.startswith("urn:li:dataset:"):
             raise ValueError("Passport asset must be a DataHub Dataset URN")
+        for name, value in self.capability_grants:
+            if name not in {item.value for item in Capability}:
+                raise ValueError(f"Unknown capability in catalog grant: {name}")
+            if value not in {item.value for item in CapabilityDecision}:
+                raise ValueError(f"Unknown capability decision: {value}")
+        aspect_names = tuple(name for name, _ in self.aspect_fingerprints)
+        if len(aspect_names) != len(set(aspect_names)):
+            raise ValueError("Passport aspect fingerprints must be unique")
+        if any(
+            not name.strip() or not _SHA256.fullmatch(value)
+            for name, value in self.aspect_fingerprints
+        ):
+            raise ValueError("Passport aspect fingerprints must be named SHA-256 hashes")
         if not all(
             item.strip()
             for item in (
@@ -267,6 +343,39 @@ class RequestedJoin:
 
 
 @dataclass(frozen=True, slots=True)
+class FieldCapabilityGrant:
+    """One capability decision for one field, with its own reasons."""
+
+    capability: Capability
+    decision: CapabilityDecision
+    reason_codes: tuple[ReasonCode, ...]
+    required_transformation: str | None
+    grant_hash: str
+
+    def __post_init__(self) -> None:
+        if not self.reason_codes:
+            raise ValueError("Capability grant requires reason codes")
+        if self.decision == CapabilityDecision.ALLOW_TRANSFORMED and not (
+            self.required_transformation or ""
+        ).strip():
+            raise ValueError(
+                "ALLOW_TRANSFORMED requires an explicit required transformation"
+            )
+        if (
+            self.decision != CapabilityDecision.ALLOW_TRANSFORMED
+            and self.required_transformation is not None
+        ):
+            raise ValueError(
+                "Only ALLOW_TRANSFORMED may carry a required transformation"
+            )
+        _validate_hash(self, "grant_hash")
+
+    @property
+    def permits_use(self) -> bool:
+        return self.decision.permits_use
+
+
+@dataclass(frozen=True, slots=True)
 class FieldAccessDecision:
     decision_id: str
     purpose_hash: str
@@ -275,6 +384,7 @@ class FieldAccessDecision:
     asset_urn: str
     field_path: str
     mode: ProcessingMode
+    capabilities: tuple[FieldCapabilityGrant, ...]
     reason_codes: tuple[ReasonCode, ...]
     required_transformation: str | None
     decision_engine_version: str
@@ -284,8 +394,26 @@ class FieldAccessDecision:
     def __post_init__(self) -> None:
         if not self.reason_codes:
             raise ValueError("Field decision requires reason codes")
+        covered = tuple(grant.capability for grant in self.capabilities)
+        if covered != CAPABILITY_ORDER:
+            raise ValueError(
+                "Field decision must grant every capability exactly once in order"
+            )
         _aware(self.expires_at, "Field decision expires_at")
         _validate_hash(self, "decision_hash")
+
+    @property
+    def identity(self) -> str:
+        return f"{self.asset_urn}#{self.field_path}"
+
+    def grant(self, capability: Capability) -> FieldCapabilityGrant:
+        for item in self.capabilities:
+            if item.capability == capability:
+                return item
+        raise KeyError(f"Capability not decided: {capability}")
+
+    def permits(self, capability: Capability) -> bool:
+        return self.grant(capability).permits_use
 
 
 @dataclass(frozen=True, slots=True)
@@ -386,6 +514,11 @@ class AnalysisPlan:
             for decision in (*self.field_decisions, *self.join_decisions)
         ):
             raise ValueError("Denied or consent-blocked decisions cannot enter a plan")
+        if any(
+            not decision.permits(Capability.ACCESS)
+            for decision in self.field_decisions
+        ):
+            raise ValueError("A field without an ACCESS grant cannot enter a plan")
         required_hashes = {
             decision.passport_snapshot_hash for decision in self.field_decisions
         }
@@ -405,6 +538,36 @@ class AnalysisPlan:
         if self.expires_at <= self.created_at:
             raise ValueError("Plan expiration must follow creation")
         _validate_hash(self, "plan_hash")
+
+    def field_decision(self, identity: str) -> FieldAccessDecision:
+        for decision in self.field_decisions:
+            if decision.identity == identity:
+                return decision
+        raise KeyError(f"Field is not authorized by this plan: {identity}")
+
+    def permits(self, identity: str, capability: Capability) -> bool:
+        try:
+            return self.field_decision(identity).permits(capability)
+        except KeyError:
+            return False
+
+    def fields_permitting(self, capability: Capability) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                decision.identity
+                for decision in self.field_decisions
+                if decision.permits(capability)
+            )
+        )
+
+    def fields_denying(self, capability: Capability) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                decision.identity
+                for decision in self.field_decisions
+                if not decision.permits(capability)
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -521,6 +684,7 @@ def with_canonical_hash(cls: type, /, **values: object):
         PurposeContract: "purpose_hash",
         DataUsePassport: "metadata_snapshot_hash",
         UserPermissionState: "permission_hash",
+        FieldCapabilityGrant: "grant_hash",
         FieldAccessDecision: "decision_hash",
         JoinAccessDecision: "decision_hash",
         AnalysisPlan: "plan_hash",

@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
+from reglineage.agent.egress import EgressBoundary, EgressViolation, screen
 from reglineage.agent.models import (
     FITNESS_TEMPLATE_ID,
     AnalysisIntent,
@@ -18,6 +19,7 @@ from reglineage.agent.models import (
     AgentModel,
     AgentProviderError,
     DirectiveType,
+    OpenAIAgentModel,
     ScriptedAgentModel,
     TrustReceipt,
     matches_fitness_template,
@@ -48,6 +50,7 @@ from reglineage.analytics.models import (
     AnalyticsApproval,
     AnalyticsRun,
     AnalyticsState,
+    Capability,
     ProcessingMode,
     PurposeContract,
     ReasonCode,
@@ -58,6 +61,7 @@ from reglineage.analytics.output_schema import (
     field_lineage_summary,
     output_type,
 )
+from reglineage.analytics.policy import MAX_PROFILE_AGE
 from reglineage.analytics.publication_service import AnalyticsPublicationService
 from reglineage.analytics.serialization import from_canonical
 from reglineage.analytics.service import AnalyticsWorkflowService
@@ -161,6 +165,8 @@ class GuidedAgentService:
             "analysis_intent": None,
             "trust_receipt": None,
             "governance_drift_active": False,
+            "metadata_evidence": [],
+            "governance_drift": {"active": False, "changes": []},
             "error": None,
         }
         self.store.save_agent_session(
@@ -344,6 +350,9 @@ class GuidedAgentService:
         approval = self._approval(run.analysis_id, "PLAN")
         sources = build_synthetic_sources()
         try:
+            current_metadata_hashes = self._assert_metadata_current(
+                session_id, session, run, artifacts["plan"]
+            )
             run, manifest, result, _ = GovernedExecutionService(
                 self.store, DuckDBAnalyticsEngine()
             ).execute(
@@ -351,7 +360,7 @@ class GuidedAgentService:
                 plan=artifacts["plan"],
                 purpose=artifacts["purpose"],
                 permission_state=artifacts["permission"],
-                current_metadata_hashes=self._metadata_hashes(artifacts["plan"]),
+                current_metadata_hashes=current_metadata_hashes,
                 plan_approval=approval,
                 sources=sources,
                 tokenization_key=self.tokenization_key,
@@ -447,6 +456,9 @@ class GuidedAgentService:
         if approval is None:
             raise PermissionError("Publication requires explicit result approval")
         try:
+            current_metadata_hashes = self._assert_metadata_current(
+                session_id, session, run, artifacts["plan"]
+            )
             run, receipt = AnalyticsPublicationService(
                 self.store, self.publisher
             ).publish(
@@ -459,7 +471,7 @@ class GuidedAgentService:
                 review_package=artifacts["package"],
                 result_approval=approval,
                 permission_state=artifacts["permission"],
-                current_metadata_hashes=self._metadata_hashes(artifacts["plan"]),
+                current_metadata_hashes=current_metadata_hashes,
                 requested_by=requester,
                 idempotency_key=idempotency_key,
             )
@@ -513,6 +525,10 @@ class GuidedAgentService:
             "trust_receipt": payload.get("trust_receipt"),
             "field_lineage": payload.get("field_lineage", ()),
             "governance_drift_active": payload.get("governance_drift_active", False),
+            "metadata_evidence": payload.get("metadata_evidence", []),
+            "governance_drift": payload.get(
+                "governance_drift", {"active": False, "changes": []}
+            ),
             "error": payload["error"],
             "purpose": None,
             "field_matrix": [],
@@ -587,6 +603,9 @@ class GuidedAgentService:
         live = self.settings.live_datahub
         return {
             "mode": "live" if live else "synthetic",
+            "agent_provider": (
+                "OPENAI" if isinstance(self.model, OpenAIAgentModel) else "SCRIPTED"
+            ),
             "gms": {
                 "url": self.settings.datahub_gms_url,
                 "connectivity": "CONNECTED" if live else "NOT_PROBED",
@@ -672,6 +691,13 @@ class GuidedAgentService:
         for _ in range(max_directives):
             session = self.store.load_agent_session(session_id)
             context = self._context(session)
+            try:
+                self._screen_model_context(session, context)
+            except EgressViolation as exc:
+                self._block_model_response(
+                    session_id, session, AgentDirectiveError(str(exc))
+                )
+                raise
             try:
                 directive = self.model.next_directive(context)
             except (AgentProviderError, TimeoutError, OSError):
@@ -850,9 +876,13 @@ class GuidedAgentService:
                 "Policy evaluation rejected the registered template: "
                 + ",".join(item.code.value for item in gate.rejections)
             )
+        metadata_hashes, metadata_evidence = self._read_metadata(gate.plan, now)
+        if set(metadata_hashes) != set(gate.plan.metadata_snapshot_hashes):
+            raise GuidedAgentError("DataHub metadata changed while the plan was built")
         payload = session["payload"]
         payload["purpose_id"] = purpose.purpose_id
         payload["plan_id"] = gate.plan.plan_id
+        payload["metadata_evidence"] = metadata_evidence
         self._save(
             session_id,
             analysis_id=run.analysis_id,
@@ -865,6 +895,26 @@ class GuidedAgentService:
             "plan. Human plan approval is required before compilation or execution.",
         )
         return run, gate.plan
+
+    def _model_context_boundary(self, session: dict[str, object]) -> EgressBoundary:
+        """Derive the MODEL_CONTEXT boundary from the plan bound to this session."""
+        try:
+            plan = self._artifacts(session)["plan"]
+        except (KeyError, TypeError, ValueError):
+            # No plan yet, so only the unconditional shape rules apply.
+            return EgressBoundary.closed(Capability.MODEL_CONTEXT)
+        if not isinstance(plan, AnalysisPlan):
+            return EgressBoundary.closed(Capability.MODEL_CONTEXT)
+        return EgressBoundary.for_plan(plan, Capability.MODEL_CONTEXT)
+
+    def _screen_model_context(
+        self, session: dict[str, object], context: AgentContext
+    ) -> None:
+        screen(
+            canonical_data(context),
+            self._model_context_boundary(session),
+            where="agent_context",
+        )
 
     def _context(self, session: dict[str, object]) -> AgentContext:
         payload = session["payload"]
@@ -995,7 +1045,8 @@ class GuidedAgentService:
         except KeyError:
             return None
 
-    def _metadata_hashes(self, plan: AnalysisPlan) -> tuple[str, ...]:
+    @staticmethod
+    def _metadata_identities(plan: AnalysisPlan) -> tuple[tuple[str, str], ...]:
         identities = {
             (item.asset_urn, item.field_path) for item in plan.field_decisions
         }
@@ -1007,10 +1058,165 @@ class GuidedAgentService:
                 (item.join.right_asset_urn, item.join.right_key),
             )
         )
-        passports = [self.metadata.get_field_passport(*item) for item in identities]
-        if any(item is None for item in passports):
-            raise PermissionError("Current DataHub governance is incomplete")
-        return tuple(sorted({item.metadata_snapshot_hash for item in passports}))
+        return tuple(sorted(identities))
+
+    def _read_metadata(
+        self, plan: AnalysisPlan, now: datetime | None = None
+    ) -> tuple[tuple[str, ...], list[dict[str, object]]]:
+        clock = now or datetime.now(timezone.utc)
+        passports = []
+        for identity in self._metadata_identities(plan):
+            passport = self.metadata.get_field_passport(*identity)
+            if passport is None:
+                raise PermissionError(f"METADATA_MISSING:{identity[0]}#{identity[1]}")
+            passports.append(passport)
+        evidence: list[dict[str, object]] = []
+        for passport in passports:
+            native_profile = any(
+                name == "datasetProfile" for name, _ in passport.aspect_fingerprints
+            )
+            age_seconds = (clock - passport.freshness_observed_at).total_seconds()
+            profile_status = (
+                "STALE"
+                if native_profile
+                and (age_seconds < 0 or age_seconds > MAX_PROFILE_AGE.total_seconds())
+                else "PASS"
+                if native_profile
+                else "FIXTURE"
+            )
+            evidence.append(
+                {
+                    "field": f"{passport.asset_urn}#{passport.field_path}",
+                    "metadata_snapshot_hash": passport.metadata_snapshot_hash,
+                    "aspect_fingerprints": [
+                        {"aspect": name, "hash": value}
+                        for name, value in passport.aspect_fingerprints
+                    ],
+                    "profile": {
+                        "source": "datasetProfile" if native_profile else "fixture",
+                        "quality_score": passport.quality_score,
+                        "observed_at": canonical_data(
+                            passport.freshness_observed_at
+                        ),
+                        "age_seconds": round(age_seconds, 3),
+                        "status": profile_status,
+                    },
+                }
+            )
+        return (
+            tuple(sorted({item.metadata_snapshot_hash for item in passports})),
+            evidence,
+        )
+
+    @staticmethod
+    def _metadata_changes(
+        baseline: list[dict[str, object]], current: list[dict[str, object]]
+    ) -> list[dict[str, object]]:
+        reason_by_aspect = {
+            "schemaMetadata": "SCHEMA_METADATA_CHANGED",
+            "ownership": "OWNERSHIP_CHANGED",
+            "domains": "DOMAIN_CHANGED",
+            "classification": "CLASSIFICATION_CHANGED",
+            "policyProperties": "POLICY_PROPERTIES_CHANGED",
+            "datasetProfile": "DATASET_PROFILE_CHANGED",
+        }
+        before_by_field = {str(item["field"]): item for item in baseline}
+        after_by_field = {str(item["field"]): item for item in current}
+        changes: list[dict[str, object]] = []
+        for field in sorted(set(before_by_field) | set(after_by_field)):
+            before = before_by_field.get(field)
+            after = after_by_field.get(field)
+            if before is None or after is None:
+                changes.append(
+                    {
+                        "field": field,
+                        "component": "metadata",
+                        "reason_code": "METADATA_MISSING",
+                        "before_hash": before and before.get("metadata_snapshot_hash"),
+                        "after_hash": after and after.get("metadata_snapshot_hash"),
+                    }
+                )
+                continue
+            if before["metadata_snapshot_hash"] != after["metadata_snapshot_hash"]:
+                before_aspects = {
+                    str(item["aspect"]): str(item["hash"])
+                    for item in before.get("aspect_fingerprints", [])
+                }
+                after_aspects = {
+                    str(item["aspect"]): str(item["hash"])
+                    for item in after.get("aspect_fingerprints", [])
+                }
+                differing = [
+                    name
+                    for name in sorted(set(before_aspects) | set(after_aspects))
+                    if before_aspects.get(name) != after_aspects.get(name)
+                ] or ["policyProperties"]
+                changes.extend(
+                    {
+                        "field": field,
+                        "component": name,
+                        "reason_code": reason_by_aspect[name],
+                        "before_hash": before_aspects.get(name)
+                        or before["metadata_snapshot_hash"],
+                        "after_hash": after_aspects.get(name)
+                        or after["metadata_snapshot_hash"],
+                    }
+                    for name in differing
+                )
+            profile = after.get("profile", {})
+            if isinstance(profile, dict) and profile.get("status") == "STALE":
+                changes.append(
+                    {
+                        "field": field,
+                        "component": "datasetProfile",
+                        "reason_code": "PROFILE_STALE",
+                        "before_hash": before["metadata_snapshot_hash"],
+                        "after_hash": after["metadata_snapshot_hash"],
+                    }
+                )
+        return changes
+
+    def _assert_metadata_current(
+        self,
+        session_id: str,
+        session: dict[str, object],
+        run: AnalyticsRun,
+        plan: AnalysisPlan,
+    ) -> tuple[str, ...]:
+        try:
+            hashes, current = self._read_metadata(plan)
+            changes = self._metadata_changes(
+                list(session["payload"].get("metadata_evidence", [])), current
+            )
+        except PermissionError as exc:
+            hashes = ()
+            changes = [
+                {
+                    "field": str(exc).removeprefix("METADATA_MISSING:"),
+                    "component": "metadata",
+                    "reason_code": "METADATA_MISSING",
+                    "before_hash": None,
+                    "after_hash": None,
+                }
+            ]
+        if changes or set(hashes) != set(plan.metadata_snapshot_hashes):
+            payload = session["payload"]
+            payload["governance_drift_active"] = True
+            payload["governance_drift"] = {"active": True, "changes": changes}
+            if run.state in {AnalyticsState.PLAN_APPROVED, AnalyticsState.RESULT_APPROVED}:
+                self._invalidate_approval(
+                    session_id,
+                    session,
+                    run,
+                    reason=",".join(
+                        sorted({str(item["reason_code"]) for item in changes})
+                    )
+                    or "METADATA_CHANGED",
+                )
+            else:
+                self._save(session_id, state=run.state.value, payload=payload)
+            raise PermissionError("Current DataHub metadata invalidated the approval")
+        return hashes
 
     def verify_publication(self, session_id: str) -> dict[str, object]:
         """Freshly re-read the DataHub graph and issue a compact trust receipt."""
@@ -1031,7 +1237,18 @@ class GuidedAgentService:
             *((urn, ANALYTICS_JOB_URN) for urn in INPUT_URNS),
             (ANALYTICS_JOB_URN, COHORT_OUTPUT_URN),
         }
+        now = datetime.now(timezone.utc)
         failures: list[str] = []
+        try:
+            _, current_evidence = self._read_metadata(plan, now)
+            metadata_changes = self._metadata_changes(
+                list(payload.get("metadata_evidence", [])), current_evidence
+            )
+            failures.extend(
+                sorted({str(item["reason_code"]) for item in metadata_changes})
+            )
+        except PermissionError:
+            failures.append("METADATA_MISSING")
         observed_schema = tuple(read_back.get("output_schema", ()))
         observed_types = tuple(read_back.get("output_schema_types", ()))
         observed_lineage = tuple(read_back.get("lineage", ()))
@@ -1056,6 +1273,9 @@ class GuidedAgentService:
             failures.append("CONTEXT_SNAPSHOT_HASH_MISMATCH")
         anchors = {
             "approved_plan_hash": plan.plan_hash,
+            "metadata_evidence_hash": canonical_sha256(
+                plan.metadata_snapshot_hashes
+            ),
             "manifest_hash": artifacts["manifest"].manifest_hash,
             "attestation_hash": attestation.attestation_hash,
             "result_approval_hash": self._approval(
@@ -1075,7 +1295,6 @@ class GuidedAgentService:
             failures.append("READ_BACK_FINGERPRINT_CHANGED")
 
         field_lineage = read_back.get("field_lineage", ())
-        now = datetime.now(timezone.utc)
         values = {
             "verification_id": f"verification:{uuid4().hex[:12]}",
             "analysis_id": run.analysis_id,
@@ -1155,7 +1374,15 @@ class GuidedAgentService:
         after = self.metadata.get_field_passport(target_urn, field_path)
         if after is None or after.metadata_snapshot_hash == before.metadata_snapshot_hash:
             raise RuntimeError("DataHub metadata hash did not change; approval retained")
+        _, current_evidence = self._read_metadata(artifacts["plan"])
+        changes = self._metadata_changes(
+            list(session["payload"].get("metadata_evidence", [])), current_evidence
+        )
         session["payload"]["governance_drift_active"] = True
+        session["payload"]["governance_drift"] = {
+            "active": True,
+            "changes": changes,
+        }
         self._invalidate_approval(
             session_id,
             session,
@@ -1164,7 +1391,8 @@ class GuidedAgentService:
         )
         self._message(
             session_id,
-            "Governance drift detected. The prior human approval was invalidated; "
+            "Governance drift detected (POLICY_PROPERTIES_CHANGED). The prior "
+            "human approval was invalidated; "
             "execution is blocked until policy is restored and a new plan is reviewed.",
         )
         return self.get_session(session_id)
@@ -1314,6 +1542,17 @@ class GuidedAgentService:
                     "statuses": statuses,
                     "reason_codes": tuple(item.value for item in decision.reason_codes),
                     "transformation": decision.required_transformation,
+                    "capabilities": [
+                        {
+                            "capability": grant.capability.value,
+                            "decision": grant.decision.value,
+                            "transformation": grant.required_transformation,
+                            "reason_codes": [
+                                item.value for item in grant.reason_codes
+                            ],
+                        }
+                        for grant in decision.capabilities
+                    ],
                 }
             )
         rows.extend(

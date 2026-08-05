@@ -22,9 +22,9 @@ question
 
 ## DataHub responsibilities
 
-DataHub supplies exact asset URNs, schema and classifications, ownership/domain, quality/freshness, lineage, and approved Context Documents. A `DATA_USE_POLICY` may authorize the requested purpose; a `REGULATORY_IMPACT` document informs controls but is not authorization. Both are reduced to safe metadata snapshots with approval, jurisdiction, effective window, related assets, content/source hashes, and a canonical snapshot hash.
+DataHub supplies exact asset URNs, versioned schema/classification/ownership/domain/policy aspects, time-series `datasetProfile` health, lineage, and approved Context Documents. Search is discovery only; exact aspect reads remain policy authority. A `DATA_USE_POLICY` may authorize the requested purpose; a `REGULATORY_IMPACT` document informs controls but is not authorization. Both are reduced to safe metadata snapshots with approval, jurisdiction, effective window, related assets, content/source hashes, and a canonical snapshot hash.
 
-The plan includes those context hashes. Execution and publication re-fetch the documents and compare hashes. A missing, expired, unapproved, or modified document invalidates prior approval.
+The plan includes those context hashes plus per-field fingerprints for schema, ownership, domain, classification, policy properties, and profile evidence. Execution and publication re-fetch them. A missing, expired, stale, unapproved, or modified input invalidates prior approval with an exact drift reason.
 
 ## Agent boundary
 
@@ -32,7 +32,7 @@ The OpenAI Responses adapter uses strict JSON Schema for both intent and directi
 
 ## Trust receipt
 
-Publication-time read-back remains part of the write transaction. The visible trust receipt is deliberately separate: it performs a fresh read after publication and verifies exact output schema, five governed lineage edges, document integrity anchors, zero raw sensitive fields, permission exclusions, suppression count, approved-context hashes, and the prior read-back fingerprint.
+Publication-time read-back remains part of the write transaction. The visible trust receipt is deliberately separate: it performs a fresh read after publication and verifies exact output schema, five governed lineage edges, document integrity anchors including the metadata-evidence hash, current input metadata/profile evidence, zero raw sensitive fields, permission exclusions, suppression count, approved-context hashes, and the prior read-back fingerprint.
 
 The receipt is evidence-backed and hash-bound. It is not a digital signature, proof of reviewer identity, legal advice, or a compliance determination.
 

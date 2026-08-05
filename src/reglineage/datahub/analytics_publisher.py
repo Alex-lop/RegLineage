@@ -472,6 +472,7 @@ def _custom_properties(
         "manifest_hash": payload.manifest_hash,
         "permission_snapshot_hash": payload.permission_snapshot_hash,
         "metadata_snapshot_hashes": ",".join(payload.metadata_snapshot_hashes),
+        "metadata_evidence_hash": canonical_sha256(payload.metadata_snapshot_hashes),
         "context_snapshot_hashes": ",".join(payload.context_snapshot_hashes),
         "policy_decision_hashes": ",".join(payload.policy_decision_hashes),
         "result_approval_hash": payload.result_approval_hash,
@@ -518,6 +519,10 @@ def _verify_read_back(
     expected_context = ",".join(payload.context_snapshot_hashes)
     if custom.get("context_snapshot_hashes") != expected_context:
         raise RuntimeError("Context Document context snapshot hash mismatch")
+    if custom.get("metadata_evidence_hash") != canonical_sha256(
+        payload.metadata_snapshot_hashes
+    ):
+        raise RuntimeError("Context Document metadata evidence hash mismatch")
     observed_schema = tuple(read_back.get("output_schema", ()))
     if len(observed_schema) != len(payload.approved_output_schema) or set(
         observed_schema

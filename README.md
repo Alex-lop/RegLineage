@@ -45,6 +45,7 @@ Judged path: [`docs/phase-3a/demo-runbook.md`](docs/phase-3a/demo-runbook.md) ·
 | Artifact | Where |
 |---|---|
 | Authenticated MCP contract evidence (30/30) | [`docs/phase-3a/mcp-contract-evidence.json`](docs/phase-3a/mcp-contract-evidence.json) |
+| Native DataHub profile evidence | [`docs/phase-2c/metadata-profile-evidence.json`](docs/phase-2c/metadata-profile-evidence.json) |
 | Captured MCP discovery (post-publish inheritance) | [`docs/phase-2c/mcp-discovery-transcript.md`](docs/phase-2c/mcp-discovery-transcript.md) |
 | Example approved Context Document body | [`docs/phase-2c/example-approved-context.md`](docs/phase-2c/example-approved-context.md) |
 | Reusable OSS skill | [`skills/datahub-purpose-bound-analysis/`](skills/datahub-purpose-bound-analysis/) |
@@ -86,13 +87,15 @@ Three ideas hold it together:
 
 **Policy Gate** — A deterministic layer an LLM cannot override. For each field it decides how data may be used: raw exposure, tokenized identity resolution, secure compute only, derived features, or deny. Using data does not always mean showing it to the model.
 
-**Data Use Passport** — Before planning or execution, RegLineage normalizes live field schema, classifications, ownership, domain, purposes, processing rules, retention, and synthetic quality/freshness observations into a stable metadata snapshot. Missing or ambiguous governance fails closed.
+**Data Use Passport** — Before planning or execution, RegLineage normalizes live field schema, classifications, ownership, domain, purposes, processing rules, retention, and native `datasetProfile` health into a stable metadata snapshot. Missing, stale, or ambiguous evidence fails closed.
 
 ---
 
 ## Why DataHub
 
 DataHub provides the lineage, ownership, glossary, schema, and metadata layer that legal text and raw tables alone cannot. RegLineage reads field governance to plan analyses, then writes an aggregate output Dataset, DataFlow, DataJob, lineage, and globally searchable approved Context Document. The Context Document anchors the approved hashes; it is integrity evidence, not proof of reviewer identity or non-repudiation.
+
+RegLineage deliberately follows DataHub's [metadata-serving architecture](https://docs.datahub.com/docs/architecture/metadata-serving): search is discovery only, exact aspect reads are governance authority, the graph supplies lineage, and the time-series `datasetProfile` aspect supplies health. Each passport records separate fingerprints for schema, ownership, domain, classification, policy properties, and profile evidence, so a stale approval reports what changed instead of a generic mismatch.
 
 ---
 
@@ -111,30 +114,93 @@ This repo is the DataHub Hackathon entry. Implementation is incremental:
 
 The current validation scenario uses the **California Delete Act** (DROP regulations, §§ 7612–7614) with three synthetic policies and thirteen expected findings. See [`evaluation/README.md`](evaluation/README.md) for details. The optional model guides catalog navigation only; deterministic code still owns policy, SQL compilation, execution, approvals, and publication.
 
-## Phase 3A quickstart
+## Quickstart
 
-Start the offline scripted demo (SQLite, synthetic catalog/data, in-memory DataHub publisher):
+### 1. Synthetic frontend
+
+This path needs no DataHub or OpenAI credentials. It uses the scripted navigation provider, synthetic catalog/data, and an in-memory publisher:
 
 ```shell
-export REGLINEAGE_TOKENIZATION_KEY="replace-with-a-secure-demo-key-of-32-bytes!!"
-uv run python scripts/rehearse_phase3a_demo.py
-uv run python -m reglineage serve
+REGLINEAGE_AGENT_DB=/tmp/reglineage-ui-review.db \
+REGLINEAGE_TOKENIZATION_KEY="$(openssl rand -hex 32)" \
+uv run python -m reglineage serve --port 8766
 ```
 
-Open `http://127.0.0.1:8000/?demo=1` for the fixed 16:9 presenter shell. To opt into the live model adapter, also set `OPENAI_API_KEY` and `REGLINEAGE_AGENT_MODEL`. To use live DataHub reads and verified publication, set `REGLINEAGE_DATAHUB_MODE=live`, `DATAHUB_GMS_URL`, `DATAHUB_FRONTEND_URL` (default `http://localhost:9002`), and, only when required by that instance, `DATAHUB_GMS_TOKEN`.
+Open `http://127.0.0.1:8766/?demo=1` in a private window.
+
+### 2. Live DataHub frontend
+
+Store the dedicated read-only PAT in macOS Keychain, then load it only into the backend process:
+
+```zsh
+read -s "REGLINEAGE_PAT?DataHub read-only PAT: "
+echo
+security add-generic-password \
+  -a "$USER" \
+  -s reglineage-datahub-readonly \
+  -w "$REGLINEAGE_PAT" \
+  -U
+unset REGLINEAGE_PAT
+
+export DATAHUB_GMS_TOKEN="$(
+  security find-generic-password \
+    -a "$USER" \
+    -s reglineage-datahub-readonly \
+    -w
+)"
+export DATAHUB_GMS_URL="http://localhost:8080"
+export REGLINEAGE_DATAHUB_MODE=live
+
+REGLINEAGE_AGENT_DB=/tmp/reglineage-live-ui.db \
+REGLINEAGE_TOKENIZATION_KEY="$(openssl rand -hex 32)" \
+uv run python -m reglineage serve --port 8766
+```
+
+Optionally set `OPENAI_API_KEY` and `REGLINEAGE_AGENT_MODEL` before launch to use OpenAI for strict navigation directives. Without both, the scripted provider runs the same deterministic workflow. The PAT remains server-side; browser responses contain only status labels, URNs, aggregate evidence, and hashes.
+
+### 3. External MCP verification
+
+The existing `datahub-readonly` Codex server is a separate post-publication verifier. Its current configuration pins `mcp-server-datahub==0.6.0`, forwards the PAT only by environment-variable name, exposes exactly seven tools, and disables document, mutation, and user tools:
+
+```toml
+[mcp_servers.datahub-readonly]
+command = "uvx"
+args = ["mcp-server-datahub==0.6.0"]
+env_vars = ["DATAHUB_GMS_TOKEN"]
+enabled_tools = ["search", "get_entities", "list_schema_fields", "get_lineage", "get_lineage_paths_between", "search_documents", "grep_documents"]
+
+[mcp_servers.datahub-readonly.env]
+DATAHUB_GMS_URL = "http://localhost:8080"
+SAVE_DOCUMENT_TOOL_ENABLED = "false"
+TOOLS_IS_MUTATION_ENABLED = "false"
+TOOLS_IS_USER_ENABLED = "false"
+```
+
+With the Keychain-backed token exported, validate the SDK and configuration without printing the PAT:
+
+```zsh
+.venv/bin/python scripts/mcp_preflight.py
+npx skills add ./skills/datahub-purpose-bound-analysis -a codex -y --copy
+```
+
+Restart Codex after installing the skill or changing MCP configuration. Then use `/mcp` and run one read-only `search` call; configuration status alone does not prove authentication. `Auth: Unsupported` in `codex mcp list` is expected for this local STDIO server because authentication is supplied through the explicitly forwarded environment variable, not MCP OAuth. Do not re-register `datahub-readonly` unless it disappears. See the official [Codex MCP configuration model](https://learn.chatgpt.com/docs/extend/mcp).
+
+### Connections and authority
+
+| Credential | Backend use | Never exposed to |
+|---|---|---|
+| `DATAHUB_GMS_TOKEN` | Live SDK reads/writes and read-only MCP authentication | Browser, API responses, SQLite, repository |
+| `REGLINEAGE_TOKENIZATION_KEY` | HMAC tokenization of join identifiers | DataHub, MCP, OpenAI |
+| `OPENAI_API_KEY` | Optional strict navigation directives | Frontend, DataHub |
+| `REGLINEAGE_AGENT_MODEL` | Optional model selection; not secret | N/A |
+
+The browser calls FastAPI; FastAPI uses SDK gateways. MCP never connects to the frontend and remains externally configured and browser-uninspectable. The installed skill contributes instructions and the seven-tool read-only allowlist, not credentials or execution authority. RegLineage's deterministic service owns policy, fixed SQL, approvals, execution, and publication. DataHub Analytics Agent is complementary and is not a runtime dependency.
 
 The synthetic app seeds two approved DataHub Context Documents (`DATA_USE_POLICY` authorizes; `REGULATORY_IMPACT` informs), interprets the request into a hash-bound `AnalysisIntent`, and binds their snapshot hashes into the plan. After publication, **Verify fresh DataHub state** issues a separate trust receipt from a new graph read. The **Challenge: change policy** control demonstrates that post-approval governance drift invalidates approval and blocks execution or publication.
 
 The only executable template is `fitness_week_2_abandonment`. Age-band and coarse-region grouping requests return `EXECUTION_TEMPLATE_UNSUPPORTED`; governance eligibility is not misrepresented as an available compiler. The optional OpenAI adapter selects typed navigation directives and interprets intent; a deterministic provider remains available for offline demos and provider failure.
 
 Container and Render deployment templates are included in [`Dockerfile`](Dockerfile) and [`render.yaml`](render.yaml). The reusable upstream-oriented skill is in [`skills/datahub-purpose-bound-analysis/`](skills/datahub-purpose-bound-analysis/) — package the same purpose-bound pattern for other DataHub agents. See the [Phase 3A demo runbook](docs/phase-3a/demo-runbook.md) for the judged path and [`docs/phase-3a/video-shot-list.md`](docs/phase-3a/video-shot-list.md) for the ≤3-minute Devpost recording order.
-
-Install DataHub's official discovery skills into Codex with the repository's verified command:
-
-```shell
-npx skills add datahub-project/datahub-skills -a codex
-npx skills add ./skills/datahub-purpose-bound-analysis -a codex -y --copy
-```
 
 The RegLineage skill permits only `search`, `get_entities`, `list_schema_fields`, `get_lineage`, `get_lineage_paths_between`, `search_documents`, and `grep_documents`. It cannot save documents, mutate catalog metadata, fetch dataset queries, execute SQL, approve, or publish.
 
@@ -164,7 +230,7 @@ uv run python -m reglineage analytics-show-publication \
 `analytics-run-live` stops at `RESULT_AWAITING_REVIEW`. `analytics-approve-result` requires an explicit reviewer and rationale. `analytics-publish` refuses stale metadata, permissions, manifests, or approvals and verifies every write before returning `PUBLISHED`.
 
 ```text
-Live DataHub schema + field governance
+Live DataHub schema + field governance + datasetProfile
                 ↓
 Data Use Passports + metadata hashes
                 ↓
@@ -225,7 +291,7 @@ The probe fails—not skips—when the sample pin, credentials, authentication, 
 
 ## Known limitations
 
-- The four input datasets, permissions, quality scores, and freshness timestamps are synthetic. Quality and freshness are DataHub properties, not warehouse-native observations.
+- The four input datasets and permission snapshots are synthetic. Their quality and freshness evidence is emitted and read through native DataHub `datasetProfile` time-series aspects, but it is derived from the repository's deterministic fixture sources rather than an external warehouse profiler.
 - Core 1.5 field structured-property read-back varies by deployment. Phase 2C prefers it and otherwise uses only the namespaced `SchemaField.jsonProps.reglineage` compatibility object; partial metadata fails closed.
 - There is no arbitrary SQL, general analytics engine, production authentication/consent service, background worker, or digital-signature infrastructure.
 - The Context Document externally anchors content and approval hashes, but does not establish reviewer non-repudiation.

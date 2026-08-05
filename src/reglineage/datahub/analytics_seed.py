@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from datahub.emitter.mcp import MetadataChangeProposalWrapper
@@ -13,15 +14,21 @@ from datahub.metadata.schema_classes import (
     AuditStampClass,
     BooleanTypeClass,
     CorpUserInfoClass,
+    DatasetFieldProfileClass,
+    DatasetProfileClass,
     DomainPropertiesClass,
     GlobalTagsClass,
     GlossaryTermAssociationClass,
     GlossaryTermInfoClass,
     GlossaryTermsClass,
     NumberTypeClass,
+    PropertyValueClass,
     SchemaFieldClass,
     SchemaFieldDataTypeClass,
     StringTypeClass,
+    StructuredPropertiesClass,
+    StructuredPropertyDefinitionClass,
+    StructuredPropertyValueAssignmentClass,
     TagAssociationClass,
 )
 from datahub.sdk import DataHubClient
@@ -42,7 +49,16 @@ from reglineage.analytics.fixtures import (
     WORKOUT_SESSIONS_URN,
     build_passports,
 )
-from reglineage.analytics.models import DataUsePassport, ProcessingMode
+from reglineage.analytics.models import (
+    CAPABILITY_ORDER,
+    Capability,
+    CapabilityDecision,
+    DataUsePassport,
+    ProcessingMode,
+    capability_property_name,
+)
+from reglineage.analytics.policy import catalog_capability_ceiling
+from reglineage.analytics.synthetic_data import build_synthetic_sources, source_snapshots
 from reglineage.canonical import canonical_data
 from reglineage.datahub.analytics_gateway import SDKAnalyticsMetadataGateway
 from reglineage.datahub.context_fixtures import build_approved_context_documents
@@ -102,6 +118,81 @@ def _field_type(native_type: str) -> SchemaFieldDataTypeClass:
     return SchemaFieldDataTypeClass(StringTypeClass())
 
 
+def capability_property_urn(capability: Capability) -> str:
+    return (
+        "urn:li:structuredProperty:"
+        f"reglineage_probe_{capability_property_name(capability)}"
+    )
+
+
+def schema_field_urn(asset_urn: str, field_path: str) -> str:
+    return f"urn:li:schemaField:({asset_urn},{field_path})"
+
+
+@dataclass(frozen=True, slots=True)
+class _PropertySpec:
+    """A governance property as DataHub should declare it for a schema field."""
+
+    name: str
+    value_type: str
+    cardinality: str
+    description: str
+    allowed_values: tuple[str, ...] = ()
+
+
+def governance_property_urn(name: str) -> str:
+    return f"urn:li:structuredProperty:reglineage_probe_{name}"
+
+
+def _multi(name: str, description: str) -> _PropertySpec:
+    return _PropertySpec(name, "datahub.string", "MULTIPLE", description)
+
+
+def _single(name: str, description: str) -> _PropertySpec:
+    return _PropertySpec(name, "datahub.string", "SINGLE", description)
+
+
+# The full field passport, declared so DataHub owns it rather than jsonProps.
+GOVERNANCE_PROPERTY_SPECS: tuple[_PropertySpec, ...] = (
+    _single("data_category", "Business category of the field's contents."),
+    _single("sensitivity", "Sensitivity tier assigned by the data owner."),
+    _single("source_system", "System of record that produced the field."),
+    _multi("permitted_purposes", "Purposes this field may be used for."),
+    _multi("prohibited_purposes", "Purposes this field may never serve."),
+    _multi("allowed_processing_modes", "Processing modes the owner permits."),
+    _multi("required_permissions", "User permissions required before any use."),
+    _multi("jurisdictions", "Jurisdictions whose rules govern this field."),
+    _multi("allowed_join_targets", "Fields this field may be joined against."),
+    _multi("required_reviewers", "Reviewers who must approve use of this field."),
+    _multi("provenance", "Upstream provenance chain for this field."),
+    _single("retention_expires_at", "When retention for this field expires."),
+)
+
+# Empty is meaningful for these, and DataHub does not store empty assignments.
+OPTIONAL_EMPTY_PROPERTIES: frozenset[str] = frozenset(
+    {"required_reviewers", "allowed_join_targets"}
+)
+
+_CAPABILITY_DESCRIPTIONS: dict[Capability, str] = {
+    Capability.ACCESS: (
+        "May the governed runtime read this column from the source at all."
+    ),
+    Capability.COMPUTE: (
+        "May this column be joined, filtered, or aggregated inside the secure "
+        "boundary."
+    ),
+    Capability.MODEL_CONTEXT: (
+        "May values of this column enter an AI model's context window."
+    ),
+    Capability.DESCRIBE: (
+        "May a cohort or individual narrative reference this column."
+    ),
+    Capability.PUBLISH: (
+        "May a value derived from this column leave the governed boundary."
+    ),
+}
+
+
 def _governance(passport: DataUsePassport) -> dict[str, Any]:
     return {
         "data_category": passport.data_category,
@@ -114,12 +205,14 @@ def _governance(passport: DataUsePassport) -> dict[str, Any]:
         "required_permissions": [item.value for item in passport.required_permissions],
         "jurisdictions": list(passport.jurisdictions),
         "retention_expires_at": canonical_data(passport.retention_expires_at),
-        "quality_score": passport.quality_score,
-        "freshness_observed_at": canonical_data(passport.freshness_observed_at),
         "allowed_join_targets": list(passport.allowed_join_targets),
         "required_reviewers": list(passport.required_reviewers),
         "provenance": list(passport.provenance),
         "source_system": passport.source_system,
+        **{
+            capability_property_name(Capability(name)): decision
+            for name, decision in catalog_capability_ceiling(passport)
+        },
     }
 
 
@@ -146,6 +239,7 @@ class SDKAnalyticsDataHubSeeder:
         *,
         processing_overrides: dict[tuple[str, str], tuple[ProcessingMode, ...]]
         | None = None,
+        observed_at: datetime | None = None,
     ) -> AnalyticsSeedReport:
         overrides = processing_overrides or {}
         passports = {
@@ -158,6 +252,7 @@ class SDKAnalyticsDataHubSeeder:
             for key in [(asset_urn, field_path)]
         }
         self._emit_foundation(tuple(selected.values()))
+        self._emit_field_property_definitions()
 
         datasets: list[Dataset] = []
         for asset_urn, schema in SOURCE_SCHEMA.items():
@@ -184,8 +279,8 @@ class SDKAnalyticsDataHubSeeder:
                         nativeDataType=native_type,
                         nullable=False,
                         description=(
-                            "Synthetic governed demo field. Quality and freshness "
-                            "are seeded metadata, not warehouse-native observations."
+                            "Synthetic governed demo field. Health is measured in "
+                            "DataHub's native datasetProfile time-series aspect."
                         ),
                         globalTags=GlobalTagsClass(
                             tags=[
@@ -214,8 +309,8 @@ class SDKAnalyticsDataHubSeeder:
                     env="PROD",
                     display_name=f"RegLineage synthetic {_entity_name(asset_urn)}",
                     description=(
-                        "Synthetic Phase 2C source. Governance is authoritative for "
-                        "the demo; quality and freshness values are synthetic."
+                        "Synthetic source with durable governance aspects and a "
+                        "native aggregate-only DataHub profile."
                     ),
                     schema=fields,
                     owners=[ANALYTICS_OWNER_URN],
@@ -225,6 +320,11 @@ class SDKAnalyticsDataHubSeeder:
             )
         for dataset in datasets:
             self._client.entities.upsert(dataset)
+        # Assignments target schemaField URNs, so the schemas must exist first.
+        capability_urns = self._emit_field_property_assignments(
+            tuple(selected.values()), overrides
+        )
+        self._emit_profiles(observed_at or datetime.now(timezone.utc))
 
         flow = DataFlow(
             platform="duckdb",
@@ -307,15 +407,179 @@ class SDKAnalyticsDataHubSeeder:
                         }
                     )
                 ),
+                *tuple(
+                    capability_property_urn(item) for item in CAPABILITY_ORDER
+                ),
+                *tuple(
+                    governance_property_urn(spec.name)
+                    for spec in GOVERNANCE_PROPERTY_SPECS
+                ),
                 *INPUT_URNS,
+                *capability_urns,
                 ANALYTICS_FLOW_URN,
                 ANALYTICS_JOB_URN,
                 *context_documents,
             ),
             verified_passport_count=len(selected),
             field_property_mode=reader.capabilities().field_property_mode,
-            synthetic_observations=("quality_score", "freshness_observed_at"),
+            synthetic_observations=(),
         )
+
+    def _emit_profiles(self, observed_at: datetime) -> None:
+        """Emit aggregate-only native profiles; never include sample values."""
+        if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+            raise ValueError("Profile observation time must be timezone-aware")
+        observed_at = observed_at.astimezone(timezone.utc).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        timestamp_ms = int(observed_at.timestamp() * 1000)
+        sources = build_synthetic_sources()
+        rows_by_urn = {
+            CUSTOMER_PROFILES_URN: sources.customer_profiles,
+            WORKOUT_SESSIONS_URN: sources.workout_sessions,
+            SUBSCRIPTION_EVENTS_URN: sources.subscription_events,
+            BIOMETRIC_SUMMARIES_URN: sources.biometric_summaries,
+        }
+        snapshot_by_urn = {
+            item.asset_urn: item.content_hash for item in source_snapshots(sources)
+        }
+        graph = getattr(self._client, "_graph", None)
+        for asset_urn, schema in SOURCE_SCHEMA.items():
+            rows = rows_by_urn[asset_urn]
+            message_id = (
+                f"reglineage:{snapshot_by_urn[asset_urn]}:{observed_at.date()}"
+            )
+            latest = None
+            if graph is not None:
+                latest = graph.get_latest_timeseries_value(
+                    asset_urn, DatasetProfileClass, {}
+                )
+            if latest is not None and getattr(latest, "messageId", None) == message_id:
+                continue
+            field_profiles: list[DatasetFieldProfileClass] = []
+            for field_path, _ in schema:
+                if field_path == "resting_heart_rate_trend":
+                    values = [
+                        None
+                        if row.get("baseline_resting_heart_rate") is None
+                        or row.get("resting_heart_rate") is None
+                        else (
+                            "ELEVATED"
+                            if float(row["resting_heart_rate"])
+                            - float(row["baseline_resting_heart_rate"])
+                            >= 5
+                            else "IMPROVING"
+                            if float(row["resting_heart_rate"])
+                            - float(row["baseline_resting_heart_rate"])
+                            <= -5
+                            else "STABLE"
+                        )
+                        for row in rows
+                    ]
+                else:
+                    values = [row.get(field_path) for row in rows]
+                null_count = sum(value is None for value in values)
+                field_profiles.append(
+                    DatasetFieldProfileClass(
+                        fieldPath=field_path,
+                        nullCount=null_count,
+                        nullProportion=null_count / len(values) if values else 1.0,
+                    )
+                )
+            self._emitter.emit(
+                MetadataChangeProposalWrapper(
+                    entityUrn=asset_urn,
+                    aspect=DatasetProfileClass(
+                        timestampMillis=timestamp_ms,
+                        messageId=message_id,
+                        rowCount=len(rows),
+                        columnCount=len(schema),
+                        fieldProfiles=field_profiles,
+                    ),
+                )
+            )
+
+    def _emit_field_property_definitions(self) -> None:
+        """Declare every field-governance property against schemaField.
+
+        The ``entityTypes`` entry is the part that matters: without
+        ``datahub.schemaField`` an assignment is accepted but never resolves on
+        a column, which is why an earlier phase fell back to ``jsonProps``.
+        """
+
+        decisions = [
+            PropertyValueClass(value=item.value, description=item.value)
+            for item in CapabilityDecision
+        ]
+        specs = [
+            _PropertySpec(
+                capability_property_name(capability),
+                "datahub.string",
+                "SINGLE",
+                _CAPABILITY_DESCRIPTIONS[capability],
+                tuple(item.value for item in CapabilityDecision),
+            )
+            for capability in CAPABILITY_ORDER
+        ] + list(GOVERNANCE_PROPERTY_SPECS)
+        for spec in specs:
+            self._emitter.emit(
+                MetadataChangeProposalWrapper(
+                    entityUrn=governance_property_urn(spec.name),
+                    aspect=StructuredPropertyDefinitionClass(
+                        qualifiedName=f"reglineage_probe_{spec.name}",
+                        displayName=f"RegLineage {spec.name}",
+                        description=spec.description,
+                        valueType=f"urn:li:dataType:{spec.value_type}",
+                        cardinality=spec.cardinality,
+                        entityTypes=["urn:li:entityType:datahub.schemaField"],
+                        allowedValues=decisions if spec.allowed_values else None,
+                        immutable=False,
+                    ),
+                )
+            )
+
+    def _emit_field_property_assignments(
+        self,
+        passports: tuple[DataUsePassport, ...],
+        processing_overrides: dict[
+            tuple[str, str], tuple[ProcessingMode, ...]
+        ] | None = None,
+    ) -> tuple[str, ...]:
+        """Attach each field's governance and capability ceiling to its column."""
+
+        assigned: list[str] = []
+        overrides = processing_overrides or {}
+        for passport in passports:
+            urn = schema_field_urn(passport.asset_urn, passport.field_path)
+            governance = _governance(passport)
+            override = overrides.get((passport.asset_urn, passport.field_path))
+            if override is not None:
+                governance["allowed_processing_modes"] = [
+                    item.value for item in override
+                ]
+            properties = []
+            for name, value in sorted(governance.items()):
+                values = value if isinstance(value, list) else [value]
+                if not values:
+                    # DataHub drops empty assignments; the reader defaults these.
+                    continue
+                properties.append(
+                    StructuredPropertyValueAssignmentClass(
+                        propertyUrn=governance_property_urn(name),
+                        values=[
+                            item if isinstance(item, (int, float)) else str(item)
+                            for item in values
+                        ],
+                    )
+                )
+            self._emitter.emit(
+                MetadataChangeProposalWrapper(
+                    entityUrn=urn,
+                    aspect=StructuredPropertiesClass(properties=properties),
+                )
+            )
+            assigned.append(urn)
+        return tuple(assigned)
 
     def _emit_foundation(self, passports: tuple[DataUsePassport, ...]) -> None:
         for urn, name in (

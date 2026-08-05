@@ -3,8 +3,8 @@
 Phase 2C makes live DataHub governance authoritative for the synthetic analytics slice and makes only a result-approved aggregate discoverable. Deterministic SDK code owns reads and mutations. MCP remains read-only and is evidence for later-agent discovery, never policy authority.
 
 ```text
-DataHub Dataset schema + field tags/terms + owner/domain
-        + reglineage field properties
+DataHub versioned schema/tags/terms/owner/domain/policy aspects
+        + native datasetProfile time-series health
                          │
                          ▼
                Data Use Passports
@@ -42,7 +42,9 @@ Output Dataset fields carry aggregate-only descriptions and `reglineage_output_c
 
 Field-level structured properties are preferred. If the pinned SDK cannot expose them reliably, the seed writes exactly one namespaced `reglineage` object in `SchemaField.jsonProps`. The gateway reports `live-datahub-jsonprops-compat`. It does not merge partial structured properties with JSON, and missing, malformed, duplicated, or ambiguous values return no passport.
 
-Quality and freshness are explicitly synthetic DataHub values. They are included in authorization and drift hashes, but are not represented as warehouse-native measurements.
+Quality and freshness come from the latest native `datasetProfile` time-series aspect. The seed derives only row count, column count, null count, and null proportion from the deterministic fixture sources; it never emits sample values or raw measurements. The field quality score is `1 - nullProportion`, profiles older than seven days fail closed, and profile evidence may tighten but never widen governance authority.
+
+Each passport also binds canonical fingerprints for `schemaMetadata`, ownership, domains, classifications, policy properties, and `datasetProfile`. Execution, publication, and fresh verification compare these components and report the exact changed serving component.
 
 ## Tamper evidence boundary
 

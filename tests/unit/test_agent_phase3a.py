@@ -150,6 +150,10 @@ class GuidedAgentTest(unittest.TestCase):
             view = service.start(QUESTION)
             self.assertEqual(view["state"], "PLAN_AWAITING_REVIEW")
             self.assertEqual(len(view["assets"]), 4)
+            self.assertTrue(view["metadata_evidence"])
+            self.assertTrue(
+                all("metadata_snapshot_hash" in item for item in view["metadata_evidence"])
+            )
             self.assertEqual(len(view["tool_events"]), 7)
             self.assertEqual(
                 {item["directive_type"] for item in view["tool_events"]},
@@ -232,9 +236,8 @@ class GuidedAgentTest(unittest.TestCase):
             first_context["custom_properties"]["reglineage_artifact_hash"] = "0" * 64
             with self.assertRaises(PermissionError):
                 service.execute(session_id)
-            self.assertEqual(
-                service.get_session(session_id)["state"], "APPROVAL_INVALIDATED"
-            )
+            invalidated = service.get_session(session_id)
+            self.assertEqual(invalidated["state"], "APPROVAL_INVALIDATED")
         finally:
             service.close()
 
@@ -245,6 +248,13 @@ class GuidedAgentTest(unittest.TestCase):
             view = service.simulate_governance_drift(session_id)
             self.assertEqual(view["state"], "APPROVAL_INVALIDATED")
             self.assertTrue(view["governance_drift_active"])
+            self.assertEqual(
+                {
+                    item["reason_code"]
+                    for item in view["governance_drift"]["changes"]
+                },
+                {"POLICY_PROPERTIES_CHANGED"},
+            )
             self.assertEqual(service.reset_demo_governance()["status"], "RESET")
         finally:
             service.close()

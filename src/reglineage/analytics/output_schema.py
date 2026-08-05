@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from reglineage.analytics.fixtures import (
     BIOMETRIC_SUMMARIES_URN,
@@ -10,6 +11,9 @@ from reglineage.analytics.fixtures import (
     SUBSCRIPTION_EVENTS_URN,
     WORKOUT_SESSIONS_URN,
 )
+
+if TYPE_CHECKING:
+    from reglineage.analytics.models import AnalysisPlan, Capability
 
 OUTPUT_CLASS = "AGGREGATE_ONLY"
 DERIVED_TAG_URN = "urn:li:tag:reglineage_probe_derived"
@@ -43,10 +47,31 @@ class FieldLineageMapping:
     Process lineage remains Job-mediated (five governed edges). This mapping is
     published separately because the DataHub SDK only accepts column_lineage on
     dataset→dataset edges.
+
+    ``linkage_only_upstreams`` names upstream fields that contribute structure
+    rather than value.  The join key participates in producing ``cohort_size``
+    because rows must be linked before they can be counted, but no part of its
+    value survives into the published column.  The distinction matters because
+    a linkage contribution does not require the upstream field to hold PUBLISH.
     """
 
     upstream_dataset_urn: str
     column_lineage: tuple[tuple[str, tuple[str, ...]], ...]
+    linkage_only_upstreams: tuple[str, ...] = ()
+
+    def value_upstreams(self, downstream: str) -> tuple[str, ...]:
+        """Upstream fields whose value reaches ``downstream``."""
+        return tuple(
+            sorted(
+                {
+                    upstream
+                    for name, upstreams in self.column_lineage
+                    if name == downstream
+                    for upstream in upstreams
+                    if upstream not in self.linkage_only_upstreams
+                }
+            )
+        )
 
 
 OUTPUT_FIELD_SPECS: tuple[OutputFieldSpec, ...] = (
@@ -131,6 +156,7 @@ def build_field_lineage() -> tuple[FieldLineageMapping, ...]:
                 # Join hub only — email is never an output column.
                 ("cohort_size", ("email",)),
             ),
+            linkage_only_upstreams=("email",),
         ),
         FieldLineageMapping(
             upstream_dataset_urn=WORKOUT_SESSIONS_URN,
@@ -139,6 +165,7 @@ def build_field_lineage() -> tuple[FieldLineageMapping, ...]:
                 ("workout_frequency_band", ("workout_frequency",)),
                 ("cohort_size", ("email",)),
             ),
+            linkage_only_upstreams=("email",),
         ),
         FieldLineageMapping(
             upstream_dataset_urn=SUBSCRIPTION_EVENTS_URN,
@@ -148,6 +175,7 @@ def build_field_lineage() -> tuple[FieldLineageMapping, ...]:
                 ("week_2_abandonment_rate", ("plan_abandoned",)),
                 ("cohort_size", ("email",)),
             ),
+            linkage_only_upstreams=("email",),
         ),
         FieldLineageMapping(
             upstream_dataset_urn=BIOMETRIC_SUMMARIES_URN,
@@ -155,8 +183,44 @@ def build_field_lineage() -> tuple[FieldLineageMapping, ...]:
                 ("recovery_trend_band", ("resting_heart_rate_trend",)),
                 ("cohort_size", ("email",)),
             ),
+            linkage_only_upstreams=("email",),
         ),
     )
+
+
+def value_contributors(
+    mappings: tuple[FieldLineageMapping, ...],
+) -> dict[str, tuple[str, ...]]:
+    """Map each output column to the source field identities it exposes."""
+    contributors: dict[str, set[str]] = {}
+    for mapping in mappings:
+        for downstream, _ in mapping.column_lineage:
+            bucket = contributors.setdefault(downstream, set())
+            bucket.update(
+                f"{mapping.upstream_dataset_urn}#{upstream}"
+                for upstream in mapping.value_upstreams(downstream)
+            )
+    return {name: tuple(sorted(values)) for name, values in contributors.items()}
+
+
+def capability_violations(
+    plan: "AnalysisPlan",
+    capability: "Capability",
+    output_columns: tuple[str, ...],
+    mappings: tuple[FieldLineageMapping, ...] | None = None,
+) -> tuple[tuple[str, str], ...]:
+    """Output columns whose value contributors lack ``capability``.
+
+    Returns ``(output_column, source_identity)`` pairs so the caller can name
+    exactly which upstream field blocked which released column.
+    """
+    contributors = value_contributors(mappings or build_field_lineage())
+    violations: list[tuple[str, str]] = []
+    for column in output_columns:
+        for identity in contributors.get(column, ()):
+            if not plan.permits(identity, capability):
+                violations.append((column, identity))
+    return tuple(sorted(set(violations)))
 
 
 def field_lineage_summary(

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from reglineage.analytics.models import (
+    CAPABILITY_ORDER,
     AnalysisPlan,
+    Capability,
+    CapabilityDecision,
     DataUsePassport,
     FieldAccessDecision,
+    FieldCapabilityGrant,
     JoinAccessDecision,
     PermissionCategory,
     ProcessingMode,
@@ -21,9 +25,37 @@ from reglineage.analytics.models import (
 )
 from reglineage.datahub.analytics_gateway import AnalyticsMetadataGateway
 
-POLICY_ENGINE_VERSION = "reglineage-analytics-policy-1"
+POLICY_ENGINE_VERSION = "reglineage-analytics-policy-2"
 MINIMUM_QUALITY_SCORE = 0.80
+MAX_PROFILE_AGE = timedelta(days=7)
 DEFAULT_MINIMUM_COHORT_SIZE = 20
+
+# Classifications that must never reach a model, a narrative, or a publication.
+_IDENTIFIER_CLASSIFICATIONS = frozenset(
+    {"direct_identifier", "pseudonymous_identifier", "join_key"}
+)
+_PERMISSION_SIGNAL = "permission_signal"
+
+# Ordered from most to least restrictive so a catalog grant can only tighten.
+_RESTRICTION_RANK: dict[CapabilityDecision, int] = {
+    CapabilityDecision.DENY: 0,
+    CapabilityDecision.REQUIRE_CONSENT: 1,
+    CapabilityDecision.REQUIRE_REVIEW: 2,
+    CapabilityDecision.ALLOW_TRANSFORMED: 3,
+    CapabilityDecision.ALLOW: 4,
+}
+
+# Used only to pick which allowed mode a field's catalog ceiling reflects.
+_MODE_PERMISSIVENESS: dict[ProcessingMode, int] = {
+    ProcessingMode.DENY: 0,
+    ProcessingMode.REQUIRE_REVIEW: 1,
+    ProcessingMode.REQUIRE_CONSENT: 2,
+    ProcessingMode.ALLOW_SECURE_COMPUTE_ONLY: 3,
+    ProcessingMode.ALLOW_TOKENIZED: 4,
+    ProcessingMode.ALLOW_AGGREGATED: 5,
+    ProcessingMode.ALLOW_DERIVED: 6,
+    ProcessingMode.ALLOW_RAW: 7,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,12 +112,194 @@ def _permission_expiries(
     )
 
 
+def _blocked_decision(mode: ProcessingMode) -> CapabilityDecision | None:
+    """Map a blocking processing mode onto the equivalent capability decision."""
+    if mode == ProcessingMode.DENY:
+        return CapabilityDecision.DENY
+    if mode == ProcessingMode.REQUIRE_CONSENT:
+        return CapabilityDecision.REQUIRE_CONSENT
+    if mode == ProcessingMode.REQUIRE_REVIEW:
+        return CapabilityDecision.REQUIRE_REVIEW
+    return None
+
+
+def _catalog_ceiling(
+    passport: DataUsePassport, capability: Capability
+) -> CapabilityDecision | None:
+    for name, value in passport.capability_grants:
+        if name == capability.value:
+            try:
+                return CapabilityDecision(value)
+            except ValueError:
+                return CapabilityDecision.DENY
+    return None
+
+
+def _apply_ceiling(
+    passport: DataUsePassport,
+    capability: Capability,
+    decision: CapabilityDecision,
+    transformation: str | None,
+    reasons: list[ReasonCode],
+) -> tuple[CapabilityDecision, str | None]:
+    """Let DataHub tighten a derived grant. It can never loosen one."""
+    ceiling = _catalog_ceiling(passport, capability)
+    if ceiling is None:
+        return decision, transformation
+    if _RESTRICTION_RANK[ceiling] >= _RESTRICTION_RANK[decision]:
+        return decision, transformation
+    reasons.append(ReasonCode.CAPABILITY_NOT_GRANTED_BY_CATALOG)
+    if ceiling == CapabilityDecision.ALLOW_TRANSFORMED:
+        return ceiling, transformation or "aggregate before release"
+    return ceiling, None
+
+
+def _classification_decision(
+    capability: Capability,
+    classifications: frozenset[str],
+    mode: ProcessingMode,
+    cohort_rule: str,
+) -> tuple[CapabilityDecision, str | None, ReasonCode | None]:
+    """Decide one capability from what the catalog says the field contains.
+
+    Accessing a value, computing with it, showing it to a model, describing a
+    subject with it, and publishing a derived result are five different
+    permissions.  A tokenized email may cross the first two and none of the
+    last three; a raw heart rate may compute but never leave the boundary.
+    """
+
+    is_identifier = bool(classifications & _IDENTIFIER_CLASSIFICATIONS)
+    secure_only = mode == ProcessingMode.ALLOW_SECURE_COMPUTE_ONLY
+
+    if capability in (Capability.ACCESS, Capability.COMPUTE):
+        # Inside the boundary sensitive values are usable; identifiers are
+        # usable only in tokenized form.
+        if is_identifier:
+            return (
+                CapabilityDecision.ALLOW_TRANSFORMED,
+                "tokenize",
+                ReasonCode.DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED,
+            )
+        return (
+            CapabilityDecision.ALLOW,
+            None,
+            ReasonCode.BIOMETRIC_SECURE_COMPUTE_ONLY if secure_only else None,
+        )
+    if is_identifier:
+        return (
+            CapabilityDecision.DENY,
+            None,
+            ReasonCode.MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER,
+        )
+    if _PERMISSION_SIGNAL in classifications:
+        return (
+            CapabilityDecision.DENY,
+            None,
+            ReasonCode.PUBLISH_DENIED_PERMISSION_SIGNAL
+            if capability == Capability.PUBLISH
+            else ReasonCode.CAPABILITY_NOT_GRANTED_BY_CATALOG,
+        )
+    if secure_only:
+        return CapabilityDecision.DENY, None, ReasonCode.MODEL_CONTEXT_DENIED_BIOMETRIC
+    if mode == ProcessingMode.ALLOW_RAW:
+        return CapabilityDecision.ALLOW, None, None
+    return (
+        CapabilityDecision.ALLOW_TRANSFORMED,
+        cohort_rule,
+        ReasonCode.DESCRIBE_REQUIRES_COHORT_AGGREGATION,
+    )
+
+
+def _cohort_rule(minimum_cohort_size: int) -> str:
+    return f"aggregate to cohorts of at least {minimum_cohort_size} before release"
+
+
+def _preferred_mode(passport: DataUsePassport) -> ProcessingMode:
+    """The least restrictive mode the catalog allows for this field."""
+    ranked = sorted(
+        passport.allowed_processing_modes,
+        key=lambda item: _MODE_PERMISSIVENESS.get(item, -1),
+        reverse=True,
+    )
+    return ranked[0] if ranked else ProcessingMode.DENY
+
+
+def catalog_capability_ceiling(
+    passport: DataUsePassport,
+    *,
+    minimum_cohort_size: int = DEFAULT_MINIMUM_COHORT_SIZE,
+) -> tuple[tuple[str, str], ...]:
+    """The capability ceiling implied by a field's catalog classifications.
+
+    RegLineage writes this onto the DataHub schema field so each grant is
+    visible and editable in the catalog instead of buried in code.
+    """
+
+    classifications = frozenset(passport.classifications)
+    mode = _preferred_mode(passport)
+    rule = _cohort_rule(minimum_cohort_size)
+    return tuple(
+        (
+            capability.value,
+            _classification_decision(capability, classifications, mode, rule)[0].value,
+        )
+        for capability in CAPABILITY_ORDER
+    )
+
+
+def _capability_grants(
+    passport: DataUsePassport,
+    mode: ProcessingMode,
+    base_reasons: tuple[ReasonCode, ...],
+    access_transformation: str | None,
+    minimum_cohort_size: int,
+) -> tuple[FieldCapabilityGrant, ...]:
+    """Decide all five capabilities for one field, then let the catalog tighten."""
+
+    classifications = frozenset(passport.classifications)
+    blocked = _blocked_decision(mode)
+    rule = _cohort_rule(minimum_cohort_size)
+
+    grants: list[FieldCapabilityGrant] = []
+    for capability in CAPABILITY_ORDER:
+        reasons: list[ReasonCode] = list(base_reasons)
+        if blocked is not None:
+            decision, transformation = blocked, None
+        else:
+            decision, transformation, reason = _classification_decision(
+                capability, classifications, mode, rule
+            )
+            if reason is not None:
+                reasons.append(reason)
+            if (
+                capability == Capability.ACCESS
+                and decision == CapabilityDecision.ALLOW_TRANSFORMED
+                and access_transformation
+            ):
+                transformation = access_transformation
+
+        decision, transformation = _apply_ceiling(
+            passport, capability, decision, transformation, reasons
+        )
+        grants.append(
+            with_canonical_hash(
+                FieldCapabilityGrant,
+                capability=capability,
+                decision=decision,
+                reason_codes=tuple(dict.fromkeys(reasons)),
+                required_transformation=transformation,
+            )
+        )
+    return tuple(grants)
+
+
 def _field_decision(
     purpose: PurposeContract,
     permission: UserPermissionState,
     passport: DataUsePassport,
     request: RequestedField,
     evaluated_at: datetime,
+    minimum_cohort_size: int = DEFAULT_MINIMUM_COHORT_SIZE,
 ) -> FieldAccessDecision:
     reasons: list[ReasonCode] = []
     mode = passport.allowed_processing_modes[0]
@@ -114,6 +328,12 @@ def _field_decision(
     if passport.quality_score < MINIMUM_QUALITY_SCORE:
         mode = ProcessingMode.DENY
         reasons.append(ReasonCode.QUALITY_BELOW_THRESHOLD)
+    if any(name == "datasetProfile" for name, _ in passport.aspect_fingerprints) and (
+        passport.freshness_observed_at > evaluated_at
+        or evaluated_at - passport.freshness_observed_at > MAX_PROFILE_AGE
+    ):
+        mode = ProcessingMode.DENY
+        reasons.append(ReasonCode.PROFILE_STALE)
 
     missing_permission = any(
         not _permission_allowed(
@@ -149,6 +369,7 @@ def _field_decision(
     if passport.required_reviewers:
         reasons.append(ReasonCode.OWNER_REVIEW_REQUIRED)
 
+    ordered_reasons = tuple(dict.fromkeys(reasons))
     return with_canonical_hash(
         FieldAccessDecision,
         decision_id=f"field:{request.identity}",
@@ -158,7 +379,10 @@ def _field_decision(
         asset_urn=request.asset_urn,
         field_path=request.field_path,
         mode=mode,
-        reason_codes=tuple(dict.fromkeys(reasons)),
+        capabilities=_capability_grants(
+            passport, mode, ordered_reasons, transformation, minimum_cohort_size
+        ),
+        reason_codes=ordered_reasons,
         required_transformation=transformation,
         decision_engine_version=POLICY_ENGINE_VERSION,
         expires_at=min(
@@ -321,7 +545,14 @@ def evaluate_policy(
             )
             continue
         passports[(request.asset_urn, request.field_path)] = passport
-        decision = _field_decision(purpose, permission_state, passport, request, now)
+        decision = _field_decision(
+            purpose,
+            permission_state,
+            passport,
+            request,
+            now,
+            minimum_cohort_size,
+        )
         field_decisions.append(decision)
         if decision.mode in {ProcessingMode.DENY, ProcessingMode.REQUIRE_CONSENT}:
             code = (

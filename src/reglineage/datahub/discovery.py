@@ -290,9 +290,17 @@ class SDKCatalogDiscoveryGateway:
             except (KeyError, TypeError, ValueError):
                 continue
             found.append(snapshot)
-            if len(found) >= limit:
-                break
-        return tuple(found)
+        ordered = sorted(found, key=lambda item: item.effective_at, reverse=True)
+        selected: list[ApprovedContextSnapshot] = []
+        seen_kinds: set[ContextKind] = set()
+        for snapshot in ordered:
+            if snapshot.context_kind not in seen_kinds:
+                selected.append(snapshot)
+                seen_kinds.add(snapshot.context_kind)
+            if len(selected) == limit:
+                return tuple(selected)
+        selected.extend(item for item in ordered if item not in selected)
+        return tuple(selected[:limit])
 
     def get_approved_context(self, document_urn: str) -> ApprovedContextSnapshot:
         entity = self._client.entities.get(document_urn)

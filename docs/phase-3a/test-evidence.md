@@ -20,7 +20,7 @@ verification only.
 
 ## Current result
 
-- Offline contract: 130 unit, 10 capability, and 3 end-to-end tests passing.
+- Offline contract: 204 unit, 11 capability, and 3 end-to-end tests passing.
 - Authenticated live integration: 8 DataHub tests passing; the OpenAI provider smoke
   test remains separately opt-in.
 - Authenticated MCP contract: 30/30 checks passing with `mcp-server-datahub==0.6.0`
