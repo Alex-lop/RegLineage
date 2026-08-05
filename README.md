@@ -1,4 +1,6 @@
-<h1 align="center">RegLineage.</h1>
+<p align="center">
+  <img src="docs/images/Horizontal_profile_baby_blue_transparent.png" alt="RegLineage — purpose-bound data activation" width="480"/>
+</p>
 
 RegLineage turns a business question into a purpose-bound aggregate analysis with human approvals, DataHub lineage, and a freshly verified trust receipt.
 
@@ -77,7 +79,7 @@ The receipt proves agreement with fresh DataHub state and the recorded hashes. I
 - [Reusable purpose-bound analysis skill](skills/datahub-purpose-bound-analysis/)
 
 <p align="center">
-  <img src="docs/images/Favicon_baby_blue_transparent.png" alt="RegLineage mark" width="56"/>
+  <img src="docs/images/App_icon_baby_blue_transparent.png" alt="RegLineage icon" width="80"/>
 </p>
 
 <p align="center"><strong>From business question to governed, auditable data activation.</strong></p>
