@@ -114,6 +114,10 @@ class CountingSourceGateway:
     def identity(self) -> str:
         return self.delegate.identity
 
+    @property
+    def telemetry(self) -> dict[str, int]:
+        return self.delegate.telemetry
+
     def permission_state(self, *, observed_at: datetime):
         return self.delegate.permission_state(observed_at=observed_at)
 
@@ -208,6 +212,15 @@ def _exercise_story(
         invalidated["state"] == "APPROVAL_INVALIDATED",
         str(invalidated["state"]),
     )
+    _require(
+        invalidated["source_gateway_observation"]
+        == {
+            "gateway_invocation_attempts": 0,
+            "source_open_attempts": 0,
+            "successful_source_loads": 0,
+        },
+        str(invalidated["source_gateway_observation"]),
+    )
     _require(source.load_count == loads_before, "DuckDB was queried before drift check")
     metadata.reset_demo_governance()
 
@@ -222,6 +235,15 @@ def _exercise_story(
     _require(execution["permission_exclusion_count"] == 2, str(execution))
     _require(execution["suppressed_group_count"] == 1, str(execution))
     _require(execution["emitted_cohort_count"] == 2, str(execution))
+    _require(
+        view["source_gateway_observation"]
+        == {
+            "gateway_invocation_attempts": 1,
+            "source_open_attempts": 1,
+            "successful_source_loads": 1,
+        },
+        str(view["source_gateway_observation"]),
+    )
     _require(source.load_count == loads_before + 1, "external source not loaded once")
 
     print("5/7 approve result separately → publish DataHub graph and Context Document")

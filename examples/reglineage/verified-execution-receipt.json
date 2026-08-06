@@ -4,11 +4,12 @@
   "independent_mcp_status": "SKIPPED",
   "receipt": {
     "analysis_id": "analytics:fitness-retention-00000000002a0000",
-    "document_urn": "urn:li:document:reglineage_probe_week_2_abandonment_d0a702fcd310072e",
+    "document_urn": "urn:li:document:reglineage_probe_week_2_abandonment_744ef39fcc76f34f",
     "does_not_prove": [
       "legal compliance or legal advice",
       "reviewer identity or non-repudiation",
-      "source-data correctness or completeness"
+      "source-data correctness or completeness",
+      "current or post-execution source-table contents; verification did not reread source tables"
     ],
     "failure_reasons": [],
     "integrity_hashes": [
@@ -22,7 +23,7 @@
       ],
       [
         "manifest_hash",
-        "d0a702fcd310072e81a38c14e6c4f88650f8670e48e50aaeb5d2e6507ea1bbd3"
+        "744ef39fcc76f34f90ab7356967599f4fc465b7cd8decc6dbb5f39c5713c92f2"
       ],
       [
         "attestation_hash",
@@ -30,11 +31,11 @@
       ],
       [
         "result_approval_hash",
-        "0dffb76c3b886f833b5c6b57595dbbc412a760d06bb5b0fd4d3c2aad771a004a"
+        "cf797d70549b713728df3f957a794e549c2c0a564868afc5d4e4fd795ef19f5d"
       ],
       [
         "request_hash",
-        "1be8864ea9857322a0825a76dadb7829025a9f0aee6afeb252b8ce4a478bc6e4"
+        "5a42b42ca088e4e62afec7c82a18db891e8a057ed8709ba07897b21c4fa817e0"
       ],
       [
         "source_gateway_identity",
@@ -139,11 +140,11 @@
       ]
     ],
     "proves": [
-      "Recorded policy, metadata, source, approval, schema, and lineage snapshots matched fresh DataHub readback."
+      "At verification time, fresh DataHub entity/aspect readback verified the published entities, approved Context Document, schema, lineage, and persistence of the execution-time source-anchor hash."
     ],
     "raw_sensitive_fields_released": 0,
-    "read_back_fingerprint": "994484a766a9ee156eecb07c965d7f91cf33ac637412d266ccc6ecdcdd2a9bbd",
-    "receipt_hash": "dbb941015595a439536a9dbe2c15a612556c64547f1958ee4667e59418a720ce",
+    "read_back_fingerprint": "683fa07329edfed9e344eecd9f3453e77da6a6138bfb243e7939d6d796200c88",
+    "receipt_hash": "72d2b73b3c03bb6627db077d333c55ba24c03b5ac29a151c174be8b8f0e279d1",
     "source_anchors": [
       [
         "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)",
@@ -169,11 +170,11 @@
     "status": "VERIFIED",
     "suppressed_group_count": 1,
     "verification_basis": [
-      "fresh DataHub entity/aspect readback",
-      "canonical SHA-256 snapshot comparison",
-      "keyed-HMAC source table fingerprints"
+      "point-in-time DataHub entity/aspect readback",
+      "canonical SHA-256 published-graph comparison",
+      "persistence of the execution-time source-anchor hash"
     ],
-    "verification_id": "verification:1b5e1318294ff651",
+    "verification_id": "verification:e07bbed4c06964e7",
     "verified_at": "2026-07-01T12:00:00Z"
   },
   "verification_basis": "temporary external DuckDB plus in-memory DataHub adapter"

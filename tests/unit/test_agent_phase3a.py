@@ -210,6 +210,36 @@ class GuidedAgentTest(unittest.TestCase):
             verified = service.verify_publication(session_id)
             self.assertEqual(verified["trust_receipt"]["status"], "VERIFIED")
             self.assertEqual(
+                verified["trust_receipt"]["proves"],
+                [
+                    "At verification time, fresh DataHub entity/aspect readback "
+                    "verified the published entities, approved Context Document, "
+                    "schema, lineage, and persistence of the execution-time "
+                    "source-anchor hash."
+                ],
+            )
+            self.assertEqual(
+                verified["trust_receipt"]["verification_basis"],
+                [
+                    "point-in-time DataHub entity/aspect readback",
+                    "canonical SHA-256 published-graph comparison",
+                    "persistence of the execution-time source-anchor hash",
+                ],
+            )
+            self.assertIn(
+                "current or post-execution source-table contents; verification did "
+                "not reread source tables",
+                verified["trust_receipt"]["does_not_prove"],
+            )
+            self.assertNotIn(
+                "source snapshots matched fresh DataHub readback",
+                json.dumps(verified["trust_receipt"]).lower(),
+            )
+            self.assertIn(
+                "current source tables were not reread",
+                verified["messages"][-1]["sanitized_text"],
+            )
+            self.assertEqual(
                 verified["trust_receipt"]["raw_sensitive_fields_released"], 0
             )
             self.assertEqual(
@@ -726,7 +756,9 @@ class GuidedAgentTest(unittest.TestCase):
             self.assertEqual(rejected.status_code, 409, rejected.text)
             page = client.get("/")
             self.assertEqual(page.status_code, 200)
-            self.assertIn("Revocable governed insight", page.text)
+            self.assertIn(
+                "Registered insight under current DataHub governance", page.text
+            )
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # Five-agent synthesis
 
-This is the provisional architecture input to Phase 0. It is not executable truth.
+> **Historical research input:** this provisional five-persona synthesis informed Phase 0 and is not the current product or submission architecture. Current runtime/model boundaries are documented in the README and Phase 3A architecture.
 
 ## Narrow recommendation
 

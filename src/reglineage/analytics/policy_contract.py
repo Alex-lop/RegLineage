@@ -388,7 +388,7 @@ def resolve_policy_documents(
     requested_output_class: str,
     now: datetime | None = None,
 ) -> PolicyResolutionResult:
-    """Select exactly one current authorizing policy from the complete relevant set."""
+    """Select one current authorizing policy from the registered applicable set."""
 
     clock = now or datetime.now(timezone.utc)
     relevant = {

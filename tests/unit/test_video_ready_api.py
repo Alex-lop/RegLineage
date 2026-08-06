@@ -102,7 +102,9 @@ class VideoReadyApiTest(unittest.TestCase):
             self.assertNotIn("test-openai-key", json.dumps(openai_status))
             service.model = ScriptedAgentModel()
             page = client.get("/")
-            self.assertIn("Revocable governed insight", page.text)
+            self.assertIn(
+                "Registered insight under current DataHub governance", page.text
+            )
             self.assertIn("Registered analysis", page.text)
             self.assertIn("not authenticated", page.text)
             self.assertNotIn('id="requester"', page.text)
@@ -112,12 +114,33 @@ class VideoReadyApiTest(unittest.TestCase):
             constellation = client.get("/static/constellation.js").text
             self.assertIn("16 / 9", css)
             self.assertIn("body.presenter", css)
-            self.assertIn("Supporting receipt & optional MCP", script)
             self.assertIn("Connections and authority", script)
-            self.assertIn("not inspectable from this browser", script)
-            self.assertIn("DataHub changed. Source gateway not called.", script)
+            self.assertIn("bounded intent/navigation only", script)
+            self.assertIn("The recorded demo uses deterministic guidance.", script)
+            self.assertIn(
+                "Organization-approved policy and human gates define allowed use.",
+                script,
+            )
+            self.assertIn(
+                "DataHub serves the policy and field evidence that constrains or "
+                "invalidates it.",
+                script,
+            )
+            self.assertIn("directly set or bypass workflow state", script)
+            self.assertIn("Source gateway calls · last execution attempt", script)
+            self.assertIn("Source open attempts", script)
+            self.assertIn("Successful source loads", script)
+            self.assertIn("RegLineage refused to touch the data.", script)
             self.assertIn("const persisted = await api", script)
-            self.assertIn("Scenario ceiling", script)
+            self.assertIn("It does not isolate why.", script)
+            self.assertIn("execution-time source-anchor hash", script)
+            self.assertIn("Current source tables were not reread.", script)
+            self.assertNotIn("DataHub evidence authorizes", script)
+            self.assertNotIn("DataHub-controlled contract", script)
+            self.assertNotIn("Scenario ceiling", script)
+            self.assertNotIn("Test the plan experience", script)
+            self.assertNotIn("snapshot.row_count", script)
+            self.assertNotIn("MCP", script)
             self.assertNotIn('data-action="drift"', script)
             self.assertNotIn('data-action="reset"', script)
             self.assertIn('id="evidence-drawer"', page.text)
@@ -142,6 +165,7 @@ class VideoReadyApiTest(unittest.TestCase):
                 client.get("/static/fonts/DMSans-Variable.ttf").status_code, 200
             )
             session = client.post("/api/sessions", json={"question": QUESTION}).json()
+            self.assertIsNone(session["source_gateway_observation"])
             self.assertEqual(len(session["assets"]), 4)
             for asset in session["assets"]:
                 self.assertTrue(asset["datahub_url"].startswith("http://localhost:9002/dataset/"))
@@ -153,6 +177,21 @@ class VideoReadyApiTest(unittest.TestCase):
                 json={"reviewer": REVIEWER, "rationale": "Reviewed plan"},
             )
             result = client.post(f"/api/sessions/{session_id}/execute").json()
+            expected_gateway_observation = {
+                "gateway_invocation_attempts": 1,
+                "source_open_attempts": 1,
+                "successful_source_loads": 1,
+            }
+            self.assertEqual(
+                result["source_gateway_observation"],
+                expected_gateway_observation,
+            )
+            self.assertEqual(
+                client.get(f"/api/sessions/{session_id}").json()[
+                    "source_gateway_observation"
+                ],
+                expected_gateway_observation,
+            )
             visible = [
                 output
                 for output in result["result"]["aggregate_outputs"]
@@ -177,9 +216,12 @@ class VideoReadyApiTest(unittest.TestCase):
                     comparison["cohort_size"],
                     round((focus_rate - comparison_rate) * 100, 1),
                     round(focus_rate / comparison_rate, 1),
-                    round((focus_rate - comparison_rate) * focus["cohort_size"]),
                 ),
-                ("78.3%", "18", 23, "20.0%", "5", 25, 58.3, 3.9, 13),
+                ("78.3%", "18", 23, "20.0%", "5", 25, 58.3, 3.9),
+            )
+            self.assertIn(
+                "neither cause nor expected lift",
+                result["result"]["finding"]["recommendation"],
             )
 
     def test_failed_execute_persists_invalidation_before_source_load(self):
@@ -204,6 +246,22 @@ class VideoReadyApiTest(unittest.TestCase):
                 persisted = client.get(f"/api/sessions/{session_id}").json()
                 self.assertEqual(persisted["state"], "APPROVAL_INVALIDATED")
                 self.assertIsNone(persisted["execution"])
+                self.assertEqual(
+                    persisted["source_gateway_observation"],
+                    {
+                        "gateway_invocation_attempts": 0,
+                        "source_open_attempts": 0,
+                        "successful_source_loads": 0,
+                    },
+                )
+                self.assertEqual(
+                    source.telemetry,
+                    {
+                        "gateway_invocation_attempts": 0,
+                        "source_open_attempts": 0,
+                        "successful_source_loads": 0,
+                    },
+                )
                 load.assert_not_called()
 
     def test_mcp_handoff_is_post_publication_safe_and_canonical(self):

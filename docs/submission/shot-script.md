@@ -1,18 +1,18 @@
 # Sub-three-minute shot script
 
-Target: 2:55. Record only secret-free browser and DataHub views.
+Target: 2:40. Record only secret-free browser and DataHub views, leaving 20 seconds of submission buffer.
 
 | Time | Screen | Script |
 |---|---|---|
-| 0:00–0:20 | Completed Insight Brief | “Week-two abandonment is 78.3% in one approved cohort versus 20.0% in another—a 58.3-point, 3.9× descriptive gap. That supports a randomized plan-experience test, not individual targeting or a causal claim.” |
-| 0:20–0:45 | Start registered analysis; show use contract | “DataHub determines the four sources, permitted fields and joins, tokenized linkage, secure-only biometrics, aggregate-only output, minimum cohort of 20, expiry, and required workflow reviewers.” |
-| 0:45–0:58 | Plan gate | “A person must explicitly approve this exact contract. This demo checks the submitted reviewer principal but does not authenticate identity.” |
-| 0:58–1:20 | DataHub admin surface outside RegLineage | “Now an administrator changes the email processing-governance aspect directly in DataHub. RegLineage did not make this change.” |
-| 1:20–1:42 | Execute; persisted red state | “DataHub changed. Source gateway not called. Prior approval revoked. Fresh plan required. The source-load count did not change.” |
-| 1:42–2:10 | Restore DataHub; new plan, approval, execute | “Restoration does not revive stale approval. A new plan and approval are required before the fixed read-only analysis can execute.” |
-| 2:10–2:32 | Insight Brief and result gate | “Two permission-ineligible records were excluded, and one small cohort is withheld without its dimensions or size. About 13 fewer abandonments per 23 is only a scenario ceiling. Causal confidence and generalizability are low.” |
-| 2:32–2:48 | Publish; open one DataHub artifact | “After separate result and publication authorization, RegLineage writes one governed aggregate result with lineage and verifies the recorded snapshot through fresh readback.” |
-| 2:48–2:55 | Scope footer | “Useful descriptive insight when authorized; zero stale source access when DataHub changes. Snapshot integrity—not compliance, causality, or identity proof.” |
+| 0:00–0:16 | Product question and completed synthetic Insight Brief | “A product lead asks what to test next. Week-two abandonment is 78.3% in one eligible cohort versus 20.0% in another—a 3.9× descriptive contrast across several differing cohort dimensions.” |
+| 0:16–0:35 | Start registered analysis; show plain-language contract | “Organization-approved policy and human review define the allowed use. DataHub serves the current policy and field evidence; RegLineage resolves and enforces this registered contract.” |
+| 0:35–0:46 | Plan gate | “The privacy reviewer must approve this exact plan. The demo records the submitted reviewer name but does not authenticate identity.” |
+| 0:46–1:03 | DataHub admin surface outside RegLineage | “An administrator now changes email processing governance directly in DataHub. RegLineage did not make this change.” |
+| 1:03–1:28 | Execute, then refresh persisted red state | “This analysis was approved. DataHub changed. RegLineage refused to touch the data. Backend evidence shows zero gateway invocations, zero source opens, and zero successful loads; refresh preserves the invalidation.” |
+| 1:28–1:36 | Jump cut: restoration and fresh-plan evidence | “Restoration does not revive stale approval. This fresh run has a newly reviewed plan.” |
+| 1:36–2:08 | Insight Brief and result gate | “Two permission-ineligible records were excluded and one small cohort was withheld. The brief proposes designing—not rolling out—a randomized test that isolates one plan-experience factor. A product decision is still required; this contrast identifies neither cause, the best factor, nor expected lift.” |
+| 2:08–2:29 | Publish; open one DataHub artifact | “After separate result approval, RegLineage publishes one governed aggregate result. Point-in-time readback verifies the recorded graph and persisted execution-time source-anchor hash, not current source contents.” |
+| 2:29–2:40 | Close | “Decision-ready descriptive evidence under a revocable contract—not compliance, causality, identity proof, or continuous monitoring.” |
 
 Use the separate DataHub-admin utility for the recorded mutation and restoration:
 
@@ -23,4 +23,4 @@ uv run python scripts/datahub_admin_mutation.py restore
 
 It is independent of the RegLineage web/session APIs and is guarded to live loopback DataHub with explicit mutation enablement.
 
-Do not show an in-app drift control, inactive-policy prelude, receipt tour, MCP walkthrough, token, `.env`, DuckDB path, raw email, identifier, permission row, biometric value, overall input total, or suppressed dimensions/size. The governance mutation must be a direct DataHub-admin action outside RegLineage.
+Do not show an in-app drift control, inactive-policy prelude, scenario ceiling, second learning question, full restoration/replay, receipt tour, hashes, token, `.env`, DuckDB path, raw email, identifier, permission row, biometric value, overall input total, or suppressed dimensions/size. The governance mutation must be a direct DataHub-admin action outside RegLineage.

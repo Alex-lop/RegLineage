@@ -103,7 +103,7 @@ class AnalyticsPublisher(Protocol):
     ) -> AnalyticsPublicationReceipt: ...
 
     def read_published_graph(self, document_urn: str) -> dict[str, object]:
-        """Perform a fresh read of the evidence a trust receipt must verify."""
+        """Freshly read published DataHub graph evidence, never source tables."""
         ...
 
 

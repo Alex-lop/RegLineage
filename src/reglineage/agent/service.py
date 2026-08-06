@@ -182,6 +182,7 @@ class GuidedAgentService:
             "directive_count": 0,
             "datahub_reads": 0,
             "datahub_writes": 0,
+            "source_gateway_observation": None,
             "analysis_intent": None,
             "trust_receipt": None,
             "governance_drift_active": False,
@@ -370,6 +371,7 @@ class GuidedAgentService:
         artifacts = self._artifacts(session)
         run = artifacts["run"]
         approval = self._approval(run.analysis_id, "PLAN")
+        telemetry_before = self.source_gateway.telemetry
         try:
             current_policy = self._assert_policy_current(session, artifacts["plan"])
             current_metadata_hashes = self._assert_metadata_current(
@@ -390,14 +392,18 @@ class GuidedAgentService:
                 tokenization_key=self.tokenization_key,
             )
         except Exception:
-            current = self._current_run(run.analysis_id)
+            run = self._current_run(run.analysis_id)
+            raise
+        finally:
+            session["payload"]["source_gateway_observation"] = {
+                name: value - telemetry_before[name]
+                for name, value in self.source_gateway.telemetry.items()
+            }
             self._save(
                 session_id,
-                state=current.state.value,
+                state=run.state.value,
                 payload=session["payload"],
             )
-            raise
-        self._save(session_id, state=run.state.value, payload=session["payload"])
         self._message(
             session_id,
             "Execution completed inside the protected boundary. Only approved "
@@ -548,6 +554,9 @@ class GuidedAgentService:
             "unsupported_dimensions": payload["unsupported_dimensions"],
             "fallback_used": payload["fallback_used"],
             "analysis_intent": payload.get("analysis_intent"),
+            "source_gateway_observation": payload.get(
+                "source_gateway_observation"
+            ),
             "decision_trace": self.store.list_agent_tool_events(session_id),
             "run_metrics": self._run_metrics(session),
             "trust_receipt": payload.get("trust_receipt"),
@@ -1340,8 +1349,8 @@ class GuidedAgentService:
         )
         self._message(
             session_id,
-            "Fresh DataHub verification passed; the trust receipt is bound to the "
-            "published schema, lineage, approvals, and approved context."
+            "Fresh DataHub verification passed for the published graph and persisted "
+            "execution-time source-anchor hash; current source tables were not reread."
             if receipt.status == "VERIFIED"
             else "Fresh DataHub verification failed closed: "
             + ", ".join(receipt.failure_reasons),

@@ -423,13 +423,20 @@ class DuckDBAnalyticsEngine:
             metric_name="week_2_abandonment_rate_comparison",
             metric_value=evidence,
             recommendation=(
-                "Test an adaptive plan-difficulty check during week one to reduce "
-                "week-two abandonment in the approved cohorts."
+                "Proposed product decision—requires separate approval: authorize "
+                "the design—not rollout—of a randomized plan-experience test. The "
+                "observed multifactor cohort contrast motivates the hypothesis but "
+                "identifies neither cause nor expected lift."
             ),
             limitations=(
                 "Synthetic aggregate data; association does not establish causation.",
+                "Visible cohorts differ across plan difficulty, workout frequency, "
+                "subscription tier, and recovery trend; no individual driver was "
+                "isolated.",
                 f"{suppressed_count} small cohort group(s) were withheld.",
                 f"{permission_exclusions} row(s) were excluded from biometric-dependent analysis.",
+                "Configured permission flags are synthetic demo evidence, not fresh "
+                "enterprise consent.",
                 "No overall total is emitted, reducing secondary small-cell disclosure.",
             ),
             prohibited_interpretations=(

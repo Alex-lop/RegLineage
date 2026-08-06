@@ -49,8 +49,10 @@
       "finding_id": "finding:fitness-week-2-abandonment-v1",
       "limitations": [
         "Synthetic aggregate data; association does not establish causation.",
+        "Visible cohorts differ across plan difficulty, workout frequency, subscription tier, and recovery trend; no individual driver was isolated.",
         "1 small cohort group(s) were withheld.",
         "2 row(s) were excluded from biometric-dependent analysis.",
+        "Configured permission flags are synthetic demo evidence, not fresh enterprise consent.",
         "No overall total is emitted, reducing secondary small-cell disclosure."
       ],
       "metric_name": "week_2_abandonment_rate_comparison",
@@ -67,12 +69,14 @@
       "provenance_references": [
         "c03b54a60215ba5813dcddddb5390cd0e84ede9dea8e247a29dd61f88c13e8a1"
       ],
-      "recommendation": "Test an adaptive plan-difficulty check during week one to reduce week-two abandonment in the approved cohorts."
+      "recommendation": "Proposed product decision\u2014requires separate approval: authorize the design\u2014not rollout\u2014of a randomized plan-experience test. The observed multifactor cohort contrast motivates the hypothesis but identifies neither cause nor expected lift."
     },
     "limitations": [
       "Synthetic aggregate data; association does not establish causation.",
+      "Visible cohorts differ across plan difficulty, workout frequency, subscription tier, and recovery trend; no individual driver was isolated.",
       "1 small cohort group(s) were withheld.",
       "2 row(s) were excluded from biometric-dependent analysis.",
+      "Configured permission flags are synthetic demo evidence, not fresh enterprise consent.",
       "No overall total is emitted, reducing secondary small-cell disclosure."
     ],
     "provenance": [

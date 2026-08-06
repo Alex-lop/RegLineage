@@ -6,7 +6,7 @@ Status: `RESULT_APPROVED` (synthetic demo)
 
 The approved aggregate compares two sufficiently large synthetic product cohorts. One small cohort group was withheld, and no suppressed dimensions or cell values are included.
 
-Recommendation: test an adaptive plan-difficulty check during the first week for product cohorts showing low workout completion.
+Proposed product decision (not recorded by this result gate): authorize design—not rollout—of a randomized plan-experience test that isolates one controllable factor. The multifactor contrast identifies neither cause nor expected lift.
 
 Limitations:
 

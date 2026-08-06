@@ -40,8 +40,9 @@ from reglineage.datahub.discovery import InMemoryCatalogDiscoveryGateway
 
 KEY = hashlib.sha256(b"external-source-test-key").digest()
 RECOMMENDATION = (
-    "Test an adaptive plan-difficulty check during week one to reduce week-two "
-    "abandonment in the approved cohorts."
+    "Proposed product decision—requires separate approval: authorize the design—not "
+    "rollout—of a randomized plan-experience test. The observed multifactor cohort "
+    "contrast motivates the hypothesis but identifies neither cause nor expected lift."
 )
 
 

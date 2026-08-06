@@ -1,5 +1,5 @@
 const reviewer = 'urn:li:corpuser:reglineage_probe_privacy_owner';
-const registeredQuestion = 'Why are California fitness customers abandoning their plans in week two, and may we segment results by plan difficulty, workout frequency, subscription tier, and recovery trend?';
+const registeredQuestion = 'Which California fitness cohorts show different week-two abandonment across plan difficulty, workout frequency, subscription tier, and recovery trend, and should we design a randomized plan-experience test?';
 const params = new URLSearchParams(location.search);
 const presenter = params.get('demo') === '1';
 const tabOrder = ['intent', 'plan', 'execution', 'publication'];
@@ -15,7 +15,6 @@ const stateLabels = {
 let sessionId = params.get('session') || localStorage.getItem('reglineage_session');
 let current = null;
 let activeTab = deepScene || 'intent';
-let handoff = null;
 let systemStatus = null;
 
 const $ = selector => document.querySelector(selector);
@@ -41,6 +40,13 @@ const cohortLabel = value => ({
   'MODERATE/ACTIVE/STANDARD/STABLE': 'Moderate-difficulty plan · active workout frequency · Standard subscription · stable recovery trend',
 }[value] || 'Approved cohort');
 const displayTime = value => value ? new Date(value).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '—';
+const sourceGatewayObservation = () => {
+  const value = current?.source_gateway_observation;
+  const fields = ['gateway_invocation_attempts', 'source_open_attempts', 'successful_source_loads'];
+  return value && fields.every(field => Number.isInteger(value[field]) && value[field] >= 0)
+    ? value
+    : null;
+};
 
 if (presenter) document.body.classList.add('presenter');
 
@@ -94,7 +100,6 @@ function render(session, focusScene = true) {
   sessionId = session.session_id;
   localStorage.setItem('reglineage_session', sessionId);
   if (focusScene) activeTab = sceneFor(session);
-  handoff = session.state === 'PUBLISHED' ? handoff : null;
   $('#analysis-id').textContent = session.analysis_id || session.session_id;
   renderState();
   renderTabs();
@@ -102,7 +107,6 @@ function render(session, focusScene = true) {
   renderControls();
   preserveUrl();
   emitVisualState();
-  if (session.state === 'PUBLISHED') loadHandoff();
 }
 
 function renderState() {
@@ -123,16 +127,29 @@ function renderStage() {
     const drift = (current.governance_drift?.changes || [])
       .map(item => item.reason_code).filter((item, index, values) => values.indexOf(item) === index);
     const beforeSourceAccess = !current.execution;
+    const observation = sourceGatewayObservation();
+    const zeroSourceAccess = beforeSourceAccess && observation
+      && observation.gateway_invocation_attempts === 0
+      && observation.source_open_attempts === 0
+      && observation.successful_source_loads === 0;
     $('#stage').innerHTML = `
       <div class="scene fail-closed">
         <p class="kicker status-invalid">Approval invalidated</p>
-        <h1>${beforeSourceAccess ? 'DataHub changed. Source gateway not called.' : 'DataHub changed. Result authority revoked.'}</h1>
+        <h1>${zeroSourceAccess
+          ? 'This analysis was approved. DataHub changed. RegLineage refused to touch the data.'
+          : beforeSourceAccess
+            ? 'DataHub changed. Approval invalidated before execution.'
+            : 'DataHub changed. Result authority revoked.'}</h1>
         <p class="lede">${beforeSourceAccess
           ? 'Prior approval revoked. Fresh plan required.'
           : 'RegLineage found new governing evidence after execution. The prior result approval cannot be reused; a fresh plan is required.'}</p>
         <div class="facts">
           ${fact('Governance change', drift.join(', ') || 'Metadata drift')}
-          ${fact(beforeSourceAccess ? 'Source access' : 'Source re-read', beforeSourceAccess ? 'Zero' : 'Not attempted')}
+          ${observation
+            ? fact('Source gateway calls · last execution attempt', observation.gateway_invocation_attempts)
+              + fact('Source open attempts', observation.source_open_attempts)
+              + fact('Successful source loads', observation.successful_source_loads)
+            : fact('Source gateway telemetry', 'Unavailable · no zero-access claim')}
           ${fact('Recovery', 'Prior approval revoked · fresh plan required')}
         </div>
       </div>`;
@@ -153,7 +170,7 @@ function renderIntent() {
       <div class="scene">
         <p class="kicker">Registered analysis</p>
         <h1>California week-two retention</h1>
-        <p class="lede">Determine what to test next using the one fixed sensitive-data analysis whose permitted use DataHub controls.</p>
+        <p class="lede">Choose whether a descriptive cohort gap warrants a governed experiment. RegLineage runs this fixed analysis only while its organization-approved governed use contract remains current in DataHub.</p>
         <div class="facts">
           ${fact('Jurisdiction', 'California')}
           ${fact('Decision', 'Propose a bounded experiment')}
@@ -165,8 +182,8 @@ function renderIntent() {
   return `
     <div class="scene">
       <p class="kicker">Registered analysis resolved</p>
-      <h1>DataHub controls the permitted use.</h1>
-      <p class="lede">Product-experience improvement for California adult fitness-app users; aggregate output only.</p>
+      <h1>This registered scope satisfies the current governed use contract.</h1>
+      <p class="lede">Organization-approved policy and human gates define allowed use. RegLineage owns the fixed template and execution; DataHub serves the policy and field evidence that constrains or invalidates it.</p>
       <div class="facts">
         ${fact('Jurisdiction', intent.jurisdiction)}
         ${fact('Output class', intent.requested_output_class)}
@@ -187,8 +204,8 @@ function renderPlan() {
   }
   return `
     <div class="scene">
-      <p class="kicker">DataHub-controlled use contract</p>
-      <h1>Only the registered analysis is authorized.</h1>
+      <p class="kicker">Registered governed-use contract</p>
+      <h1>Current governed evidence supports this fixed contract.</h1>
       <p class="lede">A human reviews this exact contract. Technical identifiers, hashes, SQL, and source anchors stay in Evidence.</p>
       <div class="controls-grid">
         <div class="control-card" data-tone="verified"><span>Sources and linkage</span><strong>${esc(current.plan.approved_datasets.length)} sources · ${esc(current.plan.selected_joins.length)} approved joins</strong><p>Join keys are tokenized and never projected.</p></div>
@@ -220,7 +237,6 @@ function briefData(result) {
     comparisonRate: comparisonRate.toFixed(1),
     gap: (focusRate - comparisonRate).toFixed(1),
     ratio: (focusRate / comparisonRate).toFixed(1),
-    scenario: Math.round(((focusRate - comparisonRate) / 100) * focus.cohort_size),
   };
 }
 
@@ -254,23 +270,23 @@ function renderExecution() {
   const result = current.result;
   const brief = briefData(result);
   const limitations = result.limitations || result.finding.limitations || [];
+  const observation = sourceGatewayObservation();
   return `
     <div class="scene insight-brief">
       <p class="kicker status-verified">Insight Brief · descriptive synthetic evidence</p>
-      <h1>Week-two abandonment is ${esc(brief.ratio)}× higher in one approved cohort. Test the plan experience; do not target users.</h1>
+      <h1>The snapshot shows a ${esc(brief.gap)}-point gap. It does not isolate why.</h1>
       <p class="lede"><strong>${esc(cohortLabel(brief.focus.cohort))}:</strong> ${esc(brief.focusRate)}% abandoned (${esc(brief.focusMetrics.abandonment_count)} of ${esc(brief.focus.cohort_size)}), versus <strong>${esc(cohortLabel(brief.comparison.cohort))}:</strong> ${esc(brief.comparisonRate)}% (${esc(brief.comparisonMetrics.abandonment_count)} of ${esc(brief.comparison.cohort_size)}).</p>
       <div class="facts">
         ${fact('Observed gap', `+${brief.gap} points`, 'metric')}
         ${fact('Rate ratio', `${brief.ratio}×`, 'metric')}
-        ${fact('Scenario ceiling', `≈${brief.scenario} fewer / ${brief.focus.cohort_size}`, 'metric')}
       </div>
       <div class="brief-grid">
-        <article><span>Proposed experiment</span><strong>Randomize a week-one adaptive-difficulty test.</strong><p>Measure week-two abandonment versus control. Do not roll out, target users, use biometric status for assignment, or claim a numeric lift target.</p></article>
+        <article><span>Candidate hypothesis</span><strong>${esc(result.finding.recommendation)}</strong><p>The visible cohorts differ across difficulty, workout frequency, subscription tier, and recovery trend. Any factor must be isolated through random assignment; do not target users or assign using biometric status.</p></article>
         <article><span>Permission and suppression</span><strong>${esc(current.execution?.permission_exclusion_count ?? 0)} records excluded · ${esc(result.suppression_count ?? 0)} cohort withheld</strong><p>Never estimate excluded outcomes. Suppressed dimensions and size stay hidden; no overall total is shown.</p></article>
         <article><span>Evidence judgment</span><strong>Large observed pattern; low causal confidence.</strong><p>Measurement integrity is strong for this deterministic snapshot. Causality and generalizability are low.</p></article>
         <article><span>Limitations and missing evidence</span><strong>No trend, persistence, revenue, or ROI evidence.</strong><p>${limitations.map(esc).join(' ')}</p></article>
-        <article><span>Freshness</span><strong>Executed ${esc(displayTime(current.execution?.executed_at))}</strong><p>DataHub authorization was last checked immediately before source access. Revalidation is action-triggered, not continuous.</p></article>
-        <article><span>Next learning step</span><strong>Test whether the signal persists without biometrics.</strong><p class="status-pending">Needs registered governed template.</p></article>
+        <article><span>Freshness</span><strong>Executed ${esc(displayTime(current.execution?.executed_at))}</strong><p>The registered contract was checked against DataHub policy and field governance immediately before source access. Revalidation is action-triggered, not continuous.</p></article>
+        ${observation ? `<article><span>Source boundary · last execution attempt</span><strong>${esc(observation.gateway_invocation_attempts)} gateway invocation · ${esc(observation.source_open_attempts)} source open · ${esc(observation.successful_source_loads)} successful load</strong><p>Backend-derived gateway telemetry; no source rows or sensitive values are exposed.</p></article>` : ''}
       </div>
     </div>`;
 }
@@ -296,7 +312,7 @@ function renderPublication() {
     <div class="scene">
       <p class="kicker status-verified">Published</p>
       <h1>Governed result recorded in DataHub.</h1>
-      <p class="lede">Fresh read-back confirms the fixed job, aggregate dataset, lineage, and approved Context Document.</p>
+      <p class="lede">Fresh DataHub graph read-back verified the published entities, schema, lineage, approved Context Document, and persistence of the execution-time source-anchor hash. Current source tables were not reread.</p>
       <div class="facts">
         ${fact('Status', 'Published')}
         ${fact('Lineage edges', receipt.verified_lineage_edges?.length || 0)}
@@ -315,7 +331,7 @@ function renderControls() {
     label.textContent = 'Open the registered analysis';
     controls.innerHTML = '<button class="primary" data-action="start" type="button">Review permitted use <span aria-hidden="true">→</span></button>';
   } else if (current.state === 'PLAN_AWAITING_REVIEW' && current.plan) {
-    label.textContent = 'Approve the exact DataHub-controlled contract';
+    label.textContent = 'Approve the exact governed use contract';
     controls.innerHTML = '<button class="primary" data-dialog="plan-dialog" type="button">Review use contract <span aria-hidden="true">→</span></button>';
   } else if (current.state === 'PLAN_APPROVED') {
     label.textContent = 'Run the fixed compiler';
@@ -345,7 +361,6 @@ function evidenceShell() {
     ['plan', 'Field decisions & plan hash'],
     ['execution', 'SQL & execution attestation'],
     ['publication', 'Published lineage & read-back'],
-    ['trust', 'Supporting receipt & optional MCP'],
   ];
   return sections.map(([key, title]) =>
     `<details data-evidence="${key}"><summary>${title}</summary></details>`
@@ -359,7 +374,7 @@ function evidenceContent(key) {
       <div class="evidence-body">
         <div class="evidence-item"><strong>Runtime</strong><p>${esc(systemStatus.mode)}</p></div>
         <div class="evidence-item"><strong>DataHub SDK authentication</strong><p>${esc(systemStatus.gms?.authentication || 'UNKNOWN')}</p></div>
-        <div class="evidence-item"><strong>MCP verifier</strong><p>External and read-only. Its connection is not inspectable from this browser.</p></div>
+        <div class="evidence-item"><strong>Guidance</strong><p>${systemStatus.agent_provider === 'OPENAI' ? 'An optional model is enabled for bounded intent/navigation only.' : 'The recorded demo uses deterministic guidance.'} It cannot authorize, author policy or SQL, execute, access source rows, approve, publish, mutate DataHub, or directly set or bypass workflow state.</p></div>
       </div>`;
   }
   if (!current) return '<div class="evidence-body"><p>No analysis has started.</p></div>';
@@ -414,7 +429,7 @@ function evidenceContent(key) {
     if (!current.query_preview) return '<div class="evidence-body"><p>The fixed query does not exist before plan approval.</p></div>';
     const execution = current.execution || {};
     const snapshots = (execution.source_snapshots || []).map(snapshot => `
-      <div class="evidence-item"><strong>${esc(snapshot.asset_urn)}</strong><p>${esc(snapshot.row_count)} rows</p><code>${esc(snapshot.content_hash)}</code></div>`
+      <div class="evidence-item"><strong>${esc(snapshot.asset_urn)}</strong><code>${esc(snapshot.content_hash)}</code></div>`
     ).join('');
     return `
       <div class="evidence-body">
@@ -451,27 +466,7 @@ function evidenceContent(key) {
         <h3>Field lineage</h3>${fieldLineage || '<p>No field lineage returned.</p>'}
       </div>`;
   }
-  if (!current.trust_receipt && !handoff) {
-    return '<div class="evidence-body"><p>Trust evidence appears after publication and fresh verification.</p></div>';
-  }
-  const trust = current.trust_receipt;
-  return `
-    <div class="evidence-body">
-      ${trust ? `
-        <h3 class="${trust.status === 'VERIFIED' ? 'status-verified' : 'status-invalid'}">${esc(trust.status)}</h3>
-        ${hashRow('Trust receipt hash', trust.receipt_hash)}
-        <p><strong>Released schema:</strong> ${esc((trust.output_schema || []).join(' · '))}</p>
-        <p><strong>Sensitive fields released:</strong> ${esc(trust.raw_sensitive_fields_released)}</p>
-      ` : '<p>A fresh application trust receipt has not been issued.</p>'}
-      ${handoff ? `
-        <h3>External read-only MCP verifier</h3>
-        <p>RegLineage cannot inspect MCP connection status. This prompt is a safe handoff to a separately configured read-only session.</p>
-        ${hashRow('Canonical bundle hash', handoff.canonical_bundle_hash)}
-        <h3>Integrity anchors</h3><pre>${esc(JSON.stringify(handoff.integrity_anchors || {}, null, 2))}</pre>
-        <h3>MCP verification prompt</h3><pre>${esc(handoff.generated_mcp_prompt)}</pre>
-        <button class="copy-button" data-copy="${esc(handoff.generated_mcp_prompt)}" type="button">Copy verification prompt</button>
-      ` : '<p>Preparing the post-publication MCP handoff…</p>'}
-    </div>`;
+  return '<div class="evidence-body"><p>No evidence is available for this section.</p></div>';
 }
 
 function openEvidence() {
@@ -484,20 +479,6 @@ function openEvidence() {
   });
   $('#open-evidence').setAttribute('aria-expanded', 'true');
   $('#evidence-drawer').showModal();
-}
-
-async function loadHandoff() {
-  if (handoff || !sessionId) return;
-  try {
-    handoff = await api(`/api/sessions/${encodeURIComponent(sessionId)}/mcp-handoff`);
-    const openTrust = $('#evidence-sections details[data-evidence="trust"][open]');
-    if (openTrust) {
-      openTrust.querySelector('.evidence-body')?.remove();
-      openTrust.insertAdjacentHTML('beforeend', evidenceContent('trust'));
-    }
-  } catch (error) {
-    console.warn('MCP handoff unavailable', error);
-  }
 }
 
 async function act(path, body) {
@@ -529,7 +510,6 @@ async function act(path, body) {
 
 async function start() {
   try {
-    handoff = null;
     render(await api('/api/sessions', {
       method: 'POST',
       body: JSON.stringify({question: registeredQuestion}),
@@ -542,7 +522,6 @@ async function start() {
 function newAnalysis() {
   current = null;
   sessionId = null;
-  handoff = null;
   activeTab = 'intent';
   localStorage.removeItem('reglineage_session');
   $('#analysis-id').textContent = 'No analysis started';
@@ -578,7 +557,7 @@ document.addEventListener('click', async event => {
       $('#plan-review-summary').textContent = `${current.plan.approved_datasets.length} approved sources · ${current.plan.selected_joins.length} tokenized joins · aggregate only · minimum cohort ${current.plan.minimum_cohort_size} · expires ${displayTime(current.plan.expires_at)}.`;
     } else if (dialogId === 'result-dialog') {
       const brief = briefData(current.result);
-      $('#result-review-summary').textContent = `${brief.focusRate}% (${brief.focusMetrics.abandonment_count} of ${brief.focus.cohort_size}) versus ${brief.comparisonRate}% (${brief.comparisonMetrics.abandonment_count} of ${brief.comparison.cohort_size}); +${brief.gap} points, ${brief.ratio}×, about ${brief.scenario} as a scenario ceiling. ${current.result.suppression_count} cohort withheld; ${current.execution.permission_exclusion_count} records excluded.`;
+      $('#result-review-summary').textContent = `${brief.focusRate}% (${brief.focusMetrics.abandonment_count} of ${brief.focus.cohort_size}) versus ${brief.comparisonRate}% (${brief.comparisonMetrics.abandonment_count} of ${brief.comparison.cohort_size}); +${brief.gap} points and ${brief.ratio}×. This multifactor contrast identifies neither cause nor expected lift. ${current.result.suppression_count} cohort withheld; ${current.execution.permission_exclusion_count} records excluded.`;
     }
     return document.getElementById(dialogId).showModal();
   }

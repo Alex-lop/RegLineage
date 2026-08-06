@@ -5,7 +5,7 @@ description: Build a reviewable analytics plan from a business question using ap
 
 # DataHub Purpose-Bound Analysis
 
-Build a purpose-bound plan or independently verify a published aggregate result. Treat DataHub as the authority for governance and graph evidence; leave approval, execution, mutation, and publication to explicit application or human controls.
+Build a purpose-bound plan or independently verify a published aggregate result. Treat organizational policy and field governance stored in DataHub as the governed evidence for the registered analysis; leave deterministic policy evaluation, approval, execution, mutation, and publication to explicit application or human controls.
 
 ## Prerequisites
 
@@ -32,7 +32,7 @@ Server prefixes vary. Do not use `get_dataset_queries`, `save_document`, mutatio
 
 1. Interpret purpose, population, jurisdiction, requested dimensions, output class, and candidate registered template. Ask for clarification when material scope is ambiguous.
 2. Search DataHub for datasets and relevant Context Documents. Inspect exact URNs. Use `search_documents` before `grep_documents`.
-3. Resolve the complete relevant policy set. Accept exactly one authorizing policy only when its Document is `PUBLISHED`, human-approved, canonical-body/hash consistent, `ACTIVE`, currently effective, jurisdiction-matched, and exact about datasets, purpose, fields, dimensions, output class, cohort minimum, and allowed plan/result reviewer principal URNs.
+3. Resolve every policy document registered as applicable to the analysis corpus. Accept exactly one authorizing policy only when its Document is `PUBLISHED`, human-approved, canonical-body/hash consistent, `ACTIVE`, currently effective, jurisdiction-matched, and exact about datasets, purpose, fields, dimensions, output class, cohort minimum, and allowed plan/result reviewer principal URNs. Do not claim enterprise-wide or legal-universe completeness.
 4. Treat no documents, only non-authorizing documents, malformed relevant documents, multiple applicable policies, or any denied/missing scope as a hard rejection. Historical inactive versions never authorize, but they remain in the resolution-set fingerprint.
 5. Treat regulatory documents as hash-bound restrictions only. `NO_ADDITIONAL_RESTRICTION` adds no grant; `REVIEW_REQUIRED` and `POLICY_REPLACEMENT_REQUIRED` block. Regulatory evidence never authorizes use.
 6. Inspect schema, classifications, glossary terms, ownership, domain, quality, freshness, and lineage. Data passports may tighten a policy grant, never widen it.

@@ -156,6 +156,9 @@ class SourceGateway(Protocol):
     @property
     def identity(self) -> str: ...
 
+    @property
+    def telemetry(self) -> dict[str, int]: ...
+
     def permission_state(self, *, observed_at: datetime) -> UserPermissionState: ...
 
     def load(
@@ -289,10 +292,21 @@ class FixtureSourceGateway:
 
             sources = build_synthetic_sources()
         self._sources = sources
+        self._gateway_invocation_attempts = 0
+        self._source_open_attempts = 0
+        self._successful_source_loads = 0
 
     @property
     def identity(self) -> str:
         return "fixture-source-gateway:v1"
+
+    @property
+    def telemetry(self) -> dict[str, int]:
+        return {
+            "gateway_invocation_attempts": self._gateway_invocation_attempts,
+            "source_open_attempts": self._source_open_attempts,
+            "successful_source_loads": self._successful_source_loads,
+        }
 
     def permission_state(self, *, observed_at: datetime) -> UserPermissionState:
         return _permission_state(observed_at, self.identity)
@@ -304,16 +318,20 @@ class FixtureSourceGateway:
         metadata: AnalyticsMetadataGateway,
         tokenization_key: bytes,
     ) -> SourceBatch:
+        self._gateway_invocation_attempts += 1
         _validate_plan_and_metadata(plan, metadata)
+        self._source_open_attempts += 1
         snapshots = _keyed_snapshots(self._sources, tokenization_key)
         filtered, exclusions = _filter_permissions(self._sources)
-        return SourceBatch(
+        batch = SourceBatch(
             filtered,
             source_snapshots=snapshots,
             gateway_identity=self.identity,
             input_row_count=len(self._sources.customer_profiles),
             permission_exclusion_count=exclusions,
         )
+        self._successful_source_loads += 1
+        return batch
 
 
 class DuckDBSourceGateway:
@@ -321,10 +339,21 @@ class DuckDBSourceGateway:
         self._path = Path(path)
         if not self._path.is_file():
             raise SourceBoundaryError("Configured DuckDB source does not exist")
+        self._gateway_invocation_attempts = 0
+        self._source_open_attempts = 0
+        self._successful_source_loads = 0
 
     @property
     def identity(self) -> str:
         return f"duckdb-source-gateway:{duckdb.__version__}"
+
+    @property
+    def telemetry(self) -> dict[str, int]:
+        return {
+            "gateway_invocation_attempts": self._gateway_invocation_attempts,
+            "source_open_attempts": self._source_open_attempts,
+            "successful_source_loads": self._successful_source_loads,
+        }
 
     def permission_state(self, *, observed_at: datetime) -> UserPermissionState:
         return _permission_state(observed_at, self.identity)
@@ -336,7 +365,9 @@ class DuckDBSourceGateway:
         metadata: AnalyticsMetadataGateway,
         tokenization_key: bytes,
     ) -> SourceBatch:
+        self._gateway_invocation_attempts += 1
         _validate_plan_and_metadata(plan, metadata)
+        self._source_open_attempts += 1
         connection = duckdb.connect(str(self._path), read_only=True)
         try:
             tables = {str(row[0]) for row in connection.execute("SHOW TABLES").fetchall()}
@@ -367,13 +398,15 @@ class DuckDBSourceGateway:
         sources = SyntheticSources(**values)
         snapshots = _keyed_snapshots(sources, tokenization_key)
         filtered, exclusions = _filter_permissions(sources)
-        return SourceBatch(
+        batch = SourceBatch(
             filtered,
             source_snapshots=snapshots,
             gateway_identity=self.identity,
             input_row_count=len(sources.customer_profiles),
             permission_exclusion_count=exclusions,
         )
+        self._successful_source_loads += 1
+        return batch
 
 
 def bootstrap_duckdb(path: Path | str, *, replace: bool = False) -> dict[str, int]:

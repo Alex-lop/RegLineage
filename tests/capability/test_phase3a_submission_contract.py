@@ -28,6 +28,21 @@ ALLOWED_TOOLS = {
     "search_documents",
     "grep_documents",
 }
+PUBLIC_COPY_FILES = (
+    ROOT / "README.md",
+    ROOT / "docs/submission/devpost.md",
+    ROOT / "docs/submission/github-about.md",
+    ROOT / "docs/submission/judge-checklist.md",
+    ROOT / "docs/submission/shot-script.md",
+    ROOT / "docs/phase-3a/architecture.md",
+    ROOT / "docs/phase-3a/demo-runbook.md",
+    ROOT / "docs/phase-3a/hackathon-fit.md",
+    ROOT / "docs/phase-3a/test-evidence.md",
+    ROOT / "docs/phase-3a/video-shot-list.md",
+    ROOT / "src/reglineage/agent/static/app.js",
+    ROOT / "src/reglineage/agent/static/index.html",
+    ROOT / "examples/reglineage/verified-execution-receipt.json",
+)
 
 
 class PromptRoutingContractTest(unittest.TestCase):
@@ -91,6 +106,40 @@ class PromptRoutingContractTest(unittest.TestCase):
                         "EXECUTION_TEMPLATE_UNSUPPORTED",
                     },
                 )
+
+
+class PublicSubmissionCopyContractTest(unittest.TestCase):
+    def test_removed_overclaims_do_not_return(self) -> None:
+        text = "\n".join(path.read_text() for path in PUBLIC_COPY_FILES).lower()
+        for phrase in (
+            "strongest decision-ready insight datahub currently permits",
+            "datahub determines the exact use contract",
+            "datahub determines the four sources",
+            "datahub controls the permitted use",
+            "complete relevant context document set",
+            "complete relevant policy set",
+            "zero runtime model-agent roles",
+            "source snapshots matched fresh datahub readback",
+            "recorded policy, metadata, source, approval, schema, and lineage snapshots matched fresh datahub readback",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertNotIn(phrase, text)
+
+    def test_current_submission_boundaries_stay_explicit(self) -> None:
+        readme = (ROOT / "README.md").read_text()
+        devpost = (ROOT / "docs/submission/devpost.md").read_text()
+        script = (ROOT / "src/reglineage/agent/static/app.js").read_text()
+        evidence = (ROOT / "docs/phase-3a/test-evidence.md").read_text()
+        self.assertIn("one registered California retention question", readme)
+        self.assertIn("current governed use contract", readme)
+        self.assertIn("RegLineage owns the registered template", readme)
+        self.assertIn("bounded to the registered demo corpus", devpost)
+        self.assertIn("optional model", readme.lower() + devpost.lower())
+        self.assertIn("Source gateway calls · last execution attempt", script)
+        self.assertIn("Current source tables were not reread", script)
+        self.assertNotIn("Scenario ceiling", script)
+        self.assertNotIn("scenario ceiling", devpost.lower())
+        self.assertIn("external-mutation browser screenshot and video are **pending**", evidence)
 
 
 class SkillPackageContractTest(unittest.TestCase):

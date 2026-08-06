@@ -197,8 +197,9 @@ def verify_datahub_execution(
     status = "FAILED" if failure_reasons else "VERIFIED"
     proves = (
         (
-            "Recorded policy, metadata, source, approval, schema, and lineage "
-            "snapshots matched fresh DataHub readback."
+            "At verification time, fresh DataHub entity/aspect readback verified "
+            "the published entities, approved Context Document, schema, lineage, "
+            "and persistence of the execution-time source-anchor hash."
         ),
     ) if status == "VERIFIED" else (
         "Verification failed; this receipt makes no integrity claim.",
@@ -212,9 +213,9 @@ def verify_datahub_execution(
         "document_urn": str(publication_receipt.get("document_urn") or ""),
         "status": status,
         "verification_basis": (
-            "fresh DataHub entity/aspect readback",
-            "canonical SHA-256 snapshot comparison",
-            "keyed-HMAC source table fingerprints",
+            "point-in-time DataHub entity/aspect readback",
+            "canonical SHA-256 published-graph comparison",
+            "persistence of the execution-time source-anchor hash",
         ),
         "failure_reasons": failure_reasons,
         "verified_at": now or datetime.now(timezone.utc),
@@ -233,6 +234,8 @@ def verify_datahub_execution(
             "legal compliance or legal advice",
             "reviewer identity or non-repudiation",
             "source-data correctness or completeness",
+            "current or post-execution source-table contents; verification did not "
+            "reread source tables",
         ),
         "read_back_fingerprint": fingerprint,
     }

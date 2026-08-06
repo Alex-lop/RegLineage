@@ -56,8 +56,9 @@ After the permission exclusion, the observed publishable cohorts are:
 - high/low/premium/elevated recovery trend: 18 of 24 abandoned (75%);
 - moderate/active/standard/stable recovery trend: 5 of 25 abandoned (20%).
 
-The five-person experimental cohort is suppressed. The deterministic finding recommends testing
-an adaptive first-week plan-difficulty check and explicitly prohibits medical, individual-health,
+The five-person experimental cohort is suppressed. Current interpretation treats this historical
+multifactor contrast only as motivation to design a randomized test that isolates one controllable
+factor; it identifies neither cause nor expected lift and prohibits medical, individual-health,
 ranking, targeting, and advertising interpretations.
 
 ## Identity and biometric controls

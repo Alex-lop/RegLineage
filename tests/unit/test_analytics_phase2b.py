@@ -398,7 +398,12 @@ class SuppressionFindingAndManifestTest(Phase2BTestCase):
         finding = manifest.findings[0]
         self.assertIn("78.3%", finding.metric_value)
         self.assertIn("20.0%", finding.metric_value)
-        self.assertIn("adaptive plan-difficulty", finding.recommendation)
+        self.assertIn("requires separate approval", finding.recommendation)
+        self.assertIn("design—not rollout", finding.recommendation)
+        self.assertIn("neither cause nor expected lift", finding.recommendation)
+        self.assertTrue(
+            any("no individual driver was isolated" in item for item in finding.limitations)
+        )
         self.assertIn("medical diagnosis", finding.prohibited_interpretations)
         self.assertIn("individual health conclusion",
                       finding.prohibited_interpretations)
