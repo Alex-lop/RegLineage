@@ -21,7 +21,6 @@ from reglineage.agent.models import (
     DirectiveType,
     OpenAIAgentModel,
     ScriptedAgentModel,
-    TrustReceipt,
     matches_fitness_template,
 )
 from reglineage.analytics.compiler import FITNESS_ACCESSED_FIELDS, compile_plan
@@ -62,13 +61,23 @@ from reglineage.analytics.output_schema import (
     output_type,
 )
 from reglineage.analytics.policy import MAX_PROFILE_AGE
+from reglineage.analytics.policy_contract import (
+    ApplicablePolicyEvidence,
+    resolve_policy_documents,
+)
 from reglineage.analytics.publication_service import AnalyticsPublicationService
+from reglineage.analytics.receipt import verify_datahub_execution
 from reglineage.analytics.serialization import from_canonical
 from reglineage.analytics.service import AnalyticsWorkflowService
 from reglineage.analytics.store import AnalyticsStore
 from reglineage.analytics.synthetic_data import (
     build_synthetic_sources,
     source_snapshots,
+)
+from reglineage.analytics.source_gateway import (
+    DuckDBSourceGateway,
+    FixtureSourceGateway,
+    SourceGateway,
 )
 from reglineage.canonical import canonical_data, canonical_sha256
 from reglineage.config import Settings
@@ -130,6 +139,7 @@ class GuidedAgentService:
         publisher: AnalyticsPublisher,
         tokenization_key: bytes,
         settings: Settings | None = None,
+        source_gateway: SourceGateway | None = None,
     ) -> None:
         if len(tokenization_key) < 32:
             raise ValueError("Tokenization key must be at least 32 bytes")
@@ -140,6 +150,16 @@ class GuidedAgentService:
         self.publisher = publisher
         self.tokenization_key = tokenization_key
         self.settings = settings or Settings()
+        if source_gateway is None:
+            if self.settings.live_datahub:
+                if self.settings.duckdb_path is None:
+                    raise ValueError(
+                        "Live mode requires REGLINEAGE_DUCKDB_PATH"
+                    )
+                source_gateway = DuckDBSourceGateway(self.settings.duckdb_path)
+            else:
+                source_gateway = FixtureSourceGateway()
+        self.source_gateway = source_gateway
         self.fallback_model = ScriptedAgentModel()
         self.workflow = AnalyticsWorkflowService(store)
 
@@ -313,11 +333,14 @@ class GuidedAgentService:
             raise ActionConflictError(
                 "Plan approval already exists with different content"
             )
+        current_policy = self._assert_policy_current(session, artifacts["plan"])
+        self._assert_metadata_current(session_id, session, run, artifacts["plan"])
         run, _ = self.workflow.approve_plan(
             run,
             artifacts["plan"],
             reviewer_id=reviewer,
             rationale=rationale,
+            current_policy_evidence=current_policy,
         )
         compiled = compile_plan(artifacts["plan"])
         now = datetime.now(timezone.utc)
@@ -346,10 +369,9 @@ class GuidedAgentService:
             raise PermissionError("Execution requires explicit plan approval")
         artifacts = self._artifacts(session)
         run = artifacts["run"]
-        self._assert_contexts_current(session, artifacts["plan"])
         approval = self._approval(run.analysis_id, "PLAN")
-        sources = build_synthetic_sources()
         try:
+            current_policy = self._assert_policy_current(session, artifacts["plan"])
             current_metadata_hashes = self._assert_metadata_current(
                 session_id, session, run, artifacts["plan"]
             )
@@ -361,10 +383,11 @@ class GuidedAgentService:
                 purpose=artifacts["purpose"],
                 permission_state=artifacts["permission"],
                 current_metadata_hashes=current_metadata_hashes,
+                current_policy_evidence=current_policy,
                 plan_approval=approval,
-                sources=sources,
+                source_gateway=self.source_gateway,
+                metadata=self.metadata,
                 tokenization_key=self.tokenization_key,
-                approved_source_snapshots=source_snapshots(sources),
             )
         except Exception:
             current = self._current_run(run.analysis_id)
@@ -408,12 +431,15 @@ class GuidedAgentService:
             raise ActionConflictError(
                 "Result approval already exists with different content"
             )
+        current_policy = self._assert_policy_current(session, artifacts["plan"])
+        self._assert_metadata_current(session_id, session, run, artifacts["plan"])
         run, _ = self.workflow.approve_result(
             run,
             plan=artifacts["plan"],
             manifest=artifacts["manifest"],
             reviewer_id=reviewer,
             rationale=rationale,
+            current_policy_evidence=current_policy,
             attestation=artifacts["attestation"],
             compiled_query=artifacts["compiled"],
             current_source_snapshots=artifacts["attestation"].source_snapshots,
@@ -451,11 +477,12 @@ class GuidedAgentService:
                     "Published session cannot be changed with a new idempotency key"
                 )
         else:
-            self._assert_contexts_current(session, artifacts["plan"])
+            self._assert_policy_current(session, artifacts["plan"])
         approval = self._approval(run.analysis_id, "RESULT")
         if approval is None:
             raise PermissionError("Publication requires explicit result approval")
         try:
+            current_policy = self._assert_policy_current(session, artifacts["plan"])
             current_metadata_hashes = self._assert_metadata_current(
                 session_id, session, run, artifacts["plan"]
             )
@@ -472,6 +499,7 @@ class GuidedAgentService:
                 result_approval=approval,
                 permission_state=artifacts["permission"],
                 current_metadata_hashes=current_metadata_hashes,
+                current_policy_evidence=current_policy,
                 requested_by=requester,
                 idempotency_key=idempotency_key,
             )
@@ -804,7 +832,11 @@ class GuidedAgentService:
             run, plan = self._build_plan(session_id)
             session = self.store.load_agent_session(session_id)
             payload = session["payload"]
-            output = {"analysis_id": run.analysis_id, "plan_hash": plan.plan_hash}
+            output = {
+                "analysis_id": run.analysis_id,
+                "plan_hash": plan.plan_hash if plan is not None else None,
+                "state": run.state.value,
+            }
             stop = True
         elif directive.type == DirectiveType.EXPLAIN_RESULT:
             if context.aggregate_result is None:
@@ -834,7 +866,9 @@ class GuidedAgentService:
         )
         return stop
 
-    def _build_plan(self, session_id: str) -> tuple[AnalyticsRun, AnalysisPlan]:
+    def _build_plan(
+        self, session_id: str
+    ) -> tuple[AnalyticsRun, AnalysisPlan | None]:
         session = self.store.load_agent_session(session_id)
         question = self._latest_user_message(session_id)
         now = datetime.now(timezone.utc)
@@ -844,20 +878,27 @@ class GuidedAgentService:
             business_question=question,
             created_at=now,
         )
-        permission = build_permission_state()
+        permission = self.source_gateway.permission_state(observed_at=now)
         fields = tuple(
             item
             for item in build_requested_fields()
             if item.identity in FITNESS_ACCESSED_FIELDS
         )
-        contexts = tuple(session["payload"]["approved_contexts"])
-        if contexts and not any(
-            str(item["context_kind"]) == ContextKind.DATA_USE_POLICY.value
-            for item in contexts
-        ):
-            raise GuidedAgentError(
-                "A current approved DATA_USE_POLICY context is required"
-            )
+        policy_resolution = resolve_policy_documents(
+            self.catalog.search_context_documents(question, 100),
+            jurisdiction=purpose.jurisdiction,
+            purpose=purpose.approved_purpose,
+            requested_dataset_urns=INPUT_URNS,
+            requested_fields=tuple(item.identity for item in fields),
+            requested_dimensions=(
+                "plan_difficulty",
+                "workout_frequency_band",
+                "subscription_tier",
+                "recovery_trend_band",
+            ),
+            requested_output_class="AGGREGATE_ONLY",
+            now=now,
+        )
         run = self.workflow.create(purpose, now=now)
         run, gate = self.workflow.evaluate(
             run,
@@ -866,16 +907,24 @@ class GuidedAgentService:
             requested_fields=fields,
             requested_joins=build_requested_joins(),
             metadata=self.metadata,
+            policy_resolution=policy_resolution,
             now=now,
-            context_snapshot_hashes=tuple(
-                sorted(str(item["snapshot_hash"]) for item in contexts)
-            ),
         )
         if gate.plan is None:
-            raise GuidedAgentError(
-                "Policy evaluation rejected the registered template: "
-                + ",".join(item.code.value for item in gate.rejections)
+            payload = session["payload"]
+            reason_codes = tuple(item.code.value for item in gate.rejections)
+            payload["error"] = ",".join(reason_codes)
+            self._save(
+                session_id,
+                state=run.state.value,
+                payload=payload,
             )
+            self._message(
+                session_id,
+                "No reviewable plan exists. Policy resolution failed closed: "
+                + ", ".join(reason_codes),
+            )
+            return run, None
         metadata_hashes, metadata_evidence = self._read_metadata(gate.plan, now)
         if set(metadata_hashes) != set(gate.plan.metadata_snapshot_hashes):
             raise GuidedAgentError("DataHub metadata changed while the plan was built")
@@ -1219,7 +1268,7 @@ class GuidedAgentService:
         return hashes
 
     def verify_publication(self, session_id: str) -> dict[str, object]:
-        """Freshly re-read the DataHub graph and issue a compact trust receipt."""
+        """Freshly re-read DataHub and issue a scoped execution receipt."""
         session = self.store.load_agent_session(session_id)
         payload = session["payload"]
         if session["state"] != AnalyticsState.PUBLISHED.value:
@@ -1228,17 +1277,20 @@ class GuidedAgentService:
         run = artifacts["run"]
         request, publication_receipt = self.store.latest_publication(run.analysis_id)
         document_urn = str(publication_receipt["document_urn"])
-        read_back = self.publisher.read_published_graph(document_urn)
+        read_failures: tuple[str, ...] = ()
+        try:
+            read_back = self.publisher.read_published_graph(document_urn)
+        except Exception as exc:
+            read_back = {}
+            read_failures = (f"READ_BACK_FAILED:{type(exc).__name__}",)
         payload["datahub_reads"] = int(payload.get("datahub_reads", 0)) + 1
-
         plan = artifacts["plan"]
-        attestation = artifacts["attestation"]
-        expected_lineage = {
-            *((urn, ANALYTICS_JOB_URN) for urn in INPUT_URNS),
-            (ANALYTICS_JOB_URN, COHORT_OUTPUT_URN),
-        }
         now = datetime.now(timezone.utc)
-        failures: list[str] = []
+        failures: list[str] = list(read_failures)
+        try:
+            self._assert_policy_current(session, plan)
+        except PermissionError:
+            failures.append("POLICY_RESOLUTION_SET_CHANGED")
         try:
             _, current_evidence = self._read_metadata(plan, now)
             metadata_changes = self._metadata_changes(
@@ -1249,79 +1301,29 @@ class GuidedAgentService:
             )
         except PermissionError:
             failures.append("METADATA_MISSING")
-        observed_schema = tuple(read_back.get("output_schema", ()))
-        observed_types = tuple(read_back.get("output_schema_types", ()))
-        observed_lineage = tuple(read_back.get("lineage", ()))
-        document = read_back.get("document", {})
-        custom = (
-            document.get("custom_properties", {}) if isinstance(document, dict) else {}
+        approval = self._approval(run.analysis_id, "RESULT")
+        if approval is None:
+            raise PermissionError("Result approval evidence is missing")
+        receipt = verify_datahub_execution(
+            analysis_id=run.analysis_id,
+            read_back=read_back,
+            publication_request=request,
+            publication_receipt=publication_receipt,
+            plan=plan,
+            manifest=artifacts["manifest"],
+            attestation=artifacts["attestation"],
+            result_approval=approval,
+            metadata_failures=tuple(failures),
+            now=now,
         )
-        if set(observed_schema) != set(plan.approved_output_schema):
-            failures.append("OUTPUT_SCHEMA_DRIFT")
-        expected_types = {
-            (field, output_type(field)) for field in plan.approved_output_schema
-        }
-        if set(observed_types) != expected_types:
-            failures.append("OUTPUT_SCHEMA_TYPE_DRIFT")
-        if set(observed_lineage) != expected_lineage:
-            failures.append("LINEAGE_DRIFT")
-        if not isinstance(custom, dict):
-            failures.append("CONTEXT_DOCUMENT_UNREADABLE")
-            custom = {}
-        expected_context = ",".join(plan.context_snapshot_hashes)
-        if custom.get("context_snapshot_hashes") != expected_context:
-            failures.append("CONTEXT_SNAPSHOT_HASH_MISMATCH")
-        anchors = {
-            "approved_plan_hash": plan.plan_hash,
-            "metadata_evidence_hash": canonical_sha256(
-                plan.metadata_snapshot_hashes
-            ),
-            "manifest_hash": artifacts["manifest"].manifest_hash,
-            "attestation_hash": attestation.attestation_hash,
-            "result_approval_hash": self._approval(
-                run.analysis_id, "RESULT"
-            ).approval_hash,
-            "request_hash": request["request_hash"],
-        }
-        for name, expected in anchors.items():
-            if custom.get(name) != expected:
-                failures.append(f"INTEGRITY_ANCHOR_MISMATCH:{name}")
-        forbidden = {"email", "identity_token", "tokenization_key", "raw_email"}
-        released = len(forbidden.intersection(set(observed_schema)))
-        if released:
-            failures.append("RAW_SENSITIVE_FIELD_RELEASED")
-        fingerprint = canonical_sha256(read_back)
-        if fingerprint != publication_receipt["read_back_fingerprint"]:
-            failures.append("READ_BACK_FINGERPRINT_CHANGED")
-
-        field_lineage = read_back.get("field_lineage", ())
-        values = {
-            "verification_id": f"verification:{uuid4().hex[:12]}",
-            "analysis_id": run.analysis_id,
-            "document_urn": document_urn,
-            "status": "FAILED" if failures else "VERIFIED",
-            "failure_reasons": tuple(failures),
-            "verified_at": now,
-            "output_schema": observed_schema,
-            "verified_lineage_edges": tuple(sorted(observed_lineage)),
-            "raw_sensitive_fields_released": released,
-            "permission_exclusion_count": attestation.permission_exclusion_count,
-            "suppressed_group_count": attestation.suppressed_group_count,
-            "integrity_hashes": tuple(
-                sorted((str(k), str(v)) for k, v in anchors.items())
-            ),
-            "context_snapshot_hashes": plan.context_snapshot_hashes,
-            "read_back_fingerprint": fingerprint,
-        }
-        receipt = TrustReceipt(**values, receipt_hash=canonical_sha256(values))
         payload["trust_receipt"] = canonical_data(receipt)
-        payload["field_lineage"] = field_lineage
+        payload["field_lineage"] = read_back.get("field_lineage", ())
         self._save(session_id, state=run.state.value, payload=payload)
         self.store.append_audit(
             analysis_id=run.analysis_id,
             event_type=(
                 "FRESH_PUBLICATION_VERIFIED"
-                if not failures
+                if receipt.status == "VERIFIED"
                 else "FRESH_PUBLICATION_VERIFICATION_FAILED"
             ),
             actor="reglineage-trust-verifier",
@@ -1329,15 +1331,20 @@ class GuidedAgentService:
             new_state=run.state.value,
             input_hash=str(publication_receipt["receipt_hash"]),
             output_hash=receipt.receipt_hash,
-            detail=",".join(failures) if failures else "fresh DataHub read-back passed",
+            detail=(
+                ",".join(receipt.failure_reasons)
+                if receipt.failure_reasons
+                else "fresh DataHub read-back passed"
+            ),
             now=now,
         )
         self._message(
             session_id,
             "Fresh DataHub verification passed; the trust receipt is bound to the "
             "published schema, lineage, approvals, and approved context."
-            if not failures
-            else "Fresh DataHub verification failed closed: " + ", ".join(failures),
+            if receipt.status == "VERIFIED"
+            else "Fresh DataHub verification failed closed: "
+            + ", ".join(receipt.failure_reasons),
         )
         return self.get_session(session_id)
 
@@ -1456,28 +1463,43 @@ class GuidedAgentService:
             kind = "entity"
         return f"{self.settings.datahub_frontend_url}/{kind}/{quote(urn, safe='')}"
 
-    def _assert_contexts_current(
+    def _assert_policy_current(
         self, session: dict[str, object], plan: AnalysisPlan
-    ) -> None:
-        if not plan.context_snapshot_hashes:
-            return
-        current: set[str] = set()
-        try:
-            for item in session["payload"]["approved_contexts"]:
-                snapshot = self.catalog.get_approved_context(str(item["document_urn"]))
-                current.add(snapshot.snapshot_hash)
-        except (KeyError, ValueError):
-            current = set()
-        if current != set(plan.context_snapshot_hashes):
-            self._invalidate_approval(
-                str(session["session_id"]),
-                session,
-                self._artifacts(session)["run"],
-                reason="approved DataHub context changed or expired",
-            )
+    ) -> ApplicablePolicyEvidence:
+        current = resolve_policy_documents(
+            self.catalog.search_context_documents(
+                self._latest_user_message(str(session["session_id"])), 100
+            ),
+            jurisdiction=plan.purpose_contract.jurisdiction,
+            purpose=plan.purpose_contract.approved_purpose,
+            requested_dataset_urns=plan.approved_datasets,
+            requested_fields=tuple(item.identity for item in plan.field_decisions),
+            requested_dimensions=plan.approved_grouping_dimensions,
+            requested_output_class="AGGREGATE_ONLY",
+        )
+        evidence = current.evidence
+        if (
+            evidence is None
+            or evidence.evidence_hash != plan.policy_evidence.evidence_hash
+            or current.resolution_set_fingerprint
+            != plan.policy_evidence.policy_resolution_set_fingerprint
+        ):
+            run = self._artifacts(session)["run"]
+            if run.state in {
+                AnalyticsState.PLAN_APPROVED,
+                AnalyticsState.READY_FOR_EXECUTION,
+                AnalyticsState.RESULT_APPROVED,
+            }:
+                self._invalidate_approval(
+                    str(session["session_id"]),
+                    session,
+                    run,
+                    reason="applicable DataHub policy set changed or expired",
+                )
             raise PermissionError(
-                "Approved DataHub context changed; approval invalidated"
+                "Applicable DataHub policy changed; approval invalidated"
             )
+        return evidence
 
     def _invalidate_approval(
         self,

@@ -18,6 +18,7 @@ class Settings:
     datahub_gms_token: str | None = None
     datahub_frontend_url: str = "http://localhost:9002"
     datahub_mode: str = "synthetic"
+    duckdb_path: Path | None = None
     live_demo_mutations_enabled: bool = False
 
     @classmethod
@@ -29,6 +30,11 @@ class Settings:
                 "DATAHUB_FRONTEND_URL", "http://localhost:9002"
             ).rstrip("/"),
             datahub_mode=os.getenv("REGLINEAGE_DATAHUB_MODE", "synthetic").lower(),
+            duckdb_path=(
+                Path(value)
+                if (value := os.getenv("REGLINEAGE_DUCKDB_PATH"))
+                else None
+            ),
             live_demo_mutations_enabled=os.getenv(
                 "REGLINEAGE_LIVE_DEMO_MUTATIONS_ENABLED", "false"
             ).lower()

@@ -58,12 +58,13 @@ def build_synthetic_sources() -> SyntheticSources:
                 "age": 22 + (index % 38),
                 "device_type": "ios" if index % 2 == 0 else "android",
                 "time_zone": "America/New_York",
+                "analytics_permission": index != 23,
             }
         )
         workouts.append(
             {
                 "email": email,
-                "week_number": 1,
+                "week_number": 2,
                 "workout_frequency": frequency,
                 "plan_difficulty": difficulty,
             }
@@ -80,6 +81,13 @@ def build_synthetic_sources() -> SyntheticSources:
                 "email": email,
                 "baseline_resting_heart_rate": baseline,
                 "resting_heart_rate": current,
+                "resting_heart_rate_trend": (
+                    "ELEVATED"
+                    if current - baseline >= 5
+                    else "IMPROVING"
+                    if current - baseline <= -5
+                    else "STABLE"
+                ),
                 "sensitive_permission": permission,
             }
         )

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any, Protocol, runtime_checkable
 
 from reglineage.analytics.fixtures import INPUT_URNS
 from reglineage.analytics.models import DataUsePassport
+from reglineage.analytics.policy_contract import (
+    ContextEvidenceSnapshot,
+    RegulatoryDisposition,
+    snapshot_context_document,
+)
 from reglineage.canonical import canonical_sha256, sha256_text
 
 
@@ -65,6 +70,7 @@ class ApprovedContextSnapshot:
     expires_at: datetime
     content_hash: str
     source_hash: str | None
+    regulatory_disposition: RegulatoryDisposition | None
     snapshot_hash: str
 
     def __post_init__(self) -> None:
@@ -76,13 +82,20 @@ class ApprovedContextSnapshot:
             raise ValueError("Approved context timestamps must be timezone-aware")
         if self.expires_at <= self.effective_at:
             raise ValueError("Approved context must have a valid time window")
-        payload = {
-            field.name: getattr(self, field.name)
-            for field in fields(self)
-            if field.name != "snapshot_hash"
-        }
-        if canonical_sha256(payload) != self.snapshot_hash:
-            raise ValueError("Approved context snapshot hash mismatch")
+        ContextEvidenceSnapshot(
+            document_urn=self.document_urn,
+            context_kind=self.context_kind.value,
+            publication_status="PUBLISHED",
+            approval_status=self.approval_status,
+            jurisdiction=self.jurisdiction,
+            related_asset_urns=self.related_asset_urns,
+            effective_at=self.effective_at,
+            expires_at=self.expires_at,
+            content_hash=self.content_hash,
+            source_hash=self.source_hash,
+            regulatory_disposition=self.regulatory_disposition,
+            snapshot_hash=self.snapshot_hash,
+        )
 
 
 @runtime_checkable
@@ -96,6 +109,10 @@ class CatalogDiscoveryGateway(Protocol):
     ) -> tuple[ApprovedContextSnapshot, ...]: ...
 
     def get_approved_context(self, document_urn: str) -> ApprovedContextSnapshot: ...
+
+    def search_context_documents(
+        self, query: str, limit: int
+    ) -> dict[str, dict[str, object]]: ...
 
 
 class InMemoryCatalogDiscoveryGateway:
@@ -163,6 +180,16 @@ class InMemoryCatalogDiscoveryGateway:
         except KeyError as exc:
             raise KeyError(document_urn) from exc
         return _snapshot_from_document(document_urn, document)
+
+    def search_context_documents(
+        self, query: str, limit: int
+    ) -> dict[str, dict[str, object]]:
+        if not query.strip() or limit < 1:
+            return {}
+        return {
+            urn: dict(document)
+            for urn, document in sorted(self._documents.items())[:limit]
+        }
 
 
 class SDKCatalogDiscoveryGateway:
@@ -303,6 +330,9 @@ class SDKCatalogDiscoveryGateway:
         return tuple(selected[:limit])
 
     def get_approved_context(self, document_urn: str) -> ApprovedContextSnapshot:
+        return _snapshot_from_document(document_urn, self._raw_document(document_urn))
+
+    def _raw_document(self, document_urn: str) -> dict[str, object]:
         entity = self._client.entities.get(document_urn)
         if entity is None:
             raise KeyError(document_urn)
@@ -333,7 +363,33 @@ class SDKCatalogDiscoveryGateway:
                 for key, value in custom_properties.items()
             },
         }
-        return _snapshot_from_document(document_urn, document)
+        return document
+
+    def search_context_documents(
+        self, query: str, limit: int
+    ) -> dict[str, dict[str, object]]:
+        if not query.strip() or limit < 1:
+            return {}
+        from reglineage.datahub.context_fixtures import (
+            DATA_USE_POLICY_DOCUMENT_URN,
+            REGULATORY_IMPACT_DOCUMENT_URN,
+        )
+
+        urns = {
+            str(urn)
+            for urn in self._client.search.get_urns(query=query, skip_cache=True)
+            if str(urn).startswith("urn:li:document:")
+        }
+        urns.update((DATA_USE_POLICY_DOCUMENT_URN, REGULATORY_IMPACT_DOCUMENT_URN))
+        found: dict[str, dict[str, object]] = {}
+        for urn in sorted(urns):
+            try:
+                found[urn] = self._raw_document(urn)
+            except KeyError:
+                continue
+            if len(found) == limit:
+                break
+        return found
 
 
 def _status(value: object) -> str:
@@ -354,59 +410,32 @@ def _parse_time(value: object, fallback: datetime) -> datetime:
 def _snapshot_from_document(
     document_urn: str, document: dict[str, object]
 ) -> ApprovedContextSnapshot:
-    if _status(document.get("status")) != "PUBLISHED":
+    evidence = snapshot_context_document(document_urn, document)
+    if evidence.publication_status != "PUBLISHED":
         raise ValueError("Context Document is not published")
-    custom = document.get("custom_properties") or {}
-    if not isinstance(custom, dict):
-        raise ValueError("Context Document properties are malformed")
-    required = (
-        "reglineage_context_kind",
-        "reglineage_approval_status",
-        "reglineage_jurisdiction",
-        "reglineage_effective_at",
-        "reglineage_expires_at",
-        "reglineage_artifact_hash",
-    )
-    if any(not custom.get(name) for name in required):
-        raise ValueError("Context Document governance metadata is incomplete")
-    approval = str(custom["reglineage_approval_status"])
+    approval = evidence.approval_status
     if approval != "APPROVED":
         raise ValueError("Context Document is not approved")
-    kind = ContextKind(str(custom["reglineage_context_kind"]))
+    kind = ContextKind(evidence.context_kind)
     now = datetime.now(timezone.utc)
-    effective = _parse_time(
-        custom["reglineage_effective_at"], datetime(2026, 1, 1, tzinfo=timezone.utc)
-    )
-    expires = _parse_time(
-        custom["reglineage_expires_at"],
-        datetime(2027, 1, 1, tzinfo=timezone.utc),
-    )
+    effective = evidence.effective_at
+    expires = evidence.expires_at
     if not (effective <= now < expires):
         raise ValueError("Context Document is not currently effective")
-    related = tuple(
-        sorted(str(item) for item in document.get("related_asset_urns", ()))
-    )
-    text = str(document.get("text") or "")
-    content_hash = str(custom["reglineage_artifact_hash"])
-    if content_hash != sha256_text(text):
-        raise ValueError("Context Document content hash mismatch")
     values = {
         "document_urn": document_urn,
         "title": str(document.get("title") or document_urn),
         "context_kind": kind,
         "approval_status": approval,
-        "jurisdiction": str(custom["reglineage_jurisdiction"]),
-        "related_asset_urns": related,
+        "jurisdiction": evidence.jurisdiction,
+        "related_asset_urns": evidence.related_asset_urns,
         "effective_at": effective,
         "expires_at": expires,
-        "content_hash": content_hash,
-        "source_hash": (
-            str(custom["reglineage_source_hash"])
-            if custom.get("reglineage_source_hash")
-            else None
-        ),
+        "content_hash": evidence.content_hash,
+        "source_hash": evidence.source_hash,
+        "regulatory_disposition": evidence.regulatory_disposition,
     }
-    return ApprovedContextSnapshot(**values, snapshot_hash=canonical_sha256(values))
+    return ApprovedContextSnapshot(**values, snapshot_hash=evidence.snapshot_hash)
 
 
 def _field_summary(passport: DataUsePassport) -> AssetFieldSummary:

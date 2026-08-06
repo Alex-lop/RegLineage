@@ -18,6 +18,7 @@ from reglineage.analytics.models import (
     with_canonical_hash,
 )
 from reglineage.analytics.execution_models import CompiledQuery, RuntimeAttestation, SourceSnapshot
+from reglineage.analytics.policy_contract import ApplicablePolicyEvidence
 from reglineage.analytics.validation import validate_manifest
 
 
@@ -120,9 +121,16 @@ def approve_plan(
     plan: AnalysisPlan,
     reviewer_id: str,
     rationale: str,
+    current_policy_evidence: ApplicablePolicyEvidence,
     approved_at: datetime | None = None,
 ) -> AnalyticsApproval:
     clock = approved_at or datetime.now(timezone.utc)
+    if (
+        current_policy_evidence.evidence_hash != plan.policy_evidence.evidence_hash
+        or current_policy_evidence.policy_resolution_set_fingerprint
+        != plan.policy_evidence.policy_resolution_set_fingerprint
+    ):
+        raise PermissionError("Applicable policy changed before plan approval")
     if reviewer_id not in plan.required_reviewers:
         raise PermissionError("Plan approval requires a reviewer named by the plan")
     return with_canonical_hash(
@@ -134,6 +142,9 @@ def approve_plan(
         purpose_hash=plan.purpose_contract.purpose_hash,
         permission_snapshot_hash=plan.permission_snapshot_hash,
         metadata_snapshot_hashes=plan.metadata_snapshot_hashes,
+        policy_resolution_set_fingerprint=(
+            current_policy_evidence.policy_resolution_set_fingerprint
+        ),
         reviewer_id=reviewer_id,
         rationale=rationale,
         approved_at=clock,
@@ -147,6 +158,7 @@ def plan_approval_is_current(
     purpose: PurposeContract,
     permission_state: UserPermissionState,
     current_metadata_hashes: tuple[str, ...],
+    current_policy_evidence: ApplicablePolicyEvidence,
 ) -> bool:
     return (
         approval.boundary == ApprovalBoundary.PLAN
@@ -157,6 +169,10 @@ def plan_approval_is_current(
         and plan.permission_snapshot_hash == permission_state.permission_hash
         and set(approval.metadata_snapshot_hashes) == set(current_metadata_hashes)
         and set(plan.metadata_snapshot_hashes) == set(current_metadata_hashes)
+        and approval.policy_resolution_set_fingerprint
+        == current_policy_evidence.policy_resolution_set_fingerprint
+        == plan.policy_evidence.policy_resolution_set_fingerprint
+        and current_policy_evidence.evidence_hash == plan.policy_evidence.evidence_hash
     )
 
 
@@ -167,6 +183,7 @@ def approve_result(
     manifest: AnalysisManifest,
     reviewer_id: str,
     rationale: str,
+    current_policy_evidence: ApplicablePolicyEvidence,
     approved_at: datetime | None = None,
     attestation: RuntimeAttestation | None = None,
     compiled_query: CompiledQuery | None = None,
@@ -189,7 +206,13 @@ def approve_result(
     )
     if failures:
         raise ValueError(f"Manifest is outside approved plan: {', '.join(failures)}")
-    if reviewer_id not in plan.required_reviewers:
+    if (
+        current_policy_evidence.evidence_hash != plan.policy_evidence.evidence_hash
+        or current_policy_evidence.policy_resolution_set_fingerprint
+        != plan.policy_evidence.policy_resolution_set_fingerprint
+    ):
+        raise PermissionError("Applicable policy changed before result approval")
+    if reviewer_id not in plan.result_reviewers:
         raise PermissionError("Result approval requires a reviewer named by the plan")
     return with_canonical_hash(
         AnalyticsApproval,
@@ -200,6 +223,9 @@ def approve_result(
         purpose_hash=manifest.purpose_hash,
         permission_snapshot_hash=manifest.permission_snapshot_hash,
         metadata_snapshot_hashes=manifest.metadata_snapshot_hashes,
+        policy_resolution_set_fingerprint=(
+            current_policy_evidence.policy_resolution_set_fingerprint
+        ),
         reviewer_id=reviewer_id,
         rationale=rationale,
         approved_at=approved_at or datetime.now(timezone.utc),
@@ -207,7 +233,10 @@ def approve_result(
 
 
 def result_approval_is_current(
-    approval: AnalyticsApproval, manifest: AnalysisManifest
+    approval: AnalyticsApproval,
+    manifest: AnalysisManifest,
+    plan: AnalysisPlan,
+    current_policy_evidence: ApplicablePolicyEvidence,
 ) -> bool:
     return (
         approval.boundary == ApprovalBoundary.RESULT
@@ -216,4 +245,8 @@ def result_approval_is_current(
         and approval.permission_snapshot_hash == manifest.permission_snapshot_hash
         and set(approval.metadata_snapshot_hashes)
         == set(manifest.metadata_snapshot_hashes)
+        and approval.policy_resolution_set_fingerprint
+        == plan.policy_evidence.policy_resolution_set_fingerprint
+        == current_policy_evidence.policy_resolution_set_fingerprint
+        and current_policy_evidence.evidence_hash == plan.policy_evidence.evidence_hash
     )

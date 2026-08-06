@@ -15,7 +15,7 @@ from reglineage.analytics.fixtures import (
 )
 from reglineage.analytics.models import AnalysisPlan, Capability, ProcessingMode
 
-COMPILER_VERSION = "restricted-fitness-sql-1"
+COMPILER_VERSION = "restricted-fitness-sql-2"
 
 
 class PlanCompilationError(ValueError):
@@ -28,6 +28,8 @@ def _field(asset: str, name: str) -> str:
 
 FITNESS_ACCESSED_FIELDS = (
     _field(CUSTOMER_PROFILES_URN, "email"),
+    _field(CUSTOMER_PROFILES_URN, "age"),
+    _field(CUSTOMER_PROFILES_URN, "analytics_permission"),
     _field(WORKOUT_SESSIONS_URN, "email"),
     _field(WORKOUT_SESSIONS_URN, "week_number"),
     _field(WORKOUT_SESSIONS_URN, "workout_frequency"),
@@ -45,7 +47,7 @@ FITNESS_ACCESSED_FIELDS = (
 
 def fitness_analysis_spec() -> RestrictedAnalysisSpec:
     return RestrictedAnalysisSpec(
-        specification_id="fitness-week-2-abandonment-v1",
+        specification_id="fitness-week-2-abandonment-v2",
         accessed_fields=FITNESS_ACCESSED_FIELDS,
         join_ids=(
             "profiles_to_workouts",
@@ -177,7 +179,9 @@ def compile_plan(
     INNER JOIN workouts_secure AS w USING (identity_token)
     INNER JOIN subscriptions_secure AS s USING (identity_token)
     INNER JOIN biometric_derived AS b USING (identity_token)
-    WHERE w.week_number = 1
+    WHERE p.age >= 18
+      AND p.analytics_permission = TRUE
+      AND w.week_number = 2
 )
 SELECT
     plan_difficulty,

@@ -1,5 +1,7 @@
 # Captured MCP discovery transcript
 
+> **Historical Phase 2 evidence:** preserved for traceability. Current MCP receipt status must be produced by the read-only receipt mode and may be `INDEPENDENT_MCP_VERIFIED`, `FAILED`, or non-claiming `SKIPPED`.
+
 ```text
 STATUS: CAPTURED_LIVE
 DATE: 2026-08-03

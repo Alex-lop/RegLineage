@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    serve = sub.add_parser("serve", help="Run the Phase 3A governed analyst web app")
+    serve = sub.add_parser("serve", help="Run the Phase 3A governed insight web app")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
 
@@ -70,6 +70,16 @@ def main(argv: list[str] | None = None) -> int:
         "--tokenization-key-env",
         default="REGLINEAGE_TOKENIZATION_KEY",
         help="Environment variable containing a 32+ byte HMAC tokenization key",
+    )
+
+    bootstrap_demo = sub.add_parser(
+        "bootstrap-demo",
+        help="Create the configured DuckDB demo source and seed live DataHub",
+    )
+    bootstrap_demo.add_argument(
+        "--replace",
+        action="store_true",
+        help="Explicitly replace the configured DuckDB file",
     )
 
     sub.add_parser(
@@ -167,6 +177,26 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         return 0
 
+    if args.command == "bootstrap-demo":
+        settings = Settings.from_env()
+        try:
+            if not settings.live_datahub:
+                raise RuntimeError("bootstrap-demo requires REGLINEAGE_DATAHUB_MODE=live")
+            if settings.duckdb_path is None:
+                raise RuntimeError("bootstrap-demo requires REGLINEAGE_DUCKDB_PATH")
+            from reglineage.analytics.source_gateway import bootstrap_duckdb
+            from reglineage.datahub.analytics_seed import SDKAnalyticsDataHubSeeder
+
+            rows = bootstrap_duckdb(settings.duckdb_path, replace=args.replace)
+            seeded = SDKAnalyticsDataHubSeeder(
+                settings.datahub_gms_url, settings.datahub_gms_token
+            ).seed()
+            _print({"duckdb_rows": rows, "datahub": seeded})
+        except Exception as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        return 0
+
     if args.command == "analytics-demo":
         from reglineage.analytics.demo import run_analytics_demo
 
@@ -216,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
                     tokenization_key=key.encode("utf-8"),
                     server=settings.datahub_gms_url,
                     token=settings.datahub_gms_token,
+                    duckdb_path=settings.duckdb_path,
                     plan_reviewer=args.plan_reviewer,
                     plan_rationale=args.plan_rationale,
                 )
@@ -442,12 +473,38 @@ def _metadata_hashes(gateway: object) -> tuple[str, ...]:
     return tuple(sorted({item.metadata_snapshot_hash for item in passports}))
 
 
+def _current_policy_evidence(item: dict[str, object], catalog: object):
+    from datetime import datetime, timezone
+
+    from reglineage.analytics.policy_contract import resolve_policy_documents
+
+    plan = item["plan"]
+    purpose = item["purpose"]
+    resolution = resolve_policy_documents(
+        catalog.search_context_documents(purpose.business_question, 100),
+        jurisdiction=purpose.jurisdiction,
+        purpose=purpose.approved_purpose,
+        requested_dataset_urns=plan.approved_datasets,
+        requested_fields=tuple(item.identity for item in plan.field_decisions),
+        requested_dimensions=plan.approved_grouping_dimensions,
+        requested_output_class="AGGREGATE_ONLY",
+        now=datetime.now(timezone.utc),
+    )
+    if resolution.evidence is None:
+        raise PermissionError(
+            "Current DataHub policy does not authorize this analysis: "
+            + ",".join(item.code.value for item in resolution.failures)
+        )
+    return resolution.evidence
+
+
 def _run_analytics_live(
     *,
     db_path: Path,
     tokenization_key: bytes,
     server: str,
     token: str | None,
+    duckdb_path: Path | None,
     plan_reviewer: str,
     plan_rationale: str,
 ) -> dict[str, object]:
@@ -456,24 +513,43 @@ def _run_analytics_live(
     from reglineage.analytics.duckdb_engine import DuckDBAnalyticsEngine
     from reglineage.analytics.execution_service import GovernedExecutionService
     from reglineage.analytics.fixtures import (
-        build_permission_state,
         build_purpose_contract,
         build_requested_fields,
         build_requested_joins,
     )
     from reglineage.analytics.service import AnalyticsWorkflowService
     from reglineage.analytics.store import AnalyticsStore
-    from reglineage.analytics.synthetic_data import (
-        build_synthetic_sources,
-        source_snapshots,
-    )
+    from reglineage.analytics.policy_contract import resolve_policy_documents
+    from reglineage.analytics.source_gateway import DuckDBSourceGateway
     from reglineage.datahub.analytics_gateway import SDKAnalyticsMetadataGateway
+    from reglineage.datahub.discovery import SDKCatalogDiscoveryGateway
 
     clock = datetime.now(timezone.utc)
     purpose = build_purpose_contract()
-    permission = build_permission_state()
+    if duckdb_path is None:
+        raise RuntimeError("Live analytics requires REGLINEAGE_DUCKDB_PATH")
+    source_gateway = DuckDBSourceGateway(duckdb_path)
+    permission = source_gateway.permission_state(observed_at=clock)
     metadata = SDKAnalyticsMetadataGateway(server, token)
-    sources = build_synthetic_sources()
+    catalog = SDKCatalogDiscoveryGateway(server, token)
+    fields = build_requested_fields()
+    policy_resolution = resolve_policy_documents(
+        catalog.search_context_documents(purpose.business_question, 100),
+        jurisdiction=purpose.jurisdiction,
+        purpose=purpose.approved_purpose,
+        requested_dataset_urns=tuple(
+            sorted({item.asset_urn for item in fields})
+        ),
+        requested_fields=tuple(item.identity for item in fields),
+        requested_dimensions=(
+            "plan_difficulty",
+            "workout_frequency_band",
+            "subscription_tier",
+            "recovery_trend_band",
+        ),
+        requested_output_class="AGGREGATE_ONLY",
+        now=clock,
+    )
     store = AnalyticsStore(db_path)
     try:
         workflow = AnalyticsWorkflowService(store)
@@ -482,9 +558,10 @@ def _run_analytics_live(
             run,
             purpose=purpose,
             permission_state=permission,
-            requested_fields=build_requested_fields(),
+            requested_fields=fields,
             requested_joins=build_requested_joins(),
             metadata=metadata,
+            policy_resolution=policy_resolution,
             now=clock,
         )
         if gate.plan is None:
@@ -497,6 +574,7 @@ def _run_analytics_live(
             gate.plan,
             reviewer_id=plan_reviewer,
             rationale=plan_rationale,
+            current_policy_evidence=policy_resolution.evidence,
             now=clock,
         )
         run, manifest, result, package = GovernedExecutionService(
@@ -507,10 +585,11 @@ def _run_analytics_live(
             purpose=purpose,
             permission_state=permission,
             current_metadata_hashes=_metadata_hashes(metadata),
+            current_policy_evidence=policy_resolution.evidence,
             plan_approval=approval,
-            sources=sources,
+            source_gateway=source_gateway,
+            metadata=metadata,
             tokenization_key=tokenization_key,
-            approved_source_snapshots=source_snapshots(sources),
             now=clock,
         )
         return {
@@ -536,12 +615,37 @@ def _approve_analytics_result(
     reviewer: str,
     rationale: str,
 ) -> dict[str, object]:
+    from reglineage.analytics.fixtures import build_metadata_gateway
     from reglineage.analytics.service import AnalyticsWorkflowService
     from reglineage.analytics.store import AnalyticsStore
+    from reglineage.config import Settings
+    from reglineage.datahub.analytics_gateway import SDKAnalyticsMetadataGateway
+    from reglineage.datahub.context_fixtures import build_approved_context_documents
+    from reglineage.datahub.discovery import (
+        InMemoryCatalogDiscoveryGateway,
+        SDKCatalogDiscoveryGateway,
+    )
 
+    settings = Settings.from_env()
     store = AnalyticsStore(db_path)
     try:
         item = _analytics_artifacts(store, analysis_id)
+        if settings.live_datahub:
+            metadata = SDKAnalyticsMetadataGateway(
+                settings.datahub_gms_url, settings.datahub_gms_token
+            )
+            catalog = SDKCatalogDiscoveryGateway(
+                settings.datahub_gms_url, settings.datahub_gms_token
+            )
+        else:
+            metadata = build_metadata_gateway()
+            catalog = InMemoryCatalogDiscoveryGateway(
+                (), build_approved_context_documents()
+            )
+        current_metadata_hashes = _metadata_hashes(metadata)
+        if set(current_metadata_hashes) != set(item["plan"].metadata_snapshot_hashes):
+            raise PermissionError("DataHub metadata changed before result approval")
+        policy_evidence = _current_policy_evidence(item, catalog)
         run, approval = AnalyticsWorkflowService(store).approve_result(
             item["run"],
             plan=item["plan"],
@@ -551,6 +655,7 @@ def _approve_analytics_result(
             attestation=item["attestation"],
             compiled_query=item["compiled"],
             current_source_snapshots=item["attestation"].source_snapshots,
+            current_policy_evidence=policy_evidence,
         )
         return {
             "analysis_id": analysis_id,
@@ -579,6 +684,11 @@ def _publish_analytics_result(
         InMemoryAnalyticsPublisher,
         SDKAnalyticsPublisher,
     )
+    from reglineage.datahub.context_fixtures import build_approved_context_documents
+    from reglineage.datahub.discovery import (
+        InMemoryCatalogDiscoveryGateway,
+        SDKCatalogDiscoveryGateway,
+    )
 
     settings = Settings.from_env()
     store = AnalyticsStore(db_path)
@@ -589,6 +699,9 @@ def _publish_analytics_result(
         if in_memory:
             metadata = build_metadata_gateway()
             publisher = InMemoryAnalyticsPublisher()
+            catalog = InMemoryCatalogDiscoveryGateway(
+                (), build_approved_context_documents()
+            )
         else:
             metadata = SDKAnalyticsMetadataGateway(
                 settings.datahub_gms_url, settings.datahub_gms_token
@@ -596,6 +709,10 @@ def _publish_analytics_result(
             publisher = SDKAnalyticsPublisher(
                 settings.datahub_gms_url, settings.datahub_gms_token
             )
+            catalog = SDKCatalogDiscoveryGateway(
+                settings.datahub_gms_url, settings.datahub_gms_token
+            )
+        current_policy_evidence = _current_policy_evidence(item, catalog)
         run, receipt = AnalyticsPublicationService(store, publisher).publish(
             item["run"],
             purpose=item["purpose"],
@@ -607,6 +724,7 @@ def _publish_analytics_result(
             result_approval=item["result_approval"],
             permission_state=item["permission"],
             current_metadata_hashes=_metadata_hashes(metadata),
+            current_policy_evidence=current_policy_evidence,
             requested_by=requested_by,
             idempotency_key=idempotency_key,
         )

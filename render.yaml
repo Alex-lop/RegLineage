@@ -2,7 +2,7 @@ services:
   - type: web
     name: reglineage-demo
     runtime: docker
-    healthCheckPath: /
+    healthCheckPath: /api/system/status
     envVars:
       - key: REGLINEAGE_AGENT_DB
         value: /var/data/reglineage_agent.db

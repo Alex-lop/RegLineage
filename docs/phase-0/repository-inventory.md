@@ -42,7 +42,7 @@ created or modified by Phase 0.
 - No `pyproject.toml`, requirements file, lockfile, `.python-version`, or Python source existed.
 - Available interpreters: Python 3.13.3 and 3.14.3.
 - Python 3.11 and 3.12 are not installed.
-- `uv` is available at `/Users/alexlopez/.local/bin/uv`.
+- `uv` was available on the original developer workstation.
 - The `datahub` executable uses Python 3.13.
 - DataHub warns that Python versions above 3.11 are not actively tested.
 - No repository package manager has been selected.
@@ -77,7 +77,7 @@ environment.
 - No DataHub recipe, Docker file, Compose file, or endpoint configuration exists in the repository.
 
 The quickstart Compose file is external at
-`/Users/alexlopez/.datahub/quickstart/docker-compose.yml` and must not be committed.
+The developer-local DataHub quickstart Compose file is machine-owned and must not be committed.
 
 ## MCP and agent packages
 

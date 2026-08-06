@@ -13,6 +13,7 @@ from reglineage.analytics.fixtures import (
     WORKOUT_SESSIONS_URN,
     build_metadata_gateway,
     build_permission_state,
+    build_policy_resolution,
     build_purpose_contract,
     build_requested_fields,
     build_requested_joins,
@@ -219,7 +220,7 @@ class DeterministicPolicyGateTest(unittest.TestCase):
         ))
         result = valid_gate(requested_fields=fields)
         self.assertFalse(result.approved)
-        self.assertIn(ReasonCode.METADATA_MISSING,
+        self.assertIn(ReasonCode.POLICY_FIELD_DENIED,
                       {item.code for item in result.rejections})
 
     def test_allowed_field_does_not_authorize_join(self):
@@ -285,6 +286,7 @@ class LifecycleAndManifestTest(unittest.TestCase):
             plan=self.plan,
             reviewer_id=REVIEWER,
             rationale="Purpose, transformations, and cohort controls reviewed.",
+            current_policy_evidence=self.plan.policy_evidence,
             approved_at=FIXTURE_TIME + timedelta(minutes=5),
         )
 
@@ -308,6 +310,7 @@ class LifecycleAndManifestTest(unittest.TestCase):
                 purpose=self.purpose,
                 permission_state=self.permission,
                 current_metadata_hashes=self.plan.metadata_snapshot_hashes,
+                current_policy_evidence=self.plan.policy_evidence,
             )
         )
         self.assertFalse(
@@ -317,6 +320,7 @@ class LifecycleAndManifestTest(unittest.TestCase):
                 purpose=self.purpose,
                 permission_state=self.permission,
                 current_metadata_hashes=(*self.plan.metadata_snapshot_hashes, "f" * 64),
+                current_policy_evidence=self.plan.policy_evidence,
             )
         )
 
@@ -331,6 +335,7 @@ class LifecycleAndManifestTest(unittest.TestCase):
                 purpose=changed_purpose,
                 permission_state=self.permission,
                 current_metadata_hashes=self.plan.metadata_snapshot_hashes,
+                current_policy_evidence=self.plan.policy_evidence,
             )
         )
         changed_permission = build_permission_state(biometric_allowed=False)
@@ -341,6 +346,7 @@ class LifecycleAndManifestTest(unittest.TestCase):
                 purpose=self.purpose,
                 permission_state=changed_permission,
                 current_metadata_hashes=self.plan.metadata_snapshot_hashes,
+                current_policy_evidence=self.plan.policy_evidence,
             )
         )
 
@@ -382,16 +388,25 @@ class LifecycleAndManifestTest(unittest.TestCase):
             manifest=manifest,
             reviewer_id=REVIEWER,
             rationale="Aggregate result and limitations reviewed.",
+            current_policy_evidence=self.plan.policy_evidence,
             approved_at=FIXTURE_TIME + timedelta(hours=2),
         )
-        self.assertTrue(result_approval_is_current(approval, manifest))
+        self.assertTrue(
+            result_approval_is_current(
+                approval, manifest, self.plan, self.plan.policy_evidence
+            )
+        )
         changed = build_manifest(
             self.plan,
             findings=(
                 replace(manifest.findings[0], recommendation="Different recommendation"),
             ),
         )
-        self.assertFalse(result_approval_is_current(approval, changed))
+        self.assertFalse(
+            result_approval_is_current(
+                approval, changed, self.plan, self.plan.policy_evidence
+            )
+        )
 
 
 class AnalyticsPersistenceTest(unittest.TestCase):
@@ -442,6 +457,7 @@ class AnalyticsPersistenceTest(unittest.TestCase):
                 requested_fields=build_requested_fields(),
                 requested_joins=build_requested_joins(),
                 metadata=build_metadata_gateway(),
+                policy_resolution=build_policy_resolution(),
                 now=FIXTURE_TIME,
             )
             self.assertEqual(run.state, AnalyticsState.PLAN_AWAITING_REVIEW)
@@ -450,6 +466,7 @@ class AnalyticsPersistenceTest(unittest.TestCase):
                 result.plan,
                 reviewer_id=REVIEWER,
                 rationale="Plan reviewed.",
+                current_policy_evidence=result.plan.policy_evidence,
                 now=FIXTURE_TIME + timedelta(minutes=1),
             )
             run = service.authorize_execution(
@@ -459,6 +476,7 @@ class AnalyticsPersistenceTest(unittest.TestCase):
                 purpose=purpose,
                 permission_state=permission,
                 current_metadata_hashes=result.plan.metadata_snapshot_hashes,
+                current_policy_evidence=result.plan.policy_evidence,
                 now=FIXTURE_TIME + timedelta(minutes=2),
             )
             self.assertEqual(run.state, AnalyticsState.READY_FOR_EXECUTION)
@@ -476,6 +494,7 @@ class AnalyticsPersistenceTest(unittest.TestCase):
                 manifest=manifest,
                 reviewer_id=REVIEWER,
                 rationale="Aggregate result reviewed.",
+                current_policy_evidence=result.plan.policy_evidence,
                 now=FIXTURE_TIME + timedelta(minutes=4),
             )
             self.assertEqual(run.state, AnalyticsState.RESULT_APPROVED)

@@ -158,6 +158,7 @@ def _passport(
 ) -> DataUsePassport:
     native_types = {
         "age": "BIGINT",
+        "analytics_permission": "BOOLEAN",
         "height_cm": "DOUBLE",
         "weight_kg": "DOUBLE",
         "week_number": "BIGINT",
@@ -220,6 +221,9 @@ def build_passports() -> tuple[DataUsePassport, ...]:
                   ("demographic",), (ProcessingMode.ALLOW_DERIVED,),
                   permissions=(PermissionCategory.ANALYTICS_USE,
                                PermissionCategory.ADULT_POPULATION)),
+        _passport(CUSTOMER_PROFILES_URN, "analytics_permission", "product_usage",
+                  ("permission_signal",),
+                  (ProcessingMode.ALLOW_SECURE_COMPUTE_ONLY,)),
         _passport(CUSTOMER_PROFILES_URN, "height_cm", "demographics",
                   ("body_measurement",), (ProcessingMode.ALLOW_DERIVED,)),
         _passport(CUSTOMER_PROFILES_URN, "weight_kg", "biometric",
@@ -290,6 +294,7 @@ def build_requested_fields() -> tuple[RequestedField, ...]:
     return (
         RequestedField(CUSTOMER_PROFILES_URN, "email", "tokenize"),
         RequestedField(CUSTOMER_PROFILES_URN, "age", "age_band"),
+        RequestedField(CUSTOMER_PROFILES_URN, "analytics_permission"),
         RequestedField(CUSTOMER_PROFILES_URN, "device_type"),
         RequestedField(CUSTOMER_PROFILES_URN, "time_zone", "time_zone_region"),
         RequestedField(WORKOUT_SESSIONS_URN, "email", "tokenize"),
@@ -326,4 +331,28 @@ def build_requested_joins() -> tuple[RequestedJoin, ...]:
         join("profiles_to_workouts", WORKOUT_SESSIONS_URN),
         join("profiles_to_subscriptions", SUBSCRIPTION_EVENTS_URN),
         join("profiles_to_biometrics", BIOMETRIC_SUMMARIES_URN),
+    )
+
+
+def build_policy_resolution(*, now: datetime = FIXTURE_TIME):
+    """Resolve the canonical fixture policy through the real deterministic parser."""
+
+    from reglineage.analytics.policy_contract import resolve_policy_documents
+    from reglineage.datahub.context_fixtures import build_approved_context_documents
+
+    fields = build_requested_fields()
+    return resolve_policy_documents(
+        build_approved_context_documents(),
+        jurisdiction=JURISDICTION,
+        purpose=PURPOSE,
+        requested_dataset_urns=INPUT_URNS,
+        requested_fields=tuple(item.identity for item in fields),
+        requested_dimensions=(
+            "plan_difficulty",
+            "workout_frequency_band",
+            "subscription_tier",
+            "recovery_trend_band",
+        ),
+        requested_output_class="AGGREGATE_ONLY",
+        now=now,
     )

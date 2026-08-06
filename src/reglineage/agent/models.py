@@ -9,11 +9,11 @@ import socket
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, fields
-from datetime import datetime
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from reglineage.agent.egress import EgressBoundary, screen
+from reglineage.analytics.receipt import VerifiedDataHubExecutionReceipt as TrustReceipt
 from reglineage.analytics.models import Capability
 from reglineage.canonical import canonical_data, canonical_sha256
 
@@ -64,38 +64,6 @@ class AnalysisIntent:
         }
         if canonical_sha256(payload) != self.intent_hash:
             raise ValueError("Analysis intent hash mismatch")
-
-
-@dataclass(frozen=True, slots=True)
-class TrustReceipt:
-    verification_id: str
-    analysis_id: str
-    document_urn: str
-    status: str
-    failure_reasons: tuple[str, ...]
-    verified_at: datetime
-    output_schema: tuple[str, ...]
-    verified_lineage_edges: tuple[tuple[str, str], ...]
-    raw_sensitive_fields_released: int
-    permission_exclusion_count: int
-    suppressed_group_count: int
-    integrity_hashes: tuple[tuple[str, str], ...]
-    context_snapshot_hashes: tuple[str, ...]
-    read_back_fingerprint: str
-    receipt_hash: str
-
-    def __post_init__(self) -> None:
-        if self.status not in {"VERIFIED", "FAILED"}:
-            raise ValueError("Unsupported trust receipt status")
-        if self.raw_sensitive_fields_released < 0:
-            raise ValueError("Released sensitive-field count cannot be negative")
-        payload = {
-            item.name: getattr(self, item.name)
-            for item in fields(self)
-            if item.name != "receipt_hash"
-        }
-        if canonical_sha256(payload) != self.receipt_hash:
-            raise ValueError("Trust receipt hash mismatch")
 
 
 class DirectiveType(StrEnum):

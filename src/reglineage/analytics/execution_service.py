@@ -25,8 +25,11 @@ from reglineage.analytics.models import (
     UserPermissionState,
 )
 from reglineage.analytics.service import AnalyticsWorkflowService
+from reglineage.analytics.policy_contract import ApplicablePolicyEvidence
 from reglineage.analytics.store import AnalyticsStore
 from reglineage.analytics.synthetic_data import source_snapshots
+from reglineage.analytics.source_gateway import SourceGateway
+from reglineage.datahub.analytics_gateway import AnalyticsMetadataGateway
 from reglineage.analytics.validation import validate_manifest
 
 
@@ -52,8 +55,11 @@ class GovernedExecutionService:
         purpose: PurposeContract,
         permission_state: UserPermissionState,
         current_metadata_hashes: tuple[str, ...],
+        current_policy_evidence: ApplicablePolicyEvidence,
         plan_approval: AnalyticsApproval | None,
-        sources: SyntheticSources,
+        sources: SyntheticSources | None = None,
+        source_gateway: SourceGateway | None = None,
+        metadata: AnalyticsMetadataGateway | None = None,
         tokenization_key: bytes,
         approved_source_snapshots: tuple[SourceSnapshot, ...] | None = None,
         now: datetime | None = None,
@@ -82,6 +88,7 @@ class GovernedExecutionService:
             purpose=purpose,
             permission_state=permission_state,
             current_metadata_hashes=current_metadata_hashes,
+            current_policy_evidence=current_policy_evidence,
         )
         if not current:
             invalidated = transition_run(
@@ -116,7 +123,24 @@ class GovernedExecutionService:
             self._block(run, "REQUIRED_REVIEWER_MISSING", clock)
             raise ExecutionAuthorizationError("Required reviewer approval is missing")
 
-        observed_sources = source_snapshots(sources)
+        if source_gateway is not None:
+            if metadata is None:
+                self._block(run, "SOURCE_METADATA_REQUIRED", clock)
+                raise ExecutionAuthorizationError(
+                    "Source gateway requires fresh DataHub metadata"
+                )
+            execution_sources = source_gateway.load(
+                plan=plan,
+                metadata=metadata,
+                tokenization_key=tokenization_key,
+            )
+            observed_sources = execution_sources.source_snapshots
+        elif sources is not None:
+            execution_sources = sources
+            observed_sources = source_snapshots(sources)
+        else:
+            self._block(run, "SOURCE_GATEWAY_REQUIRED", clock)
+            raise ExecutionAuthorizationError("Execution requires a source gateway")
         if approved_source_snapshots is not None and (
             tuple((item.asset_urn, item.content_hash) for item in approved_source_snapshots)
             != tuple((item.asset_urn, item.content_hash) for item in observed_sources)
@@ -165,7 +189,7 @@ class GovernedExecutionService:
             result = self.engine.execute(
                 plan=plan,
                 compiled_query=compiled,
-                sources=sources,
+                sources=execution_sources,
                 tokenization_key=tokenization_key,
                 run_id=run.analysis_id,
                 executed_at=clock,

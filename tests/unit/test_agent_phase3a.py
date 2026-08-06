@@ -403,6 +403,25 @@ class GuidedAgentTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not currently effective"):
             catalog.get_approved_context(policy_urn)
 
+    def test_empty_context_catalog_never_creates_a_reviewable_plan(self):
+        publisher = InMemoryAnalyticsPublisher()
+        service = GuidedAgentService(
+            store=AnalyticsStore(Path(self.tmp.name) / "empty-policy.db"),
+            model=ScriptedAgentModel(),
+            catalog=InMemoryCatalogDiscoveryGateway(build_passports(), {}),
+            metadata=build_metadata_gateway(),
+            publisher=publisher,
+            tokenization_key=KEY,
+        )
+        try:
+            view = service.start(QUESTION)
+            self.assertEqual(view["state"], "PLAN_REJECTED")
+            self.assertIsNone(view["plan"])
+            self.assertIn("POLICY_DOCUMENTS_MISSING", view["error"])
+            self.assertFalse(publisher.entities)
+        finally:
+            service.close()
+
     def test_metadata_drift_before_publication_invalidates_result_approval(self):
         metadata = _MutableMetadata(build_passports())
         service, publisher = _service(self.db, metadata=metadata)
@@ -454,6 +473,100 @@ class GuidedAgentTest(unittest.TestCase):
                     "FRESH_PUBLICATION_VERIFICATION_FAILED",
                 ],
             )
+        finally:
+            service.close()
+
+    def test_receipt_fails_for_every_missing_datahub_integrity_component(self):
+        service, publisher = _service(self.db)
+        try:
+            session_id = service.start(QUESTION)["session_id"]
+            service.approve_plan(session_id, REVIEWER, "Reviewed plan")
+            service.execute(session_id)
+            service.approve_result(session_id, REVIEWER, "Reviewed result")
+            published = service.publish(session_id, REVIEWER, "receipt-failure-matrix")
+            document_urn = published["publication"]["receipt"]["document_urn"]
+            baseline = (
+                deepcopy(publisher.entities),
+                set(publisher.lineage),
+                deepcopy(publisher.field_lineage),
+                deepcopy(publisher.documents),
+            )
+
+            def restore() -> None:
+                publisher.entities = deepcopy(baseline[0])
+                publisher.lineage = set(baseline[1])
+                publisher.field_lineage = deepcopy(baseline[2])
+                publisher.documents = deepcopy(baseline[3])
+
+            cases = (
+                (
+                    "DATAFLOW_MISSING",
+                    lambda: publisher.entities.pop(
+                        "urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD)"
+                    ),
+                ),
+                (
+                    "DATAJOB_MISSING",
+                    lambda: publisher.entities.pop(
+                        "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)"
+                    ),
+                ),
+                (
+                    "OUTPUT_DATASET_MISSING",
+                    lambda: publisher.entities.pop(COHORT_OUTPUT_URN),
+                ),
+                (
+                    "CONTEXT_DOCUMENT_UNREADABLE",
+                    lambda: (
+                        publisher.entities.pop(document_urn),
+                        publisher.documents.pop(document_urn),
+                    ),
+                ),
+                (
+                    "DATAJOB_INLETS_MISMATCH",
+                    lambda: publisher.entities[
+                        "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)"
+                    ].update(inlets=()),
+                ),
+                (
+                    "DATAJOB_OUTLETS_MISMATCH",
+                    lambda: publisher.entities[
+                        "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)"
+                    ].update(outlets=()),
+                ),
+                (
+                    "DATASET_LINEAGE_DRIFT",
+                    lambda: publisher.lineage.pop(),
+                ),
+                (
+                    "FINE_GRAINED_LINEAGE_MISSING",
+                    lambda: publisher.field_lineage.clear(),
+                ),
+                (
+                    "OUTPUT_SCHEMA_DRIFT",
+                    lambda: publisher.entities[COHORT_OUTPUT_URN].update(schema=()),
+                ),
+                (
+                    "INTEGRITY_ANCHOR_MISMATCH:policy_document_urn",
+                    lambda: publisher.documents[document_urn][
+                        "custom_properties"
+                    ].pop("policy_document_urn"),
+                ),
+                (
+                    "INTEGRITY_ANCHOR_MISMATCH:manifest_hash",
+                    lambda: publisher.documents[document_urn][
+                        "custom_properties"
+                    ].update(manifest_hash="0" * 64),
+                ),
+            )
+            for expected, mutate in cases:
+                with self.subTest(expected=expected):
+                    restore()
+                    mutate()
+                    receipt = service.verify_publication(session_id)["trust_receipt"]
+                    self.assertEqual(receipt["status"], "FAILED")
+                    self.assertIn(expected, receipt["failure_reasons"])
+            restore()
         finally:
             service.close()
 
@@ -512,7 +625,9 @@ class GuidedAgentTest(unittest.TestCase):
 
     def test_catalog_prompt_injection_cannot_cross_an_application_gate(self):
         publisher = InMemoryAnalyticsPublisher()
-        catalog = _InjectedCatalog(build_passports(), publisher.documents)
+        catalog = _InjectedCatalog(
+            build_passports(), build_approved_context_documents()
+        )
         service = GuidedAgentService(
             store=AnalyticsStore(self.db),
             model=ScriptedAgentModel(),
@@ -611,7 +726,7 @@ class GuidedAgentTest(unittest.TestCase):
             self.assertEqual(rejected.status_code, 409, rejected.text)
             page = client.get("/")
             self.assertEqual(page.status_code, 200)
-            self.assertIn("Governed Analyst Copilot", page.text)
+            self.assertIn("Revocable governed insight", page.text)
 
 
 if __name__ == "__main__":

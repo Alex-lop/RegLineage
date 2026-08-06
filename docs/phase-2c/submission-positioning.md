@@ -1,5 +1,7 @@
 # Submission positioning
 
+> **Historical Phase 2 positioning:** preserved as development history. Use the current README and `docs/submission` package for submission claims.
+
 Target category: **Open / Wildcard**.
 
 The official submission gallery was not available when Phase 2C was planned, so RegLineage makes no submission-by-submission comparison. Repeat that review when the gallery is published.

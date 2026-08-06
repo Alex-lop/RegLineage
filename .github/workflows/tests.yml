@@ -3,9 +3,16 @@ name: tests
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      confirm_probe_mutation:
+        description: "I authorize reversible mutation of reglineage_probe_ entities"
+        required: true
+        default: false
+        type: boolean
 
 jobs:
-  unit:
+  offline:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,3 +23,50 @@ jobs:
       - run: uv sync --locked
       - run: uv run python -m unittest discover -s tests/unit -v
       - run: uv run python -m unittest discover -s tests/capability -v
+      - run: uv run python -m unittest discover -s tests/e2e -v
+      - run: uv run python scripts/rehearse_phase3a_demo.py
+      - run: docker build -t reglineage-ci .
+      - name: Container health smoke
+        run: |
+          docker run --detach --name reglineage-ci-smoke --publish 8000:8000 \
+            --env REGLINEAGE_DATAHUB_MODE=synthetic \
+            --env REGLINEAGE_TOKENIZATION_KEY=ci-container-key-at-least-32-bytes \
+            reglineage-ci
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/api/system/status; then
+              docker rm --force reglineage-ci-smoke
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs reglineage-ci-smoke
+          docker rm --force reglineage-ci-smoke
+          exit 1
+
+  live-datahub:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: self-hosted
+    environment: reglineage-live-demo
+    env:
+      DATAHUB_GMS_URL: ${{ secrets.DATAHUB_GMS_URL }}
+      DATAHUB_GMS_TOKEN: ${{ secrets.DATAHUB_GMS_TOKEN }}
+      REGLINEAGE_TOKENIZATION_KEY: ${{ secrets.REGLINEAGE_TOKENIZATION_KEY }}
+      REGLINEAGE_DATAHUB_MODE: live
+      REGLINEAGE_DUCKDB_PATH: /tmp/reglineage-live-demo.duckdb
+      REGLINEAGE_AGENT_DB: /tmp/reglineage-live-demo.db
+      REGLINEAGE_LIVE_DEMO_MUTATIONS_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.11"
+      - name: Require explicit mutation confirmation and credentials
+        env:
+          CONFIRMED: ${{ inputs.confirm_probe_mutation }}
+        run: |
+          test "$CONFIRMED" = "true" || { echo "Live probe mutation was not confirmed"; exit 2; }
+          test -n "$DATAHUB_GMS_URL" || { echo "Missing DATAHUB_GMS_URL secret"; exit 2; }
+          test -n "$DATAHUB_GMS_TOKEN" || { echo "Missing DATAHUB_GMS_TOKEN secret"; exit 2; }
+          test ${#REGLINEAGE_TOKENIZATION_KEY} -ge 32 || { echo "Missing 32+ byte REGLINEAGE_TOKENIZATION_KEY secret"; exit 2; }
+      - run: uv sync --locked
+      - run: uv run python scripts/rehearse_phase3a_demo.py --mode live

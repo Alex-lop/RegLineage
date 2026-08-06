@@ -28,6 +28,7 @@ from reglineage.analytics.publication import (
     make_publication_request,
 )
 from reglineage.analytics.serialization import from_canonical
+from reglineage.analytics.policy_contract import ApplicablePolicyEvidence
 from reglineage.analytics.store import AnalyticsStore
 from reglineage.datahub.analytics_publisher import AnalyticsPublisher
 from reglineage.datahub.publisher import IdempotencyConflictError
@@ -51,6 +52,7 @@ class AnalyticsPublicationService:
         result_approval: AnalyticsApproval,
         permission_state: UserPermissionState,
         current_metadata_hashes: tuple[str, ...],
+        current_policy_evidence: ApplicablePolicyEvidence,
         requested_by: str,
         idempotency_key: str,
         now: datetime | None = None,
@@ -91,6 +93,7 @@ class AnalyticsPublicationService:
                 result_approval=result_approval,
                 permission_state=permission_state,
                 current_metadata_hashes=current_metadata_hashes,
+                current_policy_evidence=current_policy_evidence,
                 current_source_snapshots=attestation.source_snapshots,
                 now=clock,
             )

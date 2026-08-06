@@ -21,6 +21,7 @@ from reglineage.analytics.fixtures import (
 )
 from reglineage.analytics.models import ProcessingMode
 from reglineage.analytics.store import AnalyticsStore
+from reglineage.analytics.source_gateway import FixtureSourceGateway
 from reglineage.canonical import canonical_sha256
 from reglineage.config import Settings
 from reglineage.datahub.analytics_publisher import InMemoryAnalyticsPublisher
@@ -35,7 +36,9 @@ QUESTION = (
 REVIEWER = "urn:li:corpuser:reglineage_probe_privacy_owner"
 
 
-def service_at(path: Path, *, settings: Settings | None = None, metadata=None):
+def service_at(
+    path: Path, *, settings: Settings | None = None, metadata=None, source_gateway=None
+):
     documents = build_approved_context_documents()
     return GuidedAgentService(
         store=AnalyticsStore(path),
@@ -45,6 +48,7 @@ def service_at(path: Path, *, settings: Settings | None = None, metadata=None):
         publisher=InMemoryAnalyticsPublisher(),
         tokenization_key=hashlib.sha256(b"video-ready-test-key").digest(),
         settings=settings,
+        source_gateway=source_gateway or FixtureSourceGateway(),
     )
 
 
@@ -98,15 +102,24 @@ class VideoReadyApiTest(unittest.TestCase):
             self.assertNotIn("test-openai-key", json.dumps(openai_status))
             service.model = ScriptedAgentModel()
             page = client.get("/")
-            self.assertIn("Governed Analyst Copilot", page.text)
+            self.assertIn("Revocable governed insight", page.text)
+            self.assertIn("Registered analysis", page.text)
+            self.assertIn("not authenticated", page.text)
+            self.assertNotIn('id="requester"', page.text)
+            self.assertNotIn('id="idempotency-key"', page.text)
             css = client.get("/static/app.css").text
             script = client.get("/static/app.js").text
             constellation = client.get("/static/constellation.js").text
             self.assertIn("16 / 9", css)
             self.assertIn("body.presenter", css)
-            self.assertIn("MCP Handoff", script)
+            self.assertIn("Supporting receipt & optional MCP", script)
             self.assertIn("Connections and authority", script)
             self.assertIn("not inspectable from this browser", script)
+            self.assertIn("DataHub changed. Source gateway not called.", script)
+            self.assertIn("const persisted = await api", script)
+            self.assertIn("Scenario ceiling", script)
+            self.assertNotIn('data-action="drift"', script)
+            self.assertNotIn('data-action="reset"', script)
             self.assertIn('id="evidence-drawer"', page.text)
             for dialog_id in (
                 "plan-dialog",
@@ -134,6 +147,64 @@ class VideoReadyApiTest(unittest.TestCase):
                 self.assertTrue(asset["datahub_url"].startswith("http://localhost:9002/dataset/"))
             for context in session["approved_contexts"]:
                 self.assertTrue(context["datahub_url"].startswith("http://localhost:9002/document/"))
+            session_id = session["session_id"]
+            client.post(
+                f"/api/sessions/{session_id}/plan-approval",
+                json={"reviewer": REVIEWER, "rationale": "Reviewed plan"},
+            )
+            result = client.post(f"/api/sessions/{session_id}/execute").json()
+            visible = [
+                output
+                for output in result["result"]["aggregate_outputs"]
+                if not output["suppressed"]
+            ]
+            rates = sorted(
+                (
+                    float(dict(output["metrics"])["week_2_abandonment_rate"]),
+                    output,
+                )
+                for output in visible
+            )
+            comparison_rate, comparison = rates[0]
+            focus_rate, focus = rates[-1]
+            self.assertEqual(
+                (
+                    f"{focus_rate:.1%}",
+                    dict(focus["metrics"])["abandonment_count"],
+                    focus["cohort_size"],
+                    f"{comparison_rate:.1%}",
+                    dict(comparison["metrics"])["abandonment_count"],
+                    comparison["cohort_size"],
+                    round((focus_rate - comparison_rate) * 100, 1),
+                    round(focus_rate / comparison_rate, 1),
+                    round((focus_rate - comparison_rate) * focus["cohort_size"]),
+                ),
+                ("78.3%", "18", 23, "20.0%", "5", 25, 58.3, 3.9, 13),
+            )
+
+    def test_failed_execute_persists_invalidation_before_source_load(self):
+        metadata = _LiveMetadata()
+        source = FixtureSourceGateway()
+        service = service_at(
+            self.db, metadata=metadata, source_gateway=source
+        )
+        with patch.object(source, "load", wraps=source.load) as load:
+            with TestClient(create_app(service)) as client:
+                session = client.post(
+                    "/api/sessions", json={"question": QUESTION}
+                ).json()
+                session_id = session["session_id"]
+                client.post(
+                    f"/api/sessions/{session_id}/plan-approval",
+                    json={"reviewer": REVIEWER, "rationale": "Reviewed plan"},
+                )
+                metadata.deny_email()
+                failed = client.post(f"/api/sessions/{session_id}/execute")
+                self.assertEqual(failed.status_code, 409)
+                persisted = client.get(f"/api/sessions/{session_id}").json()
+                self.assertEqual(persisted["state"], "APPROVAL_INVALIDATED")
+                self.assertIsNone(persisted["execution"])
+                load.assert_not_called()
 
     def test_mcp_handoff_is_post_publication_safe_and_canonical(self):
         service = service_at(self.db)

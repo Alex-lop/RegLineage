@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#F5F5F0">
-  <title>RegLineage · Governed Analyst Copilot</title>
+  <title>RegLineage · Revocable governed insight</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/app.js" defer></script>
   <script src="/static/constellation.js" type="module"></script>
@@ -22,23 +22,20 @@
     <main>
       <nav id="tabs" class="scene-tabs" role="tablist" aria-label="Analysis scenes">
         <button role="tab" data-tab="intent" aria-selected="true">Intent</button>
-        <button role="tab" data-tab="plan" aria-selected="false">Plan</button>
-        <button role="tab" data-tab="execution" aria-selected="false">Execution</button>
+        <button role="tab" data-tab="plan" aria-selected="false">Use contract</button>
+        <button role="tab" data-tab="execution" aria-selected="false">Insight Brief</button>
         <button role="tab" data-tab="publication" aria-selected="false">Publication</button>
-        <button role="tab" data-tab="trust" aria-selected="false">Trust</button>
       </nav>
 
       <section id="stage" class="stage" role="tabpanel" tabindex="-1" aria-live="polite">
         <div class="scene">
-          <p class="kicker">Intent</p>
-          <h1>Does this use have a right to exist?</h1>
-          <p class="lede">State the question. RegLineage will find the governed context before it touches data.</p>
-          <label class="sr-only" for="question">Business question</label>
-          <textarea id="question" class="question" rows="2">Why are California fitness customers abandoning their plans in week two, and may we segment results by plan difficulty, workout frequency, subscription tier, and recovery trend?</textarea>
+          <p class="kicker">Registered analysis</p>
+          <h1>California week-two retention</h1>
+          <p class="lede">Determine what to test next using the one fixed sensitive-data analysis whose permitted use DataHub controls.</p>
           <div class="facts">
             <div><span>Jurisdiction</span><strong>California</strong></div>
-            <div><span>Output class</span><strong>Aggregate</strong></div>
-            <div><span>Sources</span><strong>Awaiting discovery</strong></div>
+            <div><span>Decision</span><strong>Propose a bounded experiment</strong></div>
+            <div><span>Output</span><strong>Aggregate Insight Brief</strong></div>
           </div>
         </div>
       </section>
@@ -47,16 +44,16 @@
     <footer class="action-dock">
       <div>
         <span>Next valid human action</span>
-        <strong id="next-action-label">Submit the governed question</strong>
+        <strong id="next-action-label">Open the registered analysis</strong>
       </div>
-      <div id="controls"><button class="primary" data-action="start" type="button">Start analysis <span aria-hidden="true">→</span></button></div>
+      <div id="controls"><button class="primary" data-action="start" type="button">Review permitted use <span aria-hidden="true">→</span></button></div>
       <p id="error" class="error" role="alert"></p>
     </footer>
   </div>
 
   <dialog id="evidence-drawer" class="evidence-drawer" aria-labelledby="evidence-title">
     <header>
-      <div><p class="kicker">Independent evidence</p><h2 id="evidence-title">The complete record</h2></div>
+      <div><p class="kicker">Supporting evidence</p><h2 id="evidence-title">The complete technical record</h2></div>
       <button class="icon-button" data-close="evidence-drawer" type="button" aria-label="Close evidence">×</button>
     </header>
     <p id="analysis-id" class="analysis-id">No analysis started</p>
@@ -66,24 +63,24 @@
   <dialog id="plan-dialog" class="sheet" aria-labelledby="plan-dialog-title">
     <form id="plan-form">
       <button class="icon-button close" data-close="plan-dialog" type="button" aria-label="Close">×</button>
-      <p class="kicker">Human gate 01</p>
-      <h2 id="plan-dialog-title">Approve the purpose-bound plan</h2>
-      <p>Confirm the permitted use, transformations, and output limits.</p>
-      <label>Reviewer<input id="plan-reviewer" name="reviewer" autocomplete="off"></label>
-      <label>Rationale<textarea id="plan-rationale" name="rationale" rows="3"></textarea></label>
-      <button class="primary" type="submit">Approve plan</button>
+      <p class="kicker">Demo workflow gate 01</p>
+      <h2 id="plan-dialog-title">Approve the exact use contract</h2>
+      <p id="plan-review-summary" class="review-summary" aria-live="polite"></p>
+      <p>Tokenized linkage, secure-only biometrics, permission filtering, aggregate-only output, suppression below 20, and fresh DataHub revalidation before source access.</p>
+      <p class="identity-note">Reviewer identity is recorded as the required DataHub principal but is not authenticated in this demo.</p>
+      <button class="primary" type="submit">Approve use contract</button>
     </form>
   </dialog>
 
   <dialog id="result-dialog" class="sheet" aria-labelledby="result-dialog-title">
     <form id="result-form">
       <button class="icon-button close" data-close="result-dialog" type="button" aria-label="Close">×</button>
-      <p class="kicker">Human gate 02</p>
-      <h2 id="result-dialog-title">Approve the aggregate result</h2>
-      <p>Confirm the finding, suppression, and stated limitations.</p>
-      <label>Reviewer<input id="result-reviewer" name="reviewer" autocomplete="off"></label>
-      <label>Rationale<textarea id="result-rationale" name="rationale" rows="3"></textarea></label>
-      <button class="primary" type="submit">Approve result</button>
+      <p class="kicker">Demo workflow gate 02</p>
+      <h2 id="result-dialog-title">Approve the bounded Insight Brief</h2>
+      <p id="result-review-summary" class="review-summary" aria-live="polite"></p>
+      <p>Confirm the descriptive finding, withheld cohort, permission exclusions, low causal confidence, and experiment-only recommendation.</p>
+      <p class="identity-note">Reviewer identity is recorded but is not authenticated in this demo.</p>
+      <button class="primary" type="submit">Approve Insight Brief</button>
     </form>
   </dialog>
 
@@ -91,10 +88,8 @@
     <form id="publication-form">
       <button class="icon-button close" data-close="publication-dialog" type="button" aria-label="Close">×</button>
       <p class="kicker">Publication</p>
-      <h2 id="publication-dialog-title">Publish approved evidence</h2>
-      <p>Write the fixed job, aggregate output, lineage, and Context Document to DataHub.</p>
-      <label>Requester<input id="requester" name="requester" autocomplete="off"></label>
-      <label>Idempotency key<input id="idempotency-key" name="idempotency-key" value="reglineage-video-demo" autocomplete="off"></label>
+      <h2 id="publication-dialog-title">Publish the reviewed result</h2>
+      <p>Explicitly write the fixed job, aggregate output, lineage, and Context Document to DataHub, then require strict read-back.</p>
       <button class="primary" type="submit">Publish to DataHub</button>
     </form>
   </dialog>

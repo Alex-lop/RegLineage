@@ -1,40 +1,49 @@
-# Phase 3A agent contract evidence
+# Current automated evidence matrix
 
-RegLineage executes these scenarios through the opt-in read-only
-[`datahub_mcp_contract_probe.py`](../../scripts/probes/datahub_mcp_contract_probe.py).
-The product runtime remains on narrow SDK gateways; MCP performs discovery and
-verification only.
+| Contract | Evidence |
+|---|---|
+| Empty/malformed/inactive/expired/wrong-scope policy fails closed | `tests/unit/test_policy_contract.py` and exact application regression |
+| Shared workflow cannot omit policy resolution | required `AnalyticsWorkflowService.evaluate(policy_resolution=...)` boundary |
+| Live mode requires external DuckDB and has no fixture fallback | `tests/unit/test_source_gateway.py` |
+| Exact tables, columns, types, DataHub metadata, and plan fields | source-gateway failure matrix |
+| Week-two-only rows/SQL, two permission exclusions, one suppressed cohort | source test plus deterministic rehearsal |
+| Metadata drift invalidates before source load | rehearsal counting gateway and session drift tests |
+| Failed Execute persists invalidation before source access and the browser refetches it | API persistence/no-load regression plus browser source assertion in `tests/unit/test_video_ready_api.py` |
+| Insight Brief math and disclosure boundary | exact 78.3%/20.0%/+58.3-point/3.9×/~13 assertions in `tests/unit/test_video_ready_api.py`, plus no overall total or suppressed dimensions/size |
+| Separate plan/result reviewer enforcement | analytics lifecycle unit tests |
+| Actual Flow, Job, Dataset, Document, inlets/outlet, schema, dataset and field lineage | publication/readback tests |
+| Missing entity/aspect and inconsistent policy/integrity anchors produce visible failed receipt | receipt failure matrix in `test_agent_phase3a.py` |
+| Policy bodies/raw rows/identifiers/biometrics/paths/secrets do not escape | egress, API, publication, and artifact leakage tests |
+| Canonical Skill and install mirror cannot drift | recursive byte-equality capability test |
+| External-source judge story and committed examples remain deterministic | `scripts/rehearse_phase3a_demo.py` normal comparison mode |
+| Container starts on port 8000 and reports system status | default GitHub Actions Docker smoke |
 
-| Upstream scenario | RegLineage contract | Automated evidence |
-|---|---|---|
-| Search, filters, and limits | Positive, no-result, limit, PII-filter, and unrelated queries have asserted outcomes | MCP contract probe |
-| Entity lookup by exact URN | Exact, batch, and missing URNs have asserted outcomes | MCP contract probe |
-| Schema-field listing | Complete, keyword-filtered, limited, and paginated fields agree with SDK reads | MCP contract probe |
-| Upstream/downstream lineage | Official healthcare branch directions, hop bounds, and both exact mart paths agree with SDK reads | MCP contract probe |
-| Document search | RegLineage documents and `result_approval_hash` integrity anchors are discoverable | MCP contract probe |
-| Authenticated integration | Opt-in live runs require a PAT; missing credentials or HTTP 401 fail the opted-in run | `test_agent_datahub_contract.LiveAgentDataHubContractTest` |
-| Video-ready system contract | Status reports mode/auth without exposing secrets; DataHub links target the configured frontend | `test_video_ready_api.VideoReadyApiTest` |
-| External MCP handoff | Handoff is blocked before publication and contains only canonical schema, lineage, hashes, and a read-only prompt | `test_mcp_handoff_is_post_publication_safe_and_canonical` |
-| Live wildcard guard | Only loopback, explicitly enabled, exact-prefix email drift can invalidate an approval after a changed metadata hash | `test_live_drift_guards_and_hash_change_before_invalidation` |
-| Secret persistence | The active PAT is redacted from responses and SQLite at every human text boundary | `test_active_pat_is_redacted_from_responses_and_sqlite` |
-
-## Current result
-
-- Offline contract: 204 unit, 11 capability, and 3 end-to-end tests passing.
-- Authenticated live integration: 8 DataHub tests passing; the OpenAI provider smoke
-  test remains separately opt-in.
-- Authenticated MCP contract: 30/30 checks passing with `mcp-server-datahub==0.6.0`
-  and the pinned official healthcare sample.
-- No DataHub test code is vendored and no new test dependency is required.
-
-Run the live contract only with an existing PAT:
+Run the offline acceptance set:
 
 ```shell
-RUN_DATAHUB_INTEGRATION=1 \
-DATAHUB_GMS_TOKEN="<local-datahub-pat>" \
-uv run python -m unittest tests.integration.test_agent_datahub_contract -v
+uv sync --locked
+uv run python -m unittest discover -s tests/unit
+uv run python -m unittest discover -s tests/capability
+uv run python -m unittest discover -s tests/e2e
+uv run python scripts/rehearse_phase3a_demo.py
 ```
 
-The redacted MCP result is checked in as
-[`mcp-contract-evidence.json`](mcp-contract-evidence.json). Missing credentials or
-HTTP 401 are failures once the MCP or live DataHub checks are opted in.
+Run live evidence only with explicit disposable-probe mutation authority:
+
+```shell
+uv run python scripts/rehearse_phase3a_demo.py --mode live
+```
+
+The offline rehearsal reports `LOCAL_DETERMINISTIC`. The live loopback rehearsal, strict SDK readback, exact aspect restoration, and Docker smoke have passed. A hackathon `GO` still requires a real browser screenshot showing an external DataHub-admin mutation refetched as `APPROVAL_INVALIDATED` with no source load, all acceptance commands passing on the exact clean public submission commit, green remote CI, and verified project/video/repository links. The hosted walkthrough remains explicitly synthetic; it is not a live DataHub proof.
+
+## Latest local run — 2026-08-05
+
+- Locked sync: pass.
+- Unit: 207 passed.
+- Capability: 12 passed.
+- End-to-end: 3 passed.
+- Deterministic external-DuckDB rehearsal: pass; six byte-exact artifacts.
+- Live loopback DataHub rehearsal: pass; policy and email-governance aspects restored exactly.
+- Live Phase 2C integration: 3 passed.
+- Docker build and `/api/system/status` smoke on port 8000: pass.
+- Real application invalidation screenshot: blocked because no browser backend was connected in the capture session; no image was fabricated.

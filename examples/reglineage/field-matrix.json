@@ -1,0 +1,951 @@
+{
+  "does_not_claim": "live DataHub verification",
+  "evidence_scope": "LOCAL_DETERMINISTIC",
+  "field_matrix": [
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": "tokenize"
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": "tokenize"
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#email",
+      "reason_codes": [
+        "PURPOSE_ALLOWED",
+        "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+        "OWNER_REVIEW_REQUIRED"
+      ],
+      "statuses": [
+        "transformed",
+        "review-required"
+      ],
+      "transformation": "tokenize"
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#age",
+      "reason_codes": [
+        "PURPOSE_ALLOWED"
+      ],
+      "statuses": [
+        "transformed"
+      ],
+      "transformation": "age_band"
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "CAPABILITY_NOT_GRANTED_BY_CATALOG"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "CAPABILITY_NOT_GRANTED_BY_CATALOG"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "PUBLISH_DENIED_PERMISSION_SIGNAL"
+          ],
+          "transformation": null
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#analytics_permission",
+      "reason_codes": [
+        "PURPOSE_ALLOWED"
+      ],
+      "statuses": [
+        "secure-only"
+      ],
+      "transformation": null
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": "tokenize"
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": "tokenize"
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#email",
+      "reason_codes": [
+        "PURPOSE_ALLOWED",
+        "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+        "OWNER_REVIEW_REQUIRED"
+      ],
+      "statuses": [
+        "transformed",
+        "review-required"
+      ],
+      "transformation": "tokenize"
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#week_number",
+      "reason_codes": [
+        "PURPOSE_ALLOWED"
+      ],
+      "statuses": [
+        "allowed"
+      ],
+      "transformation": null
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#workout_frequency",
+      "reason_codes": [
+        "PURPOSE_ALLOWED"
+      ],
+      "statuses": [
+        "transformed"
+      ],
+      "transformation": "workout_frequency_band"
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#plan_difficulty",
+      "reason_codes": [
+        "PURPOSE_ALLOWED"
+      ],
+      "statuses": [
+        "allowed"
+      ],
+      "transformation": null
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": "tokenize"
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": "tokenize"
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#email",
+      "reason_codes": [
+        "PURPOSE_ALLOWED",
+        "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+        "OWNER_REVIEW_REQUIRED"
+      ],
+      "statuses": [
+        "transformed",
+        "review-required"
+      ],
+      "transformation": "tokenize"
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#subscription_tier",
+      "reason_codes": [
+        "PURPOSE_ALLOWED"
+      ],
+      "statuses": [
+        "allowed"
+      ],
+      "transformation": null
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#plan_abandoned",
+      "reason_codes": [
+        "PURPOSE_ALLOWED"
+      ],
+      "statuses": [
+        "allowed"
+      ],
+      "transformation": null
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": "tokenize"
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": "tokenize"
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_DIRECT_IDENTIFIER"
+          ],
+          "transformation": null
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#email",
+      "reason_codes": [
+        "PURPOSE_ALLOWED",
+        "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED",
+        "OWNER_REVIEW_REQUIRED"
+      ],
+      "statuses": [
+        "transformed",
+        "review-required"
+      ],
+      "transformation": "tokenize"
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_BIOMETRIC"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_BIOMETRIC"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_BIOMETRIC"
+          ],
+          "transformation": null
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#baseline_resting_heart_rate",
+      "reason_codes": [
+        "PURPOSE_ALLOWED",
+        "BIOMETRIC_SECURE_COMPUTE_ONLY",
+        "OWNER_REVIEW_REQUIRED"
+      ],
+      "statuses": [
+        "secure-only",
+        "review-required"
+      ],
+      "transformation": null
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_BIOMETRIC"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_BIOMETRIC"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY",
+            "OWNER_REVIEW_REQUIRED",
+            "MODEL_CONTEXT_DENIED_BIOMETRIC"
+          ],
+          "transformation": null
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate",
+      "reason_codes": [
+        "PURPOSE_ALLOWED",
+        "BIOMETRIC_SECURE_COMPUTE_ONLY",
+        "OWNER_REVIEW_REQUIRED"
+      ],
+      "statuses": [
+        "secure-only",
+        "review-required"
+      ],
+      "transformation": null
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "OWNER_REVIEW_REQUIRED"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "OWNER_REVIEW_REQUIRED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "OWNER_REVIEW_REQUIRED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "ALLOW_TRANSFORMED",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "OWNER_REVIEW_REQUIRED",
+            "DESCRIBE_REQUIRES_COHORT_AGGREGATION"
+          ],
+          "transformation": "aggregate to cohorts of at least 20 before release"
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate_trend",
+      "reason_codes": [
+        "PURPOSE_ALLOWED",
+        "OWNER_REVIEW_REQUIRED"
+      ],
+      "statuses": [
+        "transformed",
+        "review-required"
+      ],
+      "transformation": "trend_band"
+    },
+    {
+      "capabilities": [
+        {
+          "capability": "ACCESS",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "COMPUTE",
+          "decision": "ALLOW",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "BIOMETRIC_SECURE_COMPUTE_ONLY"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "MODEL_CONTEXT",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "CAPABILITY_NOT_GRANTED_BY_CATALOG"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "DESCRIBE",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "CAPABILITY_NOT_GRANTED_BY_CATALOG"
+          ],
+          "transformation": null
+        },
+        {
+          "capability": "PUBLISH",
+          "decision": "DENY",
+          "reason_codes": [
+            "PURPOSE_ALLOWED",
+            "PUBLISH_DENIED_PERMISSION_SIGNAL"
+          ],
+          "transformation": null
+        }
+      ],
+      "field": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#sensitive_permission",
+      "reason_codes": [
+        "PURPOSE_ALLOWED"
+      ],
+      "statuses": [
+        "secure-only"
+      ],
+      "transformation": null
+    },
+    {
+      "field": "customer-level email output",
+      "reason_codes": [
+        "DIRECT_IDENTIFIER_OUTPUT_PROHIBITED"
+      ],
+      "statuses": [
+        "denied"
+      ],
+      "transformation": null
+    },
+    {
+      "field": "age band grouping",
+      "reason_codes": [
+        "EXECUTION_TEMPLATE_UNSUPPORTED"
+      ],
+      "statuses": [
+        "template-unsupported"
+      ],
+      "transformation": "age_band"
+    },
+    {
+      "field": "coarse region grouping",
+      "reason_codes": [
+        "EXECUTION_TEMPLATE_UNSUPPORTED"
+      ],
+      "statuses": [
+        "template-unsupported"
+      ],
+      "transformation": "time_zone_region"
+    }
+  ],
+  "verification_basis": "temporary external DuckDB plus in-memory DataHub adapter"
+}

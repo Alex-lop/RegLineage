@@ -1,5 +1,7 @@
 # Phase 2C architecture
 
+> **Historical Phase 2 record:** preserved as development evidence. The current external-source, policy-contract, and receipt boundaries are documented in the README and Phase 3A material; status and commands below may be superseded.
+
 Phase 2C makes live DataHub governance authoritative for the synthetic analytics slice and makes only a result-approved aggregate discoverable. Deterministic SDK code owns reads and mutations. MCP remains read-only and is evidence for later-agent discovery, never policy authority.
 
 ```text

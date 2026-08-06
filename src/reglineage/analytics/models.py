@@ -12,6 +12,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from reglineage.canonical import canonical_sha256
+from reglineage.analytics.policy_contract import ApplicablePolicyEvidence
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -101,6 +102,11 @@ class CapabilityDecision(StrEnum):
 
 
 class ReasonCode(StrEnum):
+    POLICY_EVIDENCE_MISSING = "POLICY_EVIDENCE_MISSING"
+    POLICY_NOT_EFFECTIVE = "POLICY_NOT_EFFECTIVE"
+    POLICY_SCOPE_MISMATCH = "POLICY_SCOPE_MISMATCH"
+    POLICY_FIELD_DENIED = "POLICY_FIELD_DENIED"
+    POLICY_RESOLUTION_SET_CHANGED = "POLICY_RESOLUTION_SET_CHANGED"
     PURPOSE_ALLOWED = "PURPOSE_ALLOWED"
     PURPOSE_NOT_ALLOWED = "PURPOSE_NOT_ALLOWED"
     DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED = "DIRECT_IDENTIFIER_TOKENIZATION_REQUIRED"
@@ -478,6 +484,7 @@ class AnalysisPlan:
     plan_id: str
     version: int
     purpose_contract: PurposeContract
+    policy_evidence: ApplicablePolicyEvidence
     permission_snapshot_hash: str
     approved_datasets: tuple[str, ...]
     field_decisions: tuple[FieldAccessDecision, ...]
@@ -493,16 +500,18 @@ class AnalysisPlan:
     minimum_cohort_size: int
     metadata_snapshot_hashes: tuple[str, ...]
     required_reviewers: tuple[str, ...]
+    result_reviewers: tuple[str, ...]
     created_at: datetime
     expires_at: datetime
     plan_hash: str
-    context_snapshot_hashes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.version < 1 or self.minimum_cohort_size < 2:
             raise ValueError("Plan version and minimum cohort size must be valid")
         if not self.approved_datasets or not self.field_decisions:
             raise ValueError("Plan requires approved datasets and fields")
+        if not self.required_reviewers or not self.result_reviewers:
+            raise ValueError("Plan and result reviewer principals are required")
         if not (
             self.approved_grouping_dimensions
             and self.approved_aggregate_metrics
@@ -531,13 +540,32 @@ class AnalysisPlan:
             raise ValueError(
                 "Plan metadata hashes must bind every field and join passport"
             )
-        if any(not _SHA256.fullmatch(value) for value in self.context_snapshot_hashes):
-            raise ValueError("Plan context snapshot hashes must be SHA-256 hex")
+        field_identities = {decision.identity for decision in self.field_decisions}
+        evidence = self.policy_evidence
+        if (
+            self.purpose_contract.approved_purpose not in evidence.authorized_purposes
+            or self.purpose_contract.jurisdiction != evidence.jurisdiction
+            or set(self.approved_datasets) != set(evidence.covered_dataset_urns)
+            or not field_identities.issubset(evidence.allowed_fields)
+            or set(self.approved_grouping_dimensions) - set(evidence.allowed_dimensions)
+            or self.minimum_cohort_size != evidence.minimum_cohort_size
+            or not set(evidence.plan_review.allowed_principal_urns).issubset(
+                self.required_reviewers
+            )
+            or not set(evidence.result_review.allowed_principal_urns).issubset(
+                self.result_reviewers
+            )
+        ):
+            raise ValueError("Plan scope is inconsistent with applicable policy evidence")
         _aware(self.created_at, "Plan created_at")
         _aware(self.expires_at, "Plan expires_at")
-        if self.expires_at <= self.created_at:
+        if self.expires_at <= self.created_at or self.expires_at > evidence.expires_at:
             raise ValueError("Plan expiration must follow creation")
         _validate_hash(self, "plan_hash")
+
+    @property
+    def context_snapshot_hashes(self) -> tuple[str, ...]:
+        return self.policy_evidence.context_snapshot_hashes
 
     def field_decision(self, identity: str) -> FieldAccessDecision:
         for decision in self.field_decisions:
@@ -649,6 +677,7 @@ class AnalyticsApproval:
     purpose_hash: str
     permission_snapshot_hash: str
     metadata_snapshot_hashes: tuple[str, ...]
+    policy_resolution_set_fingerprint: str
     reviewer_id: str
     rationale: str
     approved_at: datetime
@@ -658,6 +687,8 @@ class AnalyticsApproval:
         if not self.reviewer_id.strip() or not self.rationale.strip():
             raise ValueError("Approval reviewer and rationale are required")
         _aware(self.approved_at, "Approval approved_at")
+        if not _SHA256.fullmatch(self.policy_resolution_set_fingerprint):
+            raise ValueError("Approval policy resolution fingerprint must be SHA-256")
         _validate_hash(self, "approval_hash")
 
 

@@ -1,0 +1,220 @@
+{
+  "attestation": {
+    "approved_plan_hash": "595fec840f6baa220891ff37b63f2c7e54064f5117af729479f3ac6e7411eb78",
+    "attestation_hash": "49ef407657094189d78aae4cdf46e3f92cd71989da1a95d83b1564d439dbde62",
+    "capability_enforcement": [
+      {
+        "capability": "ACCESS",
+        "chokepoint": "duckdb_engine._register_secure_sources",
+        "fields_blocked": [],
+        "fields_exercised": [
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#baseline_resting_heart_rate",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#sensitive_permission",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#age",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#analytics_permission",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#plan_abandoned",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#subscription_tier",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#plan_difficulty",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#week_number",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#workout_frequency"
+        ]
+      },
+      {
+        "capability": "COMPUTE",
+        "chokepoint": "compiler.compile_plan",
+        "fields_blocked": [],
+        "fields_exercised": [
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#baseline_resting_heart_rate",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate_trend",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#sensitive_permission",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#age",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#analytics_permission",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#plan_abandoned",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#subscription_tier",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#plan_difficulty",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#week_number",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#workout_frequency"
+        ]
+      },
+      {
+        "capability": "MODEL_CONTEXT",
+        "chokepoint": "agent.egress.screen",
+        "fields_blocked": [
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#baseline_resting_heart_rate",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#sensitive_permission",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#analytics_permission",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#email"
+        ],
+        "fields_exercised": []
+      },
+      {
+        "capability": "DESCRIBE",
+        "chokepoint": "duckdb_engine._generate_finding",
+        "fields_blocked": [
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#baseline_resting_heart_rate",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#sensitive_permission",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#analytics_permission",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#email"
+        ],
+        "fields_exercised": [
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate_trend",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#plan_abandoned",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#subscription_tier",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#plan_difficulty",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#workout_frequency"
+        ]
+      },
+      {
+        "capability": "PUBLISH",
+        "chokepoint": "publication.build_approved_publication_payload",
+        "fields_blocked": [
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#baseline_resting_heart_rate",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#sensitive_permission",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#analytics_permission",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#email",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#email"
+        ],
+        "fields_exercised": [
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate_trend",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#plan_abandoned",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#subscription_tier",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#plan_difficulty",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#workout_frequency"
+        ]
+      }
+    ],
+    "compiled_query_hash": "8e36b120b41127f4f956a82a3e12fa4a6af28527b08df809c0822f19258bd84e",
+    "emitted_cohort_count": 2,
+    "executed_at": "2026-07-01T12:00:00Z",
+    "execution_engine": "duckdb",
+    "execution_engine_version": "1.3.2",
+    "expected_dataflow_urn": "urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD)",
+    "expected_datajob_urn": "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)",
+    "fields_accessed": [
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#baseline_resting_heart_rate",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#email",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate_trend",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#sensitive_permission",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#age",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#analytics_permission",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#email",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#email",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#plan_abandoned",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#subscription_tier",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#email",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#plan_difficulty",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#week_number",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#workout_frequency"
+    ],
+    "input_row_count": 55,
+    "joins_executed": [
+      "profiles_to_workouts",
+      "profiles_to_subscriptions",
+      "profiles_to_biometrics"
+    ],
+    "metadata_snapshot_hashes": [
+      "0abf9773de1da5465ba0900aac7894da992febc016f9b393e25b7a926b68ea05",
+      "353c7b47bb5f4f1fa1f87d2200e11880947e1f6a713f723755d998babaec201f",
+      "3de56da2d90c8621ce93a589c87bb8d0f9c25227ba036e699d2e34ffe3233e1d",
+      "4819464b738c03af68e206960f01dcf21fc3773666b073f25333d5bbecf144dd",
+      "4b0024c9aa7e0c0ff622927b1c03b0e0fa653efd78e6c1e68e0fa9bb0eaa3db3",
+      "66ec41f13b413b7dd3488357f84904caa19d28cd00049b48e2ffd2770f091515",
+      "8caa4a20b00f39735e3ab05072cccfd3d6d8fa88096b2f0132a5e9f69aed8cf3",
+      "947c734194a922a7b10415ee3e4319119232f281a5dd46056da073a421e22693",
+      "c6bb6218fbfe8f8a48ff560036326ccd58bf548f47bf26c06ae92dd2aa41a321",
+      "d021c1e046f108dec235bae860991fb04a478f8da689cc9f219f3ee715e8b204",
+      "d320d157086f7c92c1620422aecd2304b2afb6128f6840f0ff6c405705680c7f",
+      "d99db7f9472d4d371fc7122bfd1829cc94013ff3cfc6e4949bbd04dafc86d9ef",
+      "e23c3a4dfe47b34ed388c92cbfa559dadd26e87d06bf4ef271b006485e3dfa34",
+      "f83f76bd41147213f882eed1e8f427e82522d0a6e72bb2641c278a20a70cbc21",
+      "f8874f3f5e61980078c72a219679bb4f4e970facdeac0332d7a9c76415d49d38"
+    ],
+    "output_asset_urn": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_week_2_abandonment_cohorts,PROD)",
+    "output_hash": "c03b54a60215ba5813dcddddb5390cd0e84ede9dea8e247a29dd61f88c13e8a1",
+    "permission_exclusion_count": 2,
+    "permission_snapshot_hash": "6a45e4f38aae6927ee511873942d68f80473473edc62f25238834d95144a7477",
+    "purpose_hash": "b14e8eb8657da6fa5c6354a4bcebd3bca7f9d5eb9e6db3ef94edfb70298d89a4",
+    "released_output_schema": [
+      "plan_difficulty",
+      "workout_frequency_band",
+      "subscription_tier",
+      "recovery_trend_band",
+      "cohort_size",
+      "abandonment_count",
+      "week_2_abandonment_rate"
+    ],
+    "run_id": "analytics:fitness-retention-00000000002a0000",
+    "secure_only_fields_accessed": [
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#baseline_resting_heart_rate",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#sensitive_permission",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#analytics_permission"
+    ],
+    "source_gateway_identity": "duckdb-source-gateway:1.3.2",
+    "source_snapshots": [
+      {
+        "asset_urn": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)",
+        "content_hash": "1aada423db7c8cd1c13aabda3886a1324c6160830a8ebd0196220c64f3fde834",
+        "row_count": 55
+      },
+      {
+        "asset_urn": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)",
+        "content_hash": "0df24c02ff2bc19eeebddc18d3233f4435bb7242dac036885b0c611dc7c0d2cb",
+        "row_count": 55
+      },
+      {
+        "asset_urn": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)",
+        "content_hash": "e5dafed07169c4d351e23d212b201213d63a55c14ef1ebff69accc01f1c02717",
+        "row_count": 55
+      },
+      {
+        "asset_urn": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)",
+        "content_hash": "12e9dc2b2c4a9c846ff6ddf3f6e738f5fe201f835d9c2205d365c4d2c1419b10",
+        "row_count": 55
+      }
+    ],
+    "status": "SUCCEEDED",
+    "suppressed_group_count": 1,
+    "suppression_rule": "emit only cohorts with size >= 20; omit suppressed dimensions and do not emit overall totals",
+    "transformations_applied": [
+      "profiles_to_biometrics:do not project join keys",
+      "profiles_to_biometrics:tokenize both join keys before linkage",
+      "profiles_to_subscriptions:do not project join keys",
+      "profiles_to_subscriptions:tokenize both join keys before linkage",
+      "profiles_to_workouts:do not project join keys",
+      "profiles_to_workouts:tokenize both join keys before linkage",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#email:tokenize",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate_trend:trend_band",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#age:age_band",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#email:tokenize",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#email:tokenize",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#email:tokenize",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#workout_frequency:workout_frequency_band"
+    ]
+  },
+  "does_not_claim": "live DataHub verification",
+  "evidence_scope": "LOCAL_DETERMINISTIC",
+  "verification_basis": "temporary external DuckDB plus in-memory DataHub adapter"
+}

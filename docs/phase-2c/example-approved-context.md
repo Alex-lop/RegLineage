@@ -1,5 +1,7 @@
 # Week two abandonment governed analysis
 
+> **Historical Phase 2 example:** preserved as development evidence. Current policy and receipt examples are generated under `examples/reglineage`; fields below may be superseded.
+
 Status: `RESULT_APPROVED` (synthetic demo)
 
 The approved aggregate compares two sufficiently large synthetic product cohorts. One small cohort group was withheld, and no suppressed dimensions or cell values are included.

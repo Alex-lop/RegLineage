@@ -1,5 +1,7 @@
 # Three-minute Phase 2C demo
 
+> **Historical Phase 2 record:** preserved as development evidence. The current external-source, policy-contract, and receipt boundaries are documented in the README and Phase 3A material; status and commands below may be superseded.
+
 ## 0:00–0:35 — Live governance is the control plane
 
 Run `analytics-seed-datahub`, show the governed `email` field, and capture its passport hash. Change only its allowed processing mode to `DENY`, rerun policy evaluation, and show that the passport hash changes and the previous plan approval becomes invalid. Restore the idempotent seed before continuing.

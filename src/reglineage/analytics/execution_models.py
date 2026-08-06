@@ -189,6 +189,7 @@ class RuntimeAttestation:
     source_snapshots: tuple[SourceSnapshot, ...]
     execution_engine: str
     execution_engine_version: str
+    source_gateway_identity: str
     executed_at: datetime
     fields_accessed: tuple[str, ...]
     joins_executed: tuple[str, ...]
@@ -225,6 +226,8 @@ class RuntimeAttestation:
             self.suppressed_group_count,
         ) < 0:
             raise ValueError("Runtime counts cannot be negative")
+        if not self.source_gateway_identity.strip():
+            raise ValueError("Runtime source gateway identity is required")
         covered = tuple(item.capability for item in self.capability_enforcement)
         if covered != CAPABILITY_ORDER:
             raise ValueError(

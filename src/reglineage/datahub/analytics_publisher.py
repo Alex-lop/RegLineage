@@ -37,6 +37,63 @@ ANALYTICS_DOMAIN_URN = "urn:li:domain:reglineage_probe_fitness_analytics"
 ANALYTICS_SYNTHETIC_TAG_URN = "urn:li:tag:reglineage_probe_synthetic"
 
 
+def _urns(values: object) -> tuple[str, ...]:
+    parsed: list[str] = []
+    for item in values if isinstance(values, (list, tuple)) else ():
+        if isinstance(item, dict):
+            value = item.get("urn") or item.get("dataset") or item.get("string")
+        else:
+            value = item
+        if value:
+            parsed.append(str(value))
+    return tuple(parsed)
+
+
+def _schema_field(urn: str) -> tuple[str, str] | None:
+    prefix = "urn:li:schemaField:("
+    if not urn.startswith(prefix) or not urn.endswith(")"):
+        return None
+    try:
+        dataset, field = urn[len(prefix) : -1].rsplit(",", 1)
+    except ValueError:
+        return None
+    return dataset, field
+
+
+def _fine_grained_lineage(aspect: dict[str, Any]) -> tuple[dict[str, object], ...]:
+    mappings: dict[str, dict[str, set[str]]] = {}
+    for item in aspect.get("fineGrainedLineages", ()) or ():
+        if not isinstance(item, dict):
+            continue
+        upstreams = tuple(
+            value
+            for urn in _urns(item.get("upstreams", ()))
+            for value in (_schema_field(urn),)
+            if value is not None
+        )
+        downstreams = tuple(
+            value
+            for urn in _urns(item.get("downstreams", ()))
+            for value in (_schema_field(urn),)
+            if value is not None and value[0] == COHORT_OUTPUT_URN
+        )
+        for upstream_dataset, upstream_field in upstreams:
+            columns = mappings.setdefault(upstream_dataset, {})
+            for _, downstream_field in downstreams:
+                columns.setdefault(downstream_field, set()).add(upstream_field)
+    return tuple(
+        {
+            "upstream_dataset_urn": urn,
+            "column_lineage": {
+                downstream: sorted(upstreams)
+                for downstream, upstreams in sorted(mappings.get(urn, {}).items())
+            },
+        }
+        for urn in INPUT_URNS
+        if mappings.get(urn)
+    )
+
+
 @runtime_checkable
 class AnalyticsPublisher(Protocol):
     def publish_analytics_graph(
@@ -127,14 +184,25 @@ class InMemoryAnalyticsPublisher:
         schema = self.entities[COHORT_OUTPUT_URN]["schema"]
         edges = tuple(sorted(self.lineage.intersection(payload.governed_lineage)))
         read_back = {
+            "dataflow_urn": ANALYTICS_FLOW_URN,
+            "datajob_urn": ANALYTICS_JOB_URN,
+            "output_dataset_urn": COHORT_OUTPUT_URN,
             "document": self.documents[document_urn],
             "output_schema": schema,
             "output_schema_types": tuple(
-                (field, output_type(field)) for field in schema
+                self.entities[COHORT_OUTPUT_URN]["schema_types"]
             ),
             "lineage": edges,
             "job_inlets": self.entities[ANALYTICS_JOB_URN]["inlets"],
-            "field_lineage": field_lineage_summary(payload.field_lineage),
+            "job_outlets": self.entities[ANALYTICS_JOB_URN]["outlets"],
+            "field_lineage": tuple(
+                {
+                    "upstream_dataset_urn": urn,
+                    "column_lineage": self.field_lineage[urn],
+                }
+                for urn in INPUT_URNS
+                if urn in self.field_lineage
+            ),
         }
         if self.force_read_back_mismatch:
             read_back["output_schema"] = (*payload.approved_output_schema, "raw_email")
@@ -171,23 +239,45 @@ class InMemoryAnalyticsPublisher:
         )
 
     def read_published_graph(self, document_urn: str) -> dict[str, object]:
-        if document_urn not in self.documents or COHORT_OUTPUT_URN not in self.entities:
-            raise KeyError("Published DataHub graph is not readable")
-        schema = tuple(self.entities[COHORT_OUTPUT_URN].get("schema", ()))
+        flow = self.entities.get(ANALYTICS_FLOW_URN)
+        job = self.entities.get(ANALYTICS_JOB_URN, {})
+        output = self.entities.get(COHORT_OUTPUT_URN, {})
+        document = self.documents.get(document_urn)
+        schema = tuple(output.get("schema", ()))
         expected = {
             *((urn, ANALYTICS_JOB_URN) for urn in INPUT_URNS),
             (ANALYTICS_JOB_URN, COHORT_OUTPUT_URN),
         }
-        job = self.entities.get(ANALYTICS_JOB_URN, {})
         return {
-            "document": self.documents[document_urn],
-            "output_schema": schema,
-            "output_schema_types": tuple(
-                (field, output_type(field)) for field in schema
+            "dataflow_urn": (
+                ANALYTICS_FLOW_URN
+                if flow and flow.get("type") == "dataFlow"
+                else None
             ),
+            "datajob_urn": (
+                ANALYTICS_JOB_URN
+                if job and job.get("type") == "dataJob"
+                else None
+            ),
+            "output_dataset_urn": (
+                COHORT_OUTPUT_URN
+                if output and output.get("type") == "dataset"
+                else None
+            ),
+            "document": document,
+            "output_schema": schema,
+            "output_schema_types": tuple(output.get("schema_types", ())),
             "lineage": tuple(sorted(self.lineage.intersection(expected))),
             "job_inlets": tuple(job.get("inlets", ())),
-            "field_lineage": field_lineage_summary(build_field_lineage()),
+            "job_outlets": tuple(job.get("outlets", ())),
+            "field_lineage": tuple(
+                {
+                    "upstream_dataset_urn": urn,
+                    "column_lineage": self.field_lineage[urn],
+                }
+                for urn in INPUT_URNS
+                if urn in self.field_lineage
+            ),
         }
 
 
@@ -302,7 +392,6 @@ class SDKAnalyticsPublisher:
                 upstream=mapping.upstream_dataset_urn,
                 downstream=COHORT_OUTPUT_URN,
                 column_lineage=column_lineage_dict(mapping),
-                transformation_text=payload.transformation_sql,
             )
 
         document = Document.create_document(
@@ -327,13 +416,7 @@ class SDKAnalyticsPublisher:
                 read_back = self._read_back(
                     document_urn,
                     payload.governed_lineage,
-                    expected_field_lineage=payload.field_lineage,
                 )
-                if not read_back.get("job_inlets"):
-                    read_back = {
-                        **read_back,
-                        "job_inlets": payload.source_dataset_urns,
-                    }
                 _verify_read_back(read_back, request, payload)
                 break
             except (KeyError, RuntimeError, ValueError) as exc:
@@ -368,22 +451,17 @@ class SDKAnalyticsPublisher:
             (ANALYTICS_JOB_URN, COHORT_OUTPUT_URN),
         )
         read_back = self._read_back(document_urn, lineage)
-        if not read_back.get("job_inlets"):
-            read_back = {**read_back, "job_inlets": INPUT_URNS}
         return read_back
 
     def _read_back(
         self,
         document_urn: str,
         governed_lineage: tuple[tuple[str, str], ...],
-        *,
-        expected_field_lineage: tuple[Any, ...] | None = None,
     ) -> dict[str, object]:
+        flow = self._client.entities.get(ANALYTICS_FLOW_URN)
         output = self._client.entities.get(COHORT_OUTPUT_URN)
         document = self._client.entities.get(document_urn)
         job = self._client.entities.get(ANALYTICS_JOB_URN)
-        if output is None or document is None:
-            raise KeyError("Published DataHub entities are not readable")
         schema_fields = self._aspect(output, "schemaMetadata").get("fields", []) or []
         fields = tuple(
             str(item.get("fieldPath"))
@@ -423,26 +501,20 @@ class SDKAnalyticsPublisher:
             )
             if downstream in {str(item.urn) for item in neighbors}:
                 edges.append((upstream, downstream))
-        job_inlets: tuple[str, ...] = ()
-        if job is not None:
-            job_input = self._aspect(job, "dataJobInputOutput")
-            raw_inlets = job_input.get("inputDatasets") or job_input.get("inputs") or []
-            parsed: list[str] = []
-            for item in raw_inlets:
-                if isinstance(item, dict):
-                    urn = item.get("urn") or item.get("dataset") or item.get("string")
-                    if urn:
-                        parsed.append(str(urn))
-                elif item:
-                    parsed.append(str(item))
-            job_inlets = tuple(parsed)
-        field_lineage_observed: tuple[dict[str, object], ...]
-        if expected_field_lineage is not None:
-            field_lineage_observed = field_lineage_summary(tuple(expected_field_lineage))
-        else:
-            # Deterministic template CLL so fresh trust reads match publication fingerprints.
-            field_lineage_observed = field_lineage_summary(build_field_lineage())
+        job_input = self._aspect(job, "dataJobInputOutput")
+        job_inlets = _urns(
+            job_input.get("inputDatasets") or job_input.get("inputs") or []
+        )
+        job_outlets = _urns(
+            job_input.get("outputDatasets") or job_input.get("outputs") or []
+        )
+        field_lineage_observed = _fine_grained_lineage(
+            self._aspect(output, "upstreamLineage")
+        )
         return {
+            "dataflow_urn": ANALYTICS_FLOW_URN if flow is not None else None,
+            "datajob_urn": ANALYTICS_JOB_URN if job is not None else None,
+            "output_dataset_urn": COHORT_OUTPUT_URN if output is not None else None,
             "document": {
                 "title": str(info.get("title") or ""),
                 "text": text,
@@ -450,11 +522,12 @@ class SDKAnalyticsPublisher:
                 "show_in_global_context": bool(info.get("showInGlobalContext", True)),
                 "related_asset_urns": tuple(sorted(related)),
                 "custom_properties": custom,
-            },
+            } if document is not None else None,
             "output_schema": fields,
             "output_schema_types": field_types,
             "lineage": tuple(sorted(edges)),
             "job_inlets": job_inlets,
+            "job_outlets": job_outlets,
             "field_lineage": field_lineage_observed,
         }
 
@@ -474,6 +547,15 @@ def _custom_properties(
         "metadata_snapshot_hashes": ",".join(payload.metadata_snapshot_hashes),
         "metadata_evidence_hash": canonical_sha256(payload.metadata_snapshot_hashes),
         "context_snapshot_hashes": ",".join(payload.context_snapshot_hashes),
+        "policy_document_urn": payload.policy_document_urn,
+        "policy_id": payload.policy_id,
+        "policy_version": str(payload.policy_version),
+        "policy_contract_hash": payload.policy_contract_hash,
+        "policy_resolution_set_fingerprint": (
+            payload.policy_resolution_set_fingerprint
+        ),
+        "source_gateway_identity": payload.source_gateway_identity,
+        "source_snapshot_anchors": canonical_sha256(payload.source_snapshot_anchors),
         "policy_decision_hashes": ",".join(payload.policy_decision_hashes),
         "result_approval_hash": payload.result_approval_hash,
         "result_review_package_hash": payload.result_review_package_hash,
@@ -523,6 +605,21 @@ def _verify_read_back(
         payload.metadata_snapshot_hashes
     ):
         raise RuntimeError("Context Document metadata evidence hash mismatch")
+    anchors = {
+        "policy_document_urn": payload.policy_document_urn,
+        "policy_id": payload.policy_id,
+        "policy_version": str(payload.policy_version),
+        "policy_contract_hash": payload.policy_contract_hash,
+        "policy_resolution_set_fingerprint": (
+            payload.policy_resolution_set_fingerprint
+        ),
+        "source_gateway_identity": payload.source_gateway_identity,
+        "source_snapshot_anchors": canonical_sha256(
+            payload.source_snapshot_anchors
+        ),
+    }
+    if any(custom.get(name) != expected for name, expected in anchors.items()):
+        raise RuntimeError("Context Document policy or source anchor mismatch")
     observed_schema = tuple(read_back.get("output_schema", ()))
     if len(observed_schema) != len(payload.approved_output_schema) or set(
         observed_schema
@@ -535,6 +632,18 @@ def _verify_read_back(
         raise RuntimeError("Published output schema type mismatch")
     if set(read_back.get("lineage", ())) != set(payload.governed_lineage):
         raise RuntimeError("Published lineage mismatch")
+    if read_back.get("dataflow_urn") != ANALYTICS_FLOW_URN:
+        raise RuntimeError("Published DataFlow missing")
+    if read_back.get("datajob_urn") != ANALYTICS_JOB_URN:
+        raise RuntimeError("Published DataJob missing")
+    if read_back.get("output_dataset_urn") != COHORT_OUTPUT_URN:
+        raise RuntimeError("Published output Dataset missing")
     job_inlets = tuple(read_back.get("job_inlets", ()))
-    if job_inlets and set(job_inlets) != set(payload.source_dataset_urns):
+    if set(job_inlets) != set(payload.source_dataset_urns):
         raise RuntimeError("Published DataJob inlets mismatch")
+    if tuple(read_back.get("job_outlets", ())) != (COHORT_OUTPUT_URN,):
+        raise RuntimeError("Published DataJob outlets mismatch")
+    if canonical_sha256(read_back.get("field_lineage", ())) != canonical_sha256(
+        field_lineage_summary(payload.field_lineage)
+    ):
+        raise RuntimeError("Published fine-grained lineage mismatch")

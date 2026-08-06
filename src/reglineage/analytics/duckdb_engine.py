@@ -34,6 +34,7 @@ from reglineage.analytics.models import (
 )
 from reglineage.analytics.output_schema import capability_violations
 from reglineage.analytics.synthetic_data import source_snapshots
+from reglineage.analytics.source_gateway import SourceBatch
 from reglineage.analytics.tokenization import IdentityTokenizer
 from reglineage.canonical import canonical_sha256
 
@@ -75,7 +76,16 @@ SECURE_LAYOUT: tuple[_SecureRelation, ...] = (
         "profiles_secure",
         CUSTOMER_PROFILES_URN,
         "customer_profiles",
-        (_token("email"),),
+        (
+            _token("email"),
+            _SecureColumn("age", "BIGINT NOT NULL", "age", "age"),
+            _SecureColumn(
+                "analytics_permission",
+                "BOOLEAN NOT NULL",
+                "analytics_permission",
+                "analytics_permission",
+            ),
+        ),
     ),
     _SecureRelation(
         "workouts_secure",
@@ -159,7 +169,7 @@ class DuckDBAnalyticsEngine:
         *,
         plan: AnalysisPlan,
         compiled_query: CompiledQuery,
-        sources: SyntheticSources,
+        sources: SyntheticSources | SourceBatch,
         tokenization_key: bytes,
         run_id: str,
         executed_at: datetime,
@@ -171,11 +181,39 @@ class DuckDBAnalyticsEngine:
         if executed_at >= plan.expires_at:
             raise ExecutionBoundaryError("Approved plan has expired")
 
+        if isinstance(sources, SourceBatch):
+            raw_sources = sources._consume()
+            snapshots = sources.source_snapshots
+            input_row_count = sources.input_row_count
+            permission_exclusions = sources.permission_exclusion_count
+            source_gateway_identity = sources.gateway_identity
+        else:
+            raw_sources = sources
+            snapshots = source_snapshots(sources)
+            input_row_count = len(sources.customer_profiles)
+            profile_permission = {
+                str(row["email"]): bool(row["analytics_permission"])
+                for row in sources.customer_profiles
+            }
+            sensitive_permission = {
+                str(row["email"]): bool(row["sensitive_permission"])
+                for row in sources.biometric_summaries
+            }
+            permission_exclusions = len(
+                {
+                    email
+                    for email in profile_permission
+                    if not profile_permission[email]
+                    or not sensitive_permission.get(email, False)
+                }
+            )
+            source_gateway_identity = "legacy-fixture-source-boundary:v1"
+
         tokenizer = IdentityTokenizer(tokenization_key)
         connection = duckdb.connect(":memory:")
         try:
             accessed, withheld = self._register_secure_sources(
-                connection, sources, tokenizer, plan
+                connection, raw_sources, tokenizer, plan
             )
             raw_aggregates = connection.execute(compiled_query.sql).fetchall()
         finally:
@@ -185,11 +223,6 @@ class DuckDBAnalyticsEngine:
             raw_aggregates, plan.minimum_cohort_size
         )
         output_hash = canonical_sha256(outputs)
-        permission_exclusions = sum(
-            1
-            for row in sources.biometric_summaries
-            if not bool(row["sensitive_permission"])
-        )
         finding = self._generate_finding(
             outputs,
             plan=plan,
@@ -203,7 +236,6 @@ class DuckDBAnalyticsEngine:
                 plan.secure_compute_only_inputs
             ))
         )
-        snapshots = source_snapshots(sources)
         attestation = with_execution_hash(
             RuntimeAttestation,
             run_id=run_id,
@@ -215,6 +247,7 @@ class DuckDBAnalyticsEngine:
             source_snapshots=snapshots,
             execution_engine="duckdb",
             execution_engine_version=duckdb.__version__,
+            source_gateway_identity=source_gateway_identity,
             executed_at=executed_at,
             fields_accessed=compiled_query.accessed_fields,
             joins_executed=compiled_query.executed_join_ids,
@@ -229,7 +262,7 @@ class DuckDBAnalyticsEngine:
             ),
             released_output_schema=compiled_query.output_schema,
             output_hash=output_hash,
-            input_row_count=len(sources.customer_profiles),
+            input_row_count=input_row_count,
             permission_exclusion_count=permission_exclusions,
             emitted_cohort_count=sum(not output.suppressed for output in outputs),
             suppressed_group_count=suppressed_count,
@@ -390,8 +423,8 @@ class DuckDBAnalyticsEngine:
             metric_name="week_2_abandonment_rate_comparison",
             metric_value=evidence,
             recommendation=(
-                "Test an adaptive plan-difficulty check during the first week "
-                "for product cohorts showing low workout completion."
+                "Test an adaptive plan-difficulty check during week one to reduce "
+                "week-two abandonment in the approved cohorts."
             ),
             limitations=(
                 "Synthetic aggregate data; association does not establish causation.",

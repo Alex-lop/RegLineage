@@ -27,6 +27,11 @@ from reglineage.analytics.execution_models import (
     SourceSnapshot,
 )
 from reglineage.analytics.policy import PolicyGateResult, evaluate_policy
+from reglineage.analytics.policy import PolicyRejection
+from reglineage.analytics.policy_contract import (
+    ApplicablePolicyEvidence,
+    PolicyResolutionResult,
+)
 from reglineage.analytics.store import AnalyticsStore
 from reglineage.analytics.validation import validate_manifest
 from reglineage.datahub.analytics_gateway import AnalyticsMetadataGateway
@@ -73,20 +78,31 @@ class AnalyticsWorkflowService:
         requested_fields: tuple[RequestedField, ...],
         requested_joins: tuple[RequestedJoin, ...],
         metadata: AnalyticsMetadataGateway,
+        policy_resolution: PolicyResolutionResult,
         now: datetime | None = None,
-        context_snapshot_hashes: tuple[str, ...] = (),
     ) -> tuple[AnalyticsRun, PolicyGateResult]:
         clock = now or datetime.now(timezone.utc)
         self.store.save_permission_state(run.analysis_id, permission_state)
-        result = evaluate_policy(
-            purpose=purpose,
-            permission_state=permission_state,
-            requested_fields=requested_fields,
-            requested_joins=requested_joins,
-            metadata=metadata,
-            evaluated_at=clock,
-            context_snapshot_hashes=context_snapshot_hashes,
-        )
+        if policy_resolution.evidence is None:
+            result = PolicyGateResult(
+                None,
+                (),
+                (),
+                tuple(
+                    PolicyRejection(item.code, item.subject, item.detail)
+                    for item in policy_resolution.failures
+                ),
+            )
+        else:
+            result = evaluate_policy(
+                purpose=purpose,
+                permission_state=permission_state,
+                requested_fields=requested_fields,
+                requested_joins=requested_joins,
+                metadata=metadata,
+                policy_evidence=policy_resolution.evidence,
+                evaluated_at=clock,
+            )
         if result.plan is None:
             rejected = transition_run(run, AnalyticsState.PLAN_REJECTED, now=clock)
             self.store.save_run(rejected)
@@ -132,6 +148,7 @@ class AnalyticsWorkflowService:
         *,
         reviewer_id: str,
         rationale: str,
+        current_policy_evidence: ApplicablePolicyEvidence,
         now: datetime | None = None,
     ) -> tuple[AnalyticsRun, AnalyticsApproval]:
         clock = now or datetime.now(timezone.utc)
@@ -140,6 +157,7 @@ class AnalyticsWorkflowService:
             plan=plan,
             reviewer_id=reviewer_id,
             rationale=rationale,
+            current_policy_evidence=current_policy_evidence,
             approved_at=clock,
         )
         approved = transition_run(
@@ -168,6 +186,7 @@ class AnalyticsWorkflowService:
         purpose: PurposeContract,
         permission_state: UserPermissionState,
         current_metadata_hashes: tuple[str, ...],
+        current_policy_evidence: ApplicablePolicyEvidence,
         now: datetime | None = None,
     ) -> AnalyticsRun:
         clock = now or datetime.now(timezone.utc)
@@ -177,6 +196,7 @@ class AnalyticsWorkflowService:
             purpose=purpose,
             permission_state=permission_state,
             current_metadata_hashes=current_metadata_hashes,
+            current_policy_evidence=current_policy_evidence,
         )
         target = (
             AnalyticsState.READY_FOR_EXECUTION
@@ -271,6 +291,7 @@ class AnalyticsWorkflowService:
         manifest: AnalysisManifest,
         reviewer_id: str,
         rationale: str,
+        current_policy_evidence: ApplicablePolicyEvidence,
         now: datetime | None = None,
         attestation: RuntimeAttestation | None = None,
         compiled_query: CompiledQuery | None = None,
@@ -283,6 +304,7 @@ class AnalyticsWorkflowService:
             manifest=manifest,
             reviewer_id=reviewer_id,
             rationale=rationale,
+            current_policy_evidence=current_policy_evidence,
             approved_at=clock,
             attestation=attestation,
             compiled_query=compiled_query,

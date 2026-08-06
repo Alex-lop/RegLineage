@@ -33,7 +33,8 @@ def manifest_from_execution(
         transformations_applied=attestation.transformations_applied,
         query_hash=attestation.compiled_query_hash,
         runtime_identifier=(
-            f"{attestation.execution_engine}:{attestation.execution_engine_version}"
+            f"{attestation.execution_engine}:{attestation.execution_engine_version}:"
+            f"{attestation.source_gateway_identity}"
         ),
         metadata_snapshot_hashes=attestation.metadata_snapshot_hashes,
         aggregate_outputs=result.aggregate_outputs,
@@ -58,7 +59,7 @@ def manifest_from_execution(
         aggregate_output_schema=attestation.released_output_schema,
         aggregate_output_hash=attestation.output_hash,
         permission_filter_summary=(
-            "biometric rows lacking sensitive permission were excluded",
+            "adult, analytics, and sensitive permissions were enforced before aggregation",
             f"excluded_row_count={attestation.permission_exclusion_count}",
         ),
         expected_dataflow_urn=attestation.expected_dataflow_urn,

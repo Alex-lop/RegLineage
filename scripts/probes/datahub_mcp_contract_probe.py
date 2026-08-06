@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import selectors
@@ -197,6 +198,179 @@ def _field_names(value: object) -> set[str]:
         str(item.get("fieldPath") or item.get("name"))
         for item in _fields(value)
         if item.get("fieldPath") or item.get("name")
+    }
+
+
+def _field_types(value: object) -> set[tuple[str, str]]:
+    return {
+        (
+            str(item.get("fieldPath") or item.get("name")),
+            str(item.get("nativeDataType") or item.get("native_type") or ""),
+        )
+        for item in _fields(value)
+        if item.get("fieldPath") or item.get("name")
+    }
+
+
+def run_receipt(bundle: dict[str, object]) -> dict[str, object]:
+    """Independently verify a RegLineage receipt using only allowlisted MCP reads."""
+
+    server = os.getenv("DATAHUB_GMS_URL", "").rstrip("/")
+    token = os.getenv("DATAHUB_GMS_TOKEN", "")
+    if urlparse(server).scheme not in {"http", "https"} or not token:
+        return {
+            "status": "SKIPPED",
+            "reason": "DataHub MCP URL/token prerequisites are not configured",
+            "verification_claim": False,
+        }
+    checks: list[dict[str, object]] = []
+
+    def check(name: str, condition: bool, evidence: str) -> None:
+        checks.append(
+            {
+                "name": name,
+                "status": "PASS" if condition else "FAIL",
+                "evidence": evidence,
+            }
+        )
+
+    document_urn = str(bundle.get("context_document_urn") or "")
+    output_urn = str(bundle.get("output_dataset_urn") or "")
+    edges = tuple(tuple(item) for item in bundle.get("expected_lineage_edges", ()))
+    entity_urns = tuple(sorted({document_urn, output_urn, *(urn for edge in edges for urn in edge)}))
+    mcp: MCPClient | None = None
+    try:
+        mcp = MCPClient(server, token)
+        tools = mcp.list_tools()
+        check(
+            "read_only_tools",
+            ALLOWED_TOOLS <= tools and not (FORBIDDEN_TOOLS & tools),
+            "required reads present; mutation tools absent",
+        )
+        entities = mcp.call("get_entities", {"urns": list(entity_urns)})
+        observed_urns = _urns(entities)
+        check(
+            "entities_readable",
+            set(entity_urns) <= observed_urns,
+            f"{len(set(entity_urns) & observed_urns)}/{len(entity_urns)} entities",
+        )
+        documents = mcp.call(
+            "search_documents",
+            {"query": "week two abandonment governed analysis", "num_results": 20},
+        )
+        check(
+            "context_document_search",
+            document_urn in _urns(documents),
+            "exact governed Context Document returned",
+        )
+
+        schema = mcp.call(
+            "list_schema_fields", {"urn": output_urn, "limit": 100, "offset": 0}
+        )
+        expected_schema = tuple(str(item) for item in bundle.get("expected_schema", ()))
+        expected_types = {
+            (str(name), str(kind))
+            for name, kind in bundle.get("expected_schema_types", ())
+        }
+        check(
+            "aggregate_schema_exact",
+            _field_names(schema) == set(expected_schema),
+            f"{len(_field_names(schema))} exact output fields",
+        )
+        check(
+            "aggregate_schema_types_exact",
+            _field_types(schema) == expected_types,
+            f"{len(_field_types(schema))} exact field types",
+        )
+        check(
+            "no_raw_output_fields",
+            not {"email", "identity_token", "resting_heart_rate"}.intersection(
+                _field_names(schema)
+            ),
+            "no raw identifier, linkage token, or biometric column",
+        )
+
+        for index, (upstream, downstream) in enumerate(edges):
+            lineage = mcp.call(
+                "get_lineage",
+                {
+                    "urn": upstream,
+                    "upstream": False,
+                    "max_hops": 1,
+                    "max_results": 30,
+                },
+            )
+            check(
+                f"process_lineage_{index}",
+                downstream in _urns(lineage),
+                f"{upstream} → {downstream}",
+            )
+
+        expected_field_lineage = tuple(bundle.get("expected_field_lineage", ()))
+        for index, mapping in enumerate(expected_field_lineage):
+            if not isinstance(mapping, dict):
+                check(f"field_lineage_{index}", False, "malformed expected mapping")
+                continue
+            upstream = str(mapping.get("upstream_dataset_urn") or "")
+            lineage = mcp.call(
+                "get_lineage",
+                {
+                    "urn": upstream,
+                    "upstream": False,
+                    "max_hops": 1,
+                    "max_results": 30,
+                },
+            )
+            serialized_lineage = json.dumps(lineage, sort_keys=True)
+            column_names = {
+                str(name)
+                for name in (mapping.get("column_lineage") or {}).keys()
+            }
+            check(
+                f"field_lineage_{index}",
+                output_urn in _urns(lineage)
+                and column_names
+                and all(name in serialized_lineage for name in column_names),
+                f"dataset-to-dataset CLL from {upstream}",
+            )
+
+        serialized_entities = json.dumps(entities, sort_keys=True)
+        anchors = {
+            str(value)
+            for value in (bundle.get("integrity_anchors") or {}).values()
+        }
+        anchors.update(str(value) for value in bundle.get("context_snapshot_hashes", ()))
+        check(
+            "integrity_anchors",
+            bool(anchors) and all(value in serialized_entities for value in anchors),
+            f"{sum(value in serialized_entities for value in anchors)}/{len(anchors)} anchors",
+        )
+        leakage = [
+            value
+            for value in (*LEAKAGE_SENTINELS, token)
+            if value.lower() in json.dumps(mcp.raw_results, sort_keys=True).lower()
+        ]
+        check("no_leakage", not leakage, "no credential or raw sentinel observed")
+    except Exception as exc:
+        message = str(exc).replace(token, "<REDACTED>")
+        return {
+            "status": "FAILED",
+            "verification_claim": False,
+            "error": f"{type(exc).__name__}: {message}",
+            "checks": checks,
+        }
+    finally:
+        if mcp is not None:
+            mcp.close()
+
+    passed = all(item["status"] == "PASS" for item in checks)
+    return {
+        "status": "INDEPENDENT_MCP_VERIFIED" if passed else "FAILED",
+        "verification_claim": passed,
+        "allowed_tools": sorted(ALLOWED_TOOLS),
+        "checks_passed": sum(item["status"] == "PASS" for item in checks),
+        "checks_total": len(checks),
+        "checks": checks,
     }
 
 
@@ -521,7 +695,18 @@ def run() -> dict[str, object]:
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--receipt-bundle",
+        type=Path,
+        help="verify a RegLineage MCP handoff JSON instead of the healthcare contract",
+    )
+    args = parser.parse_args(argv)
+    if args.receipt_bundle:
+        report = run_receipt(json.loads(args.receipt_bundle.read_text(encoding="utf-8")))
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0 if report["status"] in {"INDEPENDENT_MCP_VERIFIED", "SKIPPED"} else 1
     token = os.getenv("DATAHUB_GMS_TOKEN", "")
     try:
         report = run()

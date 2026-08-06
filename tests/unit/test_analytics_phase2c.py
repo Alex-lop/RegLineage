@@ -11,10 +11,15 @@ from pathlib import Path
 from reglineage.analytics.duckdb_engine import DuckDBAnalyticsEngine
 from reglineage.analytics.execution_service import GovernedExecutionService
 from reglineage.analytics.fixtures import (
+    ANALYTICS_FLOW_URN,
+    ANALYTICS_JOB_URN,
+    COHORT_OUTPUT_URN,
     FIXTURE_TIME,
+    INPUT_URNS,
     build_metadata_gateway,
     build_passports,
     build_permission_state,
+    build_policy_resolution,
     build_purpose_contract,
     build_requested_fields,
     build_requested_joins,
@@ -26,6 +31,7 @@ from reglineage.analytics.models import (
     ProcessingMode,
     with_canonical_hash,
 )
+from reglineage.analytics.output_schema import build_field_lineage, field_lineage_summary
 from reglineage.analytics.publication import (
     AnalyticsPublicationError,
     AnalyticsPublicationPayload,
@@ -343,6 +349,7 @@ class Phase2CPublicationTest(unittest.TestCase):
         self.purpose = build_purpose_contract()
         self.permission = build_permission_state()
         self.sources = build_synthetic_sources()
+        self.policy_resolution = build_policy_resolution()
         run = self.workflow.create(self.purpose, now=FIXTURE_TIME)
         run, gate = self.workflow.evaluate(
             run,
@@ -351,6 +358,7 @@ class Phase2CPublicationTest(unittest.TestCase):
             requested_fields=build_requested_fields(),
             requested_joins=build_requested_joins(),
             metadata=build_metadata_gateway(),
+            policy_resolution=self.policy_resolution,
             now=FIXTURE_TIME,
         )
         self.plan = gate.plan
@@ -359,6 +367,7 @@ class Phase2CPublicationTest(unittest.TestCase):
             self.plan,
             reviewer_id=REVIEWER,
             rationale="Controlled Phase 2C execution.",
+            current_policy_evidence=self.plan.policy_evidence,
             now=FIXTURE_TIME,
         )
         run, self.manifest, result, self.package = GovernedExecutionService(
@@ -369,6 +378,7 @@ class Phase2CPublicationTest(unittest.TestCase):
             purpose=self.purpose,
             permission_state=self.permission,
             current_metadata_hashes=self.plan.metadata_snapshot_hashes,
+            current_policy_evidence=self.plan.policy_evidence,
             plan_approval=self.plan_approval,
             sources=self.sources,
             tokenization_key=TEST_KEY,
@@ -384,6 +394,7 @@ class Phase2CPublicationTest(unittest.TestCase):
             manifest=self.manifest,
             reviewer_id=REVIEWER,
             rationale="Approved safe aggregate result.",
+            current_policy_evidence=self.plan.policy_evidence,
             attestation=self.attestation,
             compiled_query=self.compiled,
             current_source_snapshots=self.attestation.source_snapshots,
@@ -405,6 +416,7 @@ class Phase2CPublicationTest(unittest.TestCase):
             "result_approval": self.result_approval,
             "permission_state": self.permission,
             "current_metadata_hashes": self.plan.metadata_snapshot_hashes,
+            "current_policy_evidence": self.plan.policy_evidence,
             "requested_by": REVIEWER,
             "idempotency_key": "phase2c-unit-1",
             "now": FIXTURE_TIME + timedelta(hours=3),
@@ -457,6 +469,7 @@ class Phase2CPublicationTest(unittest.TestCase):
                 result_approval=self.result_approval,
                 permission_state=self.permission,
                 current_metadata_hashes=self.plan.metadata_snapshot_hashes,
+                current_policy_evidence=self.plan.policy_evidence,
                 requested_by=REVIEWER,
                 idempotency_key="unapproved",
                 now=FIXTURE_TIME + timedelta(hours=3),
@@ -506,6 +519,7 @@ class Phase2CPublicationTest(unittest.TestCase):
             result_approval=self.result_approval,
             permission_state=self.permission,
             current_metadata_hashes=self.plan.metadata_snapshot_hashes,
+            current_policy_evidence=self.plan.policy_evidence,
             current_source_snapshots=self.attestation.source_snapshots,
             now=FIXTURE_TIME + timedelta(hours=3),
         )
@@ -570,6 +584,53 @@ class Phase2CPublicationTest(unittest.TestCase):
         self.assertNotIn(RAW_EMAIL_SENTINEL, surfaces)
         self.assertNotIn(str(RAW_BIOMETRIC_SENTINEL), surfaces)
         self.assertNotIn("identity_token", surfaces)
+
+    def test_payload_exposes_source_inlets_and_field_lineage(self):
+        payload = build_approved_publication_payload(
+            run=self.approved_run,
+            purpose=self.purpose,
+            plan=self.plan,
+            manifest=self.manifest,
+            attestation=self.attestation,
+            compiled_query=self.compiled,
+            review_package=self.package,
+            result_approval=self.result_approval,
+            permission_state=self.permission,
+            current_metadata_hashes=self.plan.metadata_snapshot_hashes,
+            current_policy_evidence=self.plan.policy_evidence,
+            current_source_snapshots=self.attestation.source_snapshots,
+            now=FIXTURE_TIME + timedelta(hours=3),
+        )
+        self.assertEqual(payload.source_dataset_urns, tuple(sorted(INPUT_URNS)))
+        self.assertEqual(
+            payload.related_asset_urns,
+            (
+                *tuple(sorted(INPUT_URNS)),
+                ANALYTICS_FLOW_URN,
+                ANALYTICS_JOB_URN,
+                COHORT_OUTPUT_URN,
+            ),
+        )
+        self.assertEqual(len(payload.governed_lineage), 5)
+        self.assertEqual(len(payload.field_lineage), 4)
+        self.assertIn("linkage_key", payload.transformation_sql)
+        self.assertNotIn("identity_token", payload.transformation_sql)
+
+    def test_publisher_records_explicit_job_inlets_and_field_lineage(self):
+        publisher = InMemoryAnalyticsPublisher()
+        _, receipt = self.publish(publisher)
+        job = publisher.entities[ANALYTICS_JOB_URN]
+        self.assertEqual(set(job["inlets"]), set(INPUT_URNS))
+        self.assertEqual(job["outlets"], (COHORT_OUTPUT_URN,))
+        self.assertEqual(len(publisher.field_lineage), 4)
+        output = publisher.entities[COHORT_OUTPUT_URN]
+        self.assertEqual(output["output_class"], "AGGREGATE_ONLY")
+        self.assertTrue(output["schema_descriptions"])
+        graph = publisher.read_published_graph(receipt.document_urn)
+        self.assertEqual(set(graph["job_inlets"]), set(INPUT_URNS))
+        self.assertEqual(
+            graph["field_lineage"], field_lineage_summary(build_field_lineage())
+        )
 
 
 if __name__ == "__main__":

@@ -27,9 +27,9 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; background: var(--background); color: var(--text); }
 body { min-width: 320px; font: 400 16px/1.5 "DM Sans", system-ui, sans-serif; }
-button, input, textarea { font: inherit; }
+button { font: inherit; }
 button, a { -webkit-tap-highlight-color: transparent; }
-button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible, summary:focus-visible {
+button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 4px;
 }
@@ -165,20 +165,6 @@ h1 {
   font-size: clamp(16px, 1.35vw, 18px);
   text-wrap: balance;
 }
-.question {
-  display: block;
-  width: min(820px, 100%);
-  min-height: 78px;
-  margin: 28px auto 0;
-  padding: 15px 18px;
-  resize: none;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  color: var(--text);
-  background: var(--surface);
-  box-shadow: 0 14px 40px rgba(17,17,17,.05);
-  line-height: 1.45;
-}
 .facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -219,20 +205,28 @@ h1 {
   text-align: left;
 }
 .control-card strong { font: 600 22px/1.2 "Space Grotesk", sans-serif; }
+.control-card p { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
 .control-card[data-tone="verified"] strong { color: var(--green); }
 .control-card[data-tone="pending"] strong { color: var(--amber); }
 .control-card[data-tone="invalid"] strong { color: var(--red); }
-.secondary-action {
-  margin-top: 24px;
-  border: 0;
-  padding: 4px;
-  color: var(--muted);
-  background: transparent;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 4px;
+.insight-brief h1 { font-size: clamp(38px, 4.3vw, 56px); }
+.insight-brief .lede { max-width: 980px; }
+.brief-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 28px;
+  text-align: left;
 }
-.secondary-action:hover { color: var(--blue); }
+.brief-grid article {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.brief-grid span { display: block; margin-bottom: 7px; color: var(--muted); font-size: 13px; }
+.brief-grid strong { font: 600 17px/1.25 "Space Grotesk", sans-serif; }
+.brief-grid p { margin: 9px 0 0; color: var(--muted); font-size: 14px; }
 .scene-links {
   display: flex;
   justify-content: center;
@@ -244,7 +238,6 @@ h1 {
   font-weight: 650;
   text-underline-offset: 4px;
 }
-.verified-word { color: var(--green); font-size: clamp(64px, 9vw, 112px); letter-spacing: -.075em; }
 .fail-closed h1 { color: var(--red); }
 
 .action-dock {
@@ -392,16 +385,15 @@ dialog::backdrop { background: rgba(17,17,17,.18); backdrop-filter: blur(4px); }
 .sheet form { position: relative; padding: 38px; }
 .sheet .close { position: absolute; top: 16px; right: 16px; }
 .sheet p:not(.kicker) { color: var(--muted); }
-.sheet label { display: grid; gap: 7px; margin: 18px 0; color: var(--muted); font-size: 14px; }
-.sheet input, .sheet textarea {
-  width: 100%;
+.sheet .review-summary {
+  padding: 14px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 11px 12px;
   color: var(--text);
   background: white;
+  font-weight: 600;
 }
-.sheet textarea { resize: vertical; }
+.sheet .identity-note { font-size: 14px; }
 .sheet .primary { width: 100%; margin-top: 8px; }
 .toast {
   position: fixed;
@@ -419,18 +411,6 @@ dialog::backdrop { background: rgba(17,17,17,.18); backdrop-filter: blur(4px); }
   transition: .2s ease;
 }
 .toast.show { opacity: 1; transform: none; }
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0,0,0,0);
-  white-space: nowrap;
-  border: 0;
-}
-
 @keyframes scene-in { from { opacity: 0; transform: translateY(10px); } }
 @keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
 
@@ -448,8 +428,7 @@ body.presenter .stage { scrollbar-width: thin; }
   .scene-tabs { justify-content: flex-start; gap: 32px; padding: 10px 24px 18px; }
   .stage { display: block; overflow: visible; padding: 40px 20px 52px; }
   h1 { font-size: clamp(44px, 13vw, 60px); }
-  .question { min-height: 118px; }
-  .facts, .controls-grid { grid-template-columns: 1fr; }
+  .facts, .controls-grid, .brief-grid { grid-template-columns: 1fr; }
   .facts { gap: 18px; }
   .facts > div { border-left: 0; border-top: 1px solid var(--line); padding: 16px 8px 0; }
   .facts > div:first-child { border-top: 0; }

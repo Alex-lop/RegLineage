@@ -1,30 +1,25 @@
 # Purpose-bound evidence contract
 
-## Approved context snapshot
+## Authoritative policy
 
-Capture the Context Document URN, context kind, approval status, jurisdiction, related asset URNs, effective and expiration timestamps, content hash, optional source hash, and a canonical snapshot hash. Pass metadata to the model; keep full policy prose outside the model boundary unless the user explicitly needs a cited summary.
+Store the Data Use Policy as canonical JSON in a DataHub Context Document body. Validate its schema version, policy ID and positive version, status, timezone-aware effective/expiry window, jurisdiction, authorized purposes, exact covered Dataset URNs, allowed/prohibited fields and dimensions, allowed output classes, minimum cohort, distinct plan/result reviewer roles with DataHub principal URNs, referenced regulatory snapshot hashes, and canonical contract hash.
 
-Recommended kinds:
+Resolve every relevant Context Document, not only the selected one. Exactly one fully applicable active policy may authorize. Bind the immutable evidence to policy URN/ID/version/hash, its Document snapshot, the full relevant-set fingerprint, and every regulatory snapshot. A legacy plan without this evidence is unreadable and requires a new analysis.
 
-- `DATA_USE_POLICY`: may authorize a specific data purpose when approved and applicable.
-- `REGULATORY_IMPACT`: informs controls and interpretation but is not authorization.
-- `GOVERNED_ANALYSIS`: published aggregate result and integrity anchor.
+Regulatory dispositions are restrictive: `NO_ADDITIONAL_RESTRICTION`, `REVIEW_REQUIRED`, or `POLICY_REPLACEMENT_REQUIRED`. They may block or invalidate but never grant authorization.
 
-## Analysis plan
+## Analysis plan and source boundary
 
-The plan hash should cover purpose, population, jurisdiction, permission snapshot, metadata snapshot hashes, approved-context snapshot hashes, field and join decisions, transformations, output schema, cohort threshold, required reviewers, and expiration.
+Hash purpose, permissions, policy evidence, resolution-set fingerprint, metadata snapshots, field/join decisions, transformations, output contract, cohort threshold, reviewers, and expiration. Data passports may tighten policy grants only.
 
-Re-read current metadata and approved context immediately before execution and publication. Any hash mismatch, expiry, missing entity, or approval-status change invalidates prior approval.
+Before approval, execution, result approval, publication, and receipt construction, re-resolve policy and re-read metadata. Invalidate before source access on any drift.
 
-## Trust receipt
+When source evidence exists, record only gateway identity, keyed-HMAC table fingerprints, row counts, the unique permission-exclusion count, and aggregate suppression count. Never include the path, source rows, identifier values, permission rows, biometric values, or the HMAC key.
 
-Issue a trust receipt from a fresh graph read after publication. Verify:
+## Verified DataHub Execution Receipt
 
-1. the output schema exactly matches the approved schema and contains no sensitive raw field;
-2. all expected source-to-job and job-to-output lineage edges exist, with no substituted target;
-3. the published Context Document is readable, globally discoverable when required, and related to the approved assets;
-4. its plan, manifest, runtime attestation, review, payload, and publication request anchors match stored approved artifacts;
-5. its approved-context snapshot hashes match the plan;
-6. aggregate suppression and permission-exclusion evidence is present when the execution engine provides it.
+Freshly observe the actual DataFlow, DataJob, output Dataset, governed Context Document, exact Job inlets/outlet, output schema names and types, dataset lineage, and `fineGrainedLineages`. Missing evidence has no expected-value fallback.
 
-The receipt should include a status, exact failures, observed evidence, fresh read-back fingerprint, verification timestamp, and its own canonical hash. A failed receipt must remain visible and must not be phrased as successful publication.
+Bind policy, metadata, source, plan, manifest, runtime attestation, result approval, payload, request, and Context Document hashes. Include exact failures, observed evidence, read-back fingerprint, verification timestamp, permission-exclusion and suppression counts, `proves`, and `does_not_prove`.
+
+Use `VERIFIED` only for the application verifier's complete fresh readback. Use `INDEPENDENT_MCP_VERIFIED` only for a complete read-only MCP verification. Use `FAILED` for any mismatch and `SKIPPED` when MCP prerequisites are absent. A failed receipt remains visible.

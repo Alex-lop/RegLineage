@@ -1,0 +1,74 @@
+{
+  "does_not_claim": "live DataHub verification",
+  "evidence_scope": "LOCAL_DETERMINISTIC",
+  "publication": {
+    "datahub_links": {
+      "context_document": "http://localhost:9002/document/urn%3Ali%3Adocument%3Areglineage_probe_week_2_abandonment_d0a702fcd310072e",
+      "flow": "http://localhost:9002/dataFlow/urn%3Ali%3AdataFlow%3A%28duckdb%2Creglineage_probe_fitness_retention%2CPROD%29",
+      "job": "http://localhost:9002/dataJob/urn%3Ali%3AdataJob%3A%28urn%3Ali%3AdataFlow%3A%28duckdb%2Creglineage_probe_fitness_retention%2CPROD%29%2Creglineage_probe_week_2_abandonment_analysis%29",
+      "output_dataset": "http://localhost:9002/dataset/urn%3Ali%3Adataset%3A%28urn%3Ali%3AdataPlatform%3Aduckdb%2Creglineage_probe_week_2_abandonment_cohorts%2CPROD%29"
+    },
+    "receipt": {
+      "created_urns": [
+        "urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD)",
+        "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)",
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_week_2_abandonment_cohorts,PROD)",
+        "urn:li:document:reglineage_probe_week_2_abandonment_d0a702fcd310072e"
+      ],
+      "document_content_hash": "89af3a429787cda02648209b6aeea4a79c465e6e07d62580b18ff7cc62e8c1bd",
+      "document_urn": "urn:li:document:reglineage_probe_week_2_abandonment_d0a702fcd310072e",
+      "published_at": "2026-07-01T12:00:00Z",
+      "read_back_fingerprint": "994484a766a9ee156eecb07c965d7f91cf33ac637412d266ccc6ecdcdd2a9bbd",
+      "receipt_hash": "10bfe4ab0f8a918218f8ed3404486ba8187dcf2267209db9881e142c9c6f9b52",
+      "receipt_id": "analytics-receipt:000000000050",
+      "request_hash": "1be8864ea9857322a0825a76dadb7829025a9f0aee6afeb252b8ce4a478bc6e4",
+      "updated_urns": [],
+      "verified_lineage_edges": [
+        [
+          "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)",
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_week_2_abandonment_cohorts,PROD)"
+        ],
+        [
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)",
+          "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)"
+        ],
+        [
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)",
+          "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)"
+        ],
+        [
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)",
+          "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)"
+        ],
+        [
+          "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)",
+          "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)"
+        ]
+      ],
+      "was_duplicate": false
+    },
+    "request": {
+      "analysis_id": "analytics:fitness-retention-00000000002a0000",
+      "analysis_version": 1,
+      "idempotency_key": "phase3a-deterministic-judge-story-v2",
+      "manifest_hash": "d0a702fcd310072e81a38c14e6c4f88650f8670e48e50aaeb5d2e6507ea1bbd3",
+      "payload_hash": "651ae9650f730174d53a7db55e4760496512efbd4b1abf4b259981ee6889d101",
+      "request_hash": "1be8864ea9857322a0825a76dadb7829025a9f0aee6afeb252b8ce4a478bc6e4",
+      "request_id": "analytics-publication:analytics:fitness-retention-00000000002a0000:phase3a-deterministic-judge-story-v2",
+      "requested_at": "2026-07-01T12:00:00Z",
+      "requested_by": "urn:li:corpuser:reglineage_probe_privacy_owner",
+      "result_approval_hash": "0dffb76c3b886f833b5c6b57595dbbc412a760d06bb5b0fd4d3c2aad771a004a",
+      "target_urns": [
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)",
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)",
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)",
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)",
+        "urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD)",
+        "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)",
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_week_2_abandonment_cohorts,PROD)",
+        "urn:li:document:reglineage_probe_week_2_abandonment_d0a702fcd310072e"
+      ]
+    }
+  },
+  "verification_basis": "temporary external DuckDB plus in-memory DataHub adapter"
+}

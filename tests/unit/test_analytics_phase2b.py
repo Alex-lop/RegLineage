@@ -21,6 +21,7 @@ from reglineage.analytics.fixtures import (
     FIXTURE_TIME,
     build_metadata_gateway,
     build_permission_state,
+    build_policy_resolution,
     build_purpose_contract,
     build_requested_fields,
     build_requested_joins,
@@ -72,6 +73,7 @@ class Phase2BTestCase(unittest.TestCase):
         self.permission = build_permission_state()
         self.sources = build_synthetic_sources()
         self.run = self.workflow.create(self.purpose, now=FIXTURE_TIME)
+        self.policy_resolution = build_policy_resolution()
         self.run, gate = self.workflow.evaluate(
             self.run,
             purpose=self.purpose,
@@ -79,6 +81,7 @@ class Phase2BTestCase(unittest.TestCase):
             requested_fields=build_requested_fields(),
             requested_joins=build_requested_joins(),
             metadata=build_metadata_gateway(),
+            policy_resolution=self.policy_resolution,
             now=FIXTURE_TIME,
         )
         self.plan = gate.plan
@@ -87,6 +90,7 @@ class Phase2BTestCase(unittest.TestCase):
             self.plan,
             reviewer_id=REVIEWER,
             rationale="Phase 2B deterministic test approval.",
+            current_policy_evidence=self.plan.policy_evidence,
             now=FIXTURE_TIME,
         )
 
@@ -101,6 +105,7 @@ class Phase2BTestCase(unittest.TestCase):
             purpose=self.purpose,
             permission_state=self.permission,
             current_metadata_hashes=self.plan.metadata_snapshot_hashes,
+            current_policy_evidence=self.plan.policy_evidence,
             plan_approval=self.plan_approval,
             sources=self.sources,
             tokenization_key=TEST_KEY,
@@ -128,6 +133,7 @@ class GovernedDuckDBExecutionTest(Phase2BTestCase):
                 purpose=self.purpose,
                 permission_state=self.permission,
                 current_metadata_hashes=self.plan.metadata_snapshot_hashes,
+                current_policy_evidence=self.plan.policy_evidence,
                 plan_approval=None,
                 sources=self.sources,
                 tokenization_key=TEST_KEY,
@@ -146,6 +152,7 @@ class GovernedDuckDBExecutionTest(Phase2BTestCase):
                 purpose=self.purpose,
                 permission_state=self.permission,
                 current_metadata_hashes=(*self.plan.metadata_snapshot_hashes, "f" * 64),
+                current_policy_evidence=self.plan.policy_evidence,
                 plan_approval=self.plan_approval,
                 sources=self.sources,
                 tokenization_key=TEST_KEY,
@@ -164,6 +171,7 @@ class GovernedDuckDBExecutionTest(Phase2BTestCase):
                 purpose=self.purpose,
                 permission_state=build_permission_state(biometric_allowed=False),
                 current_metadata_hashes=self.plan.metadata_snapshot_hashes,
+                current_policy_evidence=self.plan.policy_evidence,
                 plan_approval=self.plan_approval,
                 sources=self.sources,
                 tokenization_key=TEST_KEY,
@@ -183,7 +191,7 @@ class GovernedDuckDBExecutionTest(Phase2BTestCase):
 
     def test_per_row_permission_filter_is_attested(self):
         _, _, result, _ = self.execute()
-        self.assertEqual(result.attestation.permission_exclusion_count, 1)
+        self.assertEqual(result.attestation.permission_exclusion_count, 2)
         self.assertNotIn("synthetic.user.024", canonical_json(result))
 
     def test_source_snapshot_drift_is_detected(self):
@@ -198,6 +206,7 @@ class GovernedDuckDBExecutionTest(Phase2BTestCase):
                 purpose=self.purpose,
                 permission_state=self.permission,
                 current_metadata_hashes=self.plan.metadata_snapshot_hashes,
+                current_policy_evidence=self.plan.policy_evidence,
                 plan_approval=self.plan_approval,
                 sources=changed,
                 tokenization_key=TEST_KEY,
@@ -387,7 +396,7 @@ class SuppressionFindingAndManifestTest(Phase2BTestCase):
     def test_deterministic_finding_uses_observed_rates(self):
         _, manifest, _, _ = self.execute()
         finding = manifest.findings[0]
-        self.assertIn("75.0%", finding.metric_value)
+        self.assertIn("78.3%", finding.metric_value)
         self.assertIn("20.0%", finding.metric_value)
         self.assertIn("adaptive plan-difficulty", finding.recommendation)
         self.assertIn("medical diagnosis", finding.prohibited_interpretations)
@@ -402,6 +411,7 @@ class SuppressionFindingAndManifestTest(Phase2BTestCase):
             manifest=manifest,
             reviewer_id=REVIEWER,
             rationale="Observed aggregate result reviewed.",
+            current_policy_evidence=self.plan.policy_evidence,
             now=FIXTURE_TIME + timedelta(hours=2),
             attestation=result.attestation,
             compiled_query=result.compiled_query,
@@ -413,7 +423,11 @@ class SuppressionFindingAndManifestTest(Phase2BTestCase):
             manifest.findings[0], recommendation="Edited after approval"
         )
         edited = _rehash_manifest(manifest, findings=(edited_finding,))
-        self.assertFalse(result_approval_is_current(approval, edited))
+        self.assertFalse(
+            result_approval_is_current(
+                approval, edited, self.plan, self.plan.policy_evidence
+            )
+        )
 
     def test_runtime_result_cannot_be_approved_without_execution_evidence(self):
         run, manifest, _, _ = self.execute()
@@ -424,6 +438,7 @@ class SuppressionFindingAndManifestTest(Phase2BTestCase):
                 manifest=manifest,
                 reviewer_id=REVIEWER,
                 rationale="Evidence intentionally omitted.",
+                current_policy_evidence=self.plan.policy_evidence,
                 now=FIXTURE_TIME + timedelta(hours=2),
             )
 

@@ -1,4 +1,4 @@
-"""Single-process FastAPI surface for the governed analyst copilot."""
+"""Single-process FastAPI surface for the governed analysis workflow."""
 
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ def create_app(service: GuidedAgentService | None = None) -> FastAPI:
         active_service.close()
 
     app = FastAPI(
-        title="RegLineage Governed Analyst Copilot", version="3A", lifespan=lifespan
+        title="RegLineage Revocable Governed Insight", version="3A", lifespan=lifespan
     )
     app.state.service = active_service
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

@@ -1,0 +1,180 @@
+{
+  "does_not_claim": "live DataHub verification",
+  "evidence_scope": "LOCAL_DETERMINISTIC",
+  "independent_mcp_status": "SKIPPED",
+  "receipt": {
+    "analysis_id": "analytics:fitness-retention-00000000002a0000",
+    "document_urn": "urn:li:document:reglineage_probe_week_2_abandonment_d0a702fcd310072e",
+    "does_not_prove": [
+      "legal compliance or legal advice",
+      "reviewer identity or non-repudiation",
+      "source-data correctness or completeness"
+    ],
+    "failure_reasons": [],
+    "integrity_hashes": [
+      [
+        "approved_plan_hash",
+        "595fec840f6baa220891ff37b63f2c7e54064f5117af729479f3ac6e7411eb78"
+      ],
+      [
+        "metadata_evidence_hash",
+        "6d7e5183663e7e0211b672ed31dbf19bb30a14f47db05abf24f2203b2e7ec030"
+      ],
+      [
+        "manifest_hash",
+        "d0a702fcd310072e81a38c14e6c4f88650f8670e48e50aaeb5d2e6507ea1bbd3"
+      ],
+      [
+        "attestation_hash",
+        "49ef407657094189d78aae4cdf46e3f92cd71989da1a95d83b1564d439dbde62"
+      ],
+      [
+        "result_approval_hash",
+        "0dffb76c3b886f833b5c6b57595dbbc412a760d06bb5b0fd4d3c2aad771a004a"
+      ],
+      [
+        "request_hash",
+        "1be8864ea9857322a0825a76dadb7829025a9f0aee6afeb252b8ce4a478bc6e4"
+      ],
+      [
+        "source_gateway_identity",
+        "duckdb-source-gateway:1.3.2"
+      ],
+      [
+        "source_snapshot_anchors",
+        "950c8bebc29bf3c718ec87a8ed1e56fe7e7a4397804c0ade4b6261c9dee22326"
+      ]
+    ],
+    "metadata_anchors": [
+      "0abf9773de1da5465ba0900aac7894da992febc016f9b393e25b7a926b68ea05",
+      "353c7b47bb5f4f1fa1f87d2200e11880947e1f6a713f723755d998babaec201f",
+      "3de56da2d90c8621ce93a589c87bb8d0f9c25227ba036e699d2e34ffe3233e1d",
+      "4819464b738c03af68e206960f01dcf21fc3773666b073f25333d5bbecf144dd",
+      "4b0024c9aa7e0c0ff622927b1c03b0e0fa653efd78e6c1e68e0fa9bb0eaa3db3",
+      "66ec41f13b413b7dd3488357f84904caa19d28cd00049b48e2ffd2770f091515",
+      "8caa4a20b00f39735e3ab05072cccfd3d6d8fa88096b2f0132a5e9f69aed8cf3",
+      "947c734194a922a7b10415ee3e4319119232f281a5dd46056da073a421e22693",
+      "c6bb6218fbfe8f8a48ff560036326ccd58bf548f47bf26c06ae92dd2aa41a321",
+      "d021c1e046f108dec235bae860991fb04a478f8da689cc9f219f3ee715e8b204",
+      "d320d157086f7c92c1620422aecd2304b2afb6128f6840f0ff6c405705680c7f",
+      "d99db7f9472d4d371fc7122bfd1829cc94013ff3cfc6e4949bbd04dafc86d9ef",
+      "e23c3a4dfe47b34ed388c92cbfa559dadd26e87d06bf4ef271b006485e3dfa34",
+      "f83f76bd41147213f882eed1e8f427e82522d0a6e72bb2641c278a20a70cbc21",
+      "f8874f3f5e61980078c72a219679bb4f4e970facdeac0332d7a9c76415d49d38"
+    ],
+    "observed_field_lineage_hash": "01c9b5383806a5346d865d79b2aa9388ac293f134b215b33ef5f6df24b53d542",
+    "observed_lineage": [
+      [
+        "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)",
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_week_2_abandonment_cohorts,PROD)"
+      ],
+      [
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)",
+        "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)"
+      ],
+      [
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)",
+        "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)"
+      ],
+      [
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)",
+        "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)"
+      ],
+      [
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)",
+        "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage_probe_fitness_retention,PROD),reglineage_probe_week_2_abandonment_analysis)"
+      ]
+    ],
+    "observed_schema": [
+      [
+        "plan_difficulty",
+        "VARCHAR"
+      ],
+      [
+        "workout_frequency_band",
+        "VARCHAR"
+      ],
+      [
+        "subscription_tier",
+        "VARCHAR"
+      ],
+      [
+        "recovery_trend_band",
+        "VARCHAR"
+      ],
+      [
+        "cohort_size",
+        "BIGINT"
+      ],
+      [
+        "abandonment_count",
+        "BIGINT"
+      ],
+      [
+        "week_2_abandonment_rate",
+        "DOUBLE"
+      ]
+    ],
+    "permission_exclusion_count": 2,
+    "policy_anchors": [
+      [
+        "policy_document_urn",
+        "urn:li:document:reglineage_probe_fitness_data_use_policy"
+      ],
+      [
+        "policy_id",
+        "reglineage-fitness-product-improvement"
+      ],
+      [
+        "policy_version",
+        "1"
+      ],
+      [
+        "policy_contract_hash",
+        "26dcca57f17e4abb6da382cb5eddfe3902b21f7e46602e69e0f3f36defec7bcf"
+      ],
+      [
+        "policy_resolution_set_fingerprint",
+        "8504ecf878de8edf0b6cdddafa11c0c19c44b3ee36047cb26622862300c17506"
+      ]
+    ],
+    "proves": [
+      "Recorded policy, metadata, source, approval, schema, and lineage snapshots matched fresh DataHub readback."
+    ],
+    "raw_sensitive_fields_released": 0,
+    "read_back_fingerprint": "994484a766a9ee156eecb07c965d7f91cf33ac637412d266ccc6ecdcdd2a9bbd",
+    "receipt_hash": "dbb941015595a439536a9dbe2c15a612556c64547f1958ee4667e59418a720ce",
+    "source_anchors": [
+      [
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)",
+        "55",
+        "1aada423db7c8cd1c13aabda3886a1324c6160830a8ebd0196220c64f3fde834"
+      ],
+      [
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)",
+        "55",
+        "0df24c02ff2bc19eeebddc18d3233f4435bb7242dac036885b0c611dc7c0d2cb"
+      ],
+      [
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)",
+        "55",
+        "e5dafed07169c4d351e23d212b201213d63a55c14ef1ebff69accc01f1c02717"
+      ],
+      [
+        "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)",
+        "55",
+        "12e9dc2b2c4a9c846ff6ddf3f6e738f5fe201f835d9c2205d365c4d2c1419b10"
+      ]
+    ],
+    "status": "VERIFIED",
+    "suppressed_group_count": 1,
+    "verification_basis": [
+      "fresh DataHub entity/aspect readback",
+      "canonical SHA-256 snapshot comparison",
+      "keyed-HMAC source table fingerprints"
+    ],
+    "verification_id": "verification:1b5e1318294ff651",
+    "verified_at": "2026-07-01T12:00:00Z"
+  },
+  "verification_basis": "temporary external DuckDB plus in-memory DataHub adapter"
+}

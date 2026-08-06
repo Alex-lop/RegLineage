@@ -9,14 +9,14 @@ from reglineage.analytics.duckdb_engine import DuckDBAnalyticsEngine
 from reglineage.analytics.execution_service import GovernedExecutionService
 from reglineage.analytics.fixtures import (
     build_metadata_gateway,
-    build_permission_state,
+    build_policy_resolution,
     build_purpose_contract,
     build_requested_fields,
     build_requested_joins,
 )
 from reglineage.analytics.service import AnalyticsWorkflowService
 from reglineage.analytics.store import AnalyticsStore
-from reglineage.analytics.synthetic_data import build_synthetic_sources, source_snapshots
+from reglineage.analytics.source_gateway import FixtureSourceGateway
 
 DEMO_REVIEWER = "urn:li:corpuser:reglineage_probe_privacy_owner"
 
@@ -29,9 +29,10 @@ def run_analytics_demo(
 ) -> dict[str, object]:
     clock = now or datetime.now(timezone.utc)
     purpose = build_purpose_contract()
-    permission = build_permission_state()
     metadata = build_metadata_gateway()
-    sources = build_synthetic_sources()
+    source_gateway = FixtureSourceGateway()
+    permission = source_gateway.permission_state(observed_at=clock)
+    policy_resolution = build_policy_resolution(now=clock)
     store = AnalyticsStore(db_path)
     try:
         workflow = AnalyticsWorkflowService(store)
@@ -43,6 +44,7 @@ def run_analytics_demo(
             requested_fields=build_requested_fields(),
             requested_joins=build_requested_joins(),
             metadata=metadata,
+            policy_resolution=policy_resolution,
             now=clock,
         )
         if gate.plan is None:
@@ -52,6 +54,7 @@ def run_analytics_demo(
             gate.plan,
             reviewer_id=DEMO_REVIEWER,
             rationale="Synthetic Phase 2B plan approved for controlled execution.",
+            current_policy_evidence=policy_resolution.evidence,
             now=clock,
         )
         execution = GovernedExecutionService(store, DuckDBAnalyticsEngine())
@@ -61,10 +64,11 @@ def run_analytics_demo(
             purpose=purpose,
             permission_state=permission,
             current_metadata_hashes=gate.plan.metadata_snapshot_hashes,
+            current_policy_evidence=policy_resolution.evidence,
             plan_approval=plan_approval,
-            sources=sources,
+            source_gateway=source_gateway,
+            metadata=metadata,
             tokenization_key=tokenization_key,
-            approved_source_snapshots=source_snapshots(sources),
             now=clock,
         )
         return {

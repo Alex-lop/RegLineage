@@ -1,5 +1,7 @@
 # Live DataHub verification
 
+> **Historical Phase 2 evidence:** this record predates the external DuckDB and strict policy-set/readback contract. It remains historical evidence and does not establish current live `GO` status.
+
 Verified on 2026-08-04 against the configured local DataHub Core instance with the pinned `acryl-datahub==1.5.0.6` client.
 
 ```text

@@ -1,5 +1,7 @@
 # Phase 2A — governed analytics contracts
 
+> **Historical Phase 2 record:** preserved as development evidence. The current external-source, policy-contract, and receipt boundaries are documented in the README and Phase 3A material; status and commands below may be superseded.
+
 ## Product thesis
 
 RegLineage authorizes useful customer-data analytics before execution and later proves that

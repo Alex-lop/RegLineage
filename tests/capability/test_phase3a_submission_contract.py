@@ -18,6 +18,7 @@ from reglineage.datahub.discovery import SDKCatalogDiscoveryGateway
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / "skills" / "datahub-purpose-bound-analysis"
+SKILL_MIRROR = ROOT / ".agents" / "skills" / "datahub-purpose-bound-analysis"
 ALLOWED_TOOLS = {
     "search",
     "get_entities",
@@ -98,6 +99,7 @@ class SkillPackageContractTest(unittest.TestCase):
             "SKILL.md",
             "agents/openai.yaml",
             "references/evidence-contract.md",
+            "references/verification-examples.md",
         }
         actual_files = {
             str(path.relative_to(SKILL)) for path in SKILL.rglob("*") if path.is_file()
@@ -108,15 +110,15 @@ class SkillPackageContractTest(unittest.TestCase):
         frontmatter = text.split("---", 2)[1]
         self.assertRegex(frontmatter, r"(?m)^name: datahub-purpose-bound-analysis$")
         self.assertRegex(frontmatter, r"(?m)^description: \S")
-        tool_line = re.search(r"(?m)^allowed-tools: (.+)$", frontmatter)
-        self.assertIsNotNone(tool_line)
-        tools = {
-            item.strip().removeprefix("mcp__datahub__")
-            for item in tool_line.group(1).split(",")
-        }
+        self.assertEqual(
+            {line.split(":", 1)[0] for line in frontmatter.strip().splitlines()},
+            {"name", "description"},
+        )
+        allowed = text.split("## Allowed tools", 1)[1].split("## Workflow", 1)[0]
+        tools = set(re.findall(r"^- `([^`]+)`$", allowed, re.MULTILINE))
         self.assertEqual(tools, ALLOWED_TOOLS)
-        self.assertNotIn("save_document", frontmatter)
-        self.assertNotIn("get_dataset_queries,", frontmatter)
+        self.assertIn("Do not use `get_dataset_queries`", allowed)
+        self.assertIn("`save_document`", allowed)
 
         for relative in re.findall(r"\[[^]]+\]\(([^):]+)\)", text):
             self.assertTrue((SKILL / relative).is_file(), relative)
@@ -141,6 +143,19 @@ class SkillPackageContractTest(unittest.TestCase):
                 },
                 expected_files,
             )
+
+    def test_install_mirror_is_recursively_byte_identical(self) -> None:
+        canonical = {
+            str(path.relative_to(SKILL)): path.read_bytes()
+            for path in SKILL.rglob("*")
+            if path.is_file()
+        }
+        mirror = {
+            str(path.relative_to(SKILL_MIRROR)): path.read_bytes()
+            for path in SKILL_MIRROR.rglob("*")
+            if path.is_file()
+        }
+        self.assertEqual(mirror, canonical)
 
 
 class _Aspect:

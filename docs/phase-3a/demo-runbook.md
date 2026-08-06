@@ -1,53 +1,75 @@
-# Judged demo runbook
+# Current judge demo runbook
 
-Target length: 2:50–3:10. Record RegLineage, DataHub, and MCP as separate
-1920×1080/30fps takes. Presenter mode focuses scenes and prefills reviews but never
-automates either approval.
+Use [`../submission/shot-script.md`](../submission/shot-script.md) for the 2:55 edit. This runbook is the operator sequence.
 
-1. Ask the prefilled week-two abandonment question. Point out the interpreted intent, four discovered DataHub assets, and two approved Context Documents. Emphasize that the regulatory document is context while the data-use policy is authorization.
-2. Show the field matrix: email is tokenized, biometric summaries are secure-only, customer-level output is denied, and unsupported dimensions are stated honestly.
-3. Approve the plan. Before executing, open the Governance Plan tab and click **Wildcard: change scratch policy**. Show `APPROVAL_INVALIDATED`, then reset governance and start a fresh session. This is the fail-closed wildcard moment.
-4. On the fresh session, approve and execute. Show the fixed query, runtime attestation, permission exclusions, suppression count, aggregate finding, and limitations.
-5. Approve the result and publish. Show the DataHub Document URN, output Dataset, DataJob, and five lineage edges.
-6. Click **Verify fresh DataHub state**. End on the green `VERIFIED` trust receipt, then show the Trust tab MCP handoff prompt (external read-only verifier).
-
-## Three-minute edit
-
-- **0:00–0:12 — Hook:** “Most agents ask what data exists. RegLineage asks whether this use has a right to exist.”
-- **0:12–0:35 — Intent:** submit the question; show four DataHub assets and approved policy/regulatory context.
-- **0:35–0:58 — Plan:** show tokenized email, secure-only biometrics, denied raw output, and approve the plan.
-- **0:58–1:18 — Wildcard:** change the disposable policy, show `APPROVAL_INVALIDATED`, reset, then start a fresh plan.
-- **1:18–1:52 — Execution:** approve the fresh plan, run the fixed compiler, and show exclusions, suppression, and the finding.
-- **1:52–2:15 — Publication:** approve and publish the DataFlow, DataJob, aggregate Dataset, five edges, and Context Document.
-- **2:15–2:35 — DataHub:** cut to the document and lineage at `http://localhost:9002`.
-- **2:35–2:53 — Skill + MCP:** invoke `datahub-purpose-bound-analysis` in a separate read-only MCP session and corroborate document, schema, lineage, and hashes.
-- **2:53–3:00 — Finale:** return to the green trust receipt and “auditable right to exist.”
-
-## Presenter language
-
-Use “purpose-bound,” “fails closed,” “freshly verified,” and “auditable right to exist.” Do not say that RegLineage proves compliance, provides legal advice, or cryptographically proves reviewer identity.
-
-## Local commands
+## Deterministic rehearsal
 
 ```shell
-export REGLINEAGE_TOKENIZATION_KEY="replace-with-a-secure-demo-key-of-32-bytes"
-uv run python scripts/rehearse_phase3a_demo.py   # offline judged-path assertions
-uv run python -m reglineage serve
+uv sync --locked
+uv run python scripts/rehearse_phase3a_demo.py
 ```
 
-Open `http://127.0.0.1:8000/?demo=1` for presenter mode (truncated hashes on camera).
+This creates a temporary external DuckDB source and in-memory DataHub adapter, freezes time/IDs, runs the missing-policy and metadata-drift failures, completes publication/readback, leakage-scans outputs, and byte-compares committed artifacts. Regenerate examples only after intentional contract changes:
 
-For the live DataHub version, seed first with `analytics-seed-datahub`, then set `REGLINEAGE_DATAHUB_MODE=live`, `DATAHUB_GMS_URL`, and the PAT when required. Set `OPENAI_API_KEY` and `REGLINEAGE_AGENT_MODEL` to demonstrate live intent/directive generation; otherwise the deterministic provider runs the identical governed workflow.
+```shell
+uv run python scripts/rehearse_phase3a_demo.py --update-artifacts
+```
 
-Live wildcard mutations additionally require
-`REGLINEAGE_LIVE_DEMO_MUTATIONS_ENABLED=true`, loopback GMS, the exact disposable
-`reglineage_probe_customer_profiles#email` target, and the confirmation phrase.
-Reset reseeds the baseline; the invalidated approval is never restored.
+## Live acceptance rehearsal
 
-Before the MCP take, revoke the previously exposed PAT, create a dedicated local
-demo replacement, store it in macOS Keychain, export it as `DATAHUB_GMS_TOKEN` only
-for the recording session, run `python scripts/mcp_preflight.py`, then fully restart
-Codex. Never paste the PAT into the repo, transcript, terminal recording, or
-`config.toml`.
+Set DataHub URL/token, a 32+ byte tokenization key, live mode, an exact DuckDB path, an agent DB path, and explicit mutation enablement. Use only disposable `reglineage_probe_` entities.
 
-Filming order for the ≤3-minute Devpost video is in [`video-shot-list.md`](video-shot-list.md). Post-publish MCP inheritance evidence is in [`../phase-2c/mcp-discovery-transcript.md`](../phase-2c/mcp-discovery-transcript.md).
+```shell
+uv run python -m reglineage bootstrap-demo --replace
+uv run python scripts/rehearse_phase3a_demo.py --mode live
+```
+
+The live rehearsal performs and asserts:
+
+1. Bootstrap external DuckDB and seed DataHub.
+2. Deactivate the policy and prove the registered analysis has no reviewable plan.
+3. Restore policy and approve a plan.
+4. Change `customer_profiles#email` governance and prove execution invalidates without a DuckDB load.
+5. Restore metadata and create a fresh approved plan.
+6. Execute externally; verify two permission exclusions, two visible cohorts, and one withheld cohort without displaying a reconstructive overall total.
+7. Approve the result separately.
+8. Publish Dataset, Flow, Job, dataset/column lineage, and Context Document.
+9. Strictly reread all published state and issue the receipt.
+10. Restore captured policy and field-governance aspects in `finally` and compare their hashes.
+
+Append `--mcp` only when a separate read-only MCP verifier is configured; the command then requires `INDEPENDENT_MCP_VERIFIED`.
+
+This automated rehearsal is acceptance infrastructure, not the recorded judge mutation. Receipt and MCP evidence support the product proof and stay out of the main cut.
+
+## Recorded browser judge sequence
+
+```shell
+uv run python -m reglineage serve --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000/?demo=1`. Presenter mode truncates hashes but does not automate either approval. The submitted plan and result reviewer principals are workflow inputs; the demo does not authenticate identity.
+
+Follow [`../submission/shot-script.md`](../submission/shot-script.md):
+
+1. Open on the completed Insight Brief: 78.3% (18 of 23) versus 20.0% (5 of 25), +58.3 points and 3.9×, with the randomized-test boundary and low causal confidence.
+2. Start a fresh registered analysis, show the exact DataHub-controlled use contract, and pass the explicit plan gate.
+3. In a separate terminal, invoke the direct DataHub-admin utility outside RegLineage:
+
+   ```shell
+   uv run python scripts/datahub_admin_mutation.py deny
+   ```
+
+4. Refresh DataHub and show the changed `customer_profiles#email` processing-governance aspect.
+5. Click Execute in RegLineage. Confirm the browser refetches persisted `APPROVAL_INVALIDATED` and says: **DataHub changed. Source gateway not called. Prior approval revoked. Fresh plan required.** Confirm the counting source gateway did not change.
+6. Restore the seeded processing governance and verify fresh DataHub readback from the separate terminal:
+
+   ```shell
+   uv run python scripts/datahub_admin_mutation.py restore
+   ```
+
+7. Create and approve a new plan, execute once, and show the Insight Brief. Do not display an overall input total or the withheld cohort's dimensions or size.
+8. Pass the separate result and publication gates, then open one governed DataHub Context Document or output Dataset with lineage.
+
+The admin utility is hard-scoped to the loopback live demo field and requires `REGLINEAGE_LIVE_DEMO_MUTATIONS_ENABLED=true`. Always run `restore` if recording is interrupted; restoration does not revive the stale approval.
+
+Say “action-triggered revalidation,” “bounded descriptive insight,” and “snapshot integrity.” Never claim continuous monitoring, causality, forecasted lift, compliance/lawfulness, authenticated identity, fresh enterprise consent, or source truth.

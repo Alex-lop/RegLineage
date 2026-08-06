@@ -1,41 +1,9 @@
-# Devpost video shot list (≤3 minutes)
+# Current video shot list
 
-Rehearse in synthetic mode, then record against authenticated live DataHub with a
-separate read-only MCP session already warm.
+The canonical sub-three-minute script is [`../submission/shot-script.md`](../submission/shot-script.md). The operator checklist is [`../submission/judge-checklist.md`](../submission/judge-checklist.md).
 
-## Setup (off camera)
+Record the live DataHub sequence only after `scripts/rehearse_phase3a_demo.py --mode live` passes and restores both captured mutation aspect hashes. Use `http://127.0.0.1:8000/?demo=1`. Do not record a PAT, environment file, DuckDB path, raw identifier, permission row, biometric value, overall input total, or suppressed dimensions/size.
 
-```shell
-export REGLINEAGE_TOKENIZATION_KEY="replace-with-a-secure-demo-key-of-32-bytes!!"
-uv run python -m reglineage serve
-```
+Required order: completed Insight Brief → fresh registered analysis and exact use contract → unauthenticated demo plan gate → direct DataHub-admin email-governance mutation outside RegLineage → failed Execute refetches persisted invalidation with zero source access → verified restoration and new plan/approval → fresh external execution and bounded brief → separate result/publication gates → one governed DataHub artifact with lineage. Do not show the inactive-policy prelude, in-app drift control, receipt tour, or MCP walkthrough in the main cut.
 
-Open `http://127.0.0.1:8000/?demo=1` (presenter mode). Clear any prior session
-(new private window). Keep DataHub and the MCP session ready in separate tabs.
-
-## Shot list
-
-| Time | Beat | On screen | Say |
-|---|---|---|---|
-| 0:00–0:15 | Hook | Brand topbar + “Auditable right to exist” | “RegLineage is purpose-bound data activation on DataHub — not text-to-SQL.” |
-| 0:15–0:45 | Discover | Start prefilled question → Intent + evidence rail (4 assets, 2 Context Docs) | “Four governed sources. DATA_USE_POLICY authorizes; REGULATORY_IMPACT informs.” |
-| 0:45–1:05 | Field matrix | Governance Plan tab: tokenize / secure-only / denied / unsupported pills | “Using data does not mean showing it to the model.” |
-| 1:05–1:35 | Wildcard | Approve plan → **Wildcard: change scratch policy** → `APPROVAL_INVALIDATED` | “Governance drift after approval fails closed. DataHub is the control plane.” |
-| 1:35–1:50 | Reset | Reset governance baseline → new session → approve → execute | “Fresh plan, fixed SQL, attestation, aggregate finding.” |
-| 1:50–2:20 | Publish | Approve result → Publish → Publication tab (Document/Dataset/Job links) | “Write-back: Context Document, output Dataset, DataJob, five lineage edges.” |
-| 2:20–2:40 | Verify | **Verify fresh DataHub state** → Trust tab green receipt | “Independent fresh read. Zero raw sensitive fields. Trust receipt.” |
-| 2:40–3:00 | Skill + MCP inherit | `datahub-purpose-bound-analysis` handoff, then live read-only MCP document/schema/lineage result | “The DataHub Skill discovers and explains; the governed runtime remains the authority.” |
-
-## Language rules
-
-Use: purpose-bound, fails closed, freshly verified, auditable right to exist.
-Do **not** say: compliant, legal advice, cryptographically proves reviewer identity.
-
-## Cut checklist
-
-- [ ] Drift invalidation is visible before the happy-path publish
-- [ ] Trust receipt ends green (`VERIFIED`)
-- [ ] Live DataHub Skill/MCP discovery beat shows write-back mattered
-- [ ] Total runtime ≤ 3:00
-- [ ] No PATs, `.env`, or raw emails in frame
-- [ ] Prefer `?demo=1` so hashes stay truncated on camera
+Use `uv run python scripts/datahub_admin_mutation.py deny` for the recorded external mutation and `uv run python scripts/datahub_admin_mutation.py restore` for restoration. The utility is separate from the RegLineage web/session APIs and refuses any target except the guarded live-loopback demo field.

@@ -1,12 +1,8 @@
 const reviewer = 'urn:li:corpuser:reglineage_probe_privacy_owner';
-const mutation = {
-  target_urn: 'urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)',
-  field_path: 'email',
-  confirmation: 'MUTATE REGLINEAGE DEMO GOVERNANCE',
-};
+const registeredQuestion = 'Why are California fitness customers abandoning their plans in week two, and may we segment results by plan difficulty, workout frequency, subscription tier, and recovery trend?';
 const params = new URLSearchParams(location.search);
 const presenter = params.get('demo') === '1';
-const tabOrder = ['intent', 'plan', 'execution', 'publication', 'trust'];
+const tabOrder = ['intent', 'plan', 'execution', 'publication'];
 const deepScene = tabOrder.includes(params.get('scene')) ? params.get('scene') : null;
 const stateLabels = {
   PLAN_AWAITING_REVIEW: 'Plan awaiting human approval',
@@ -40,6 +36,11 @@ const fact = (label, value, className = '') =>
 const hashRow = (label, value) => value
   ? `<div class="evidence-item"><strong>${esc(label)}</strong><div class="hash-row"><code>${esc(value)}</code><button class="copy-button" data-copy="${esc(value)}" type="button">Copy</button></div></div>`
   : '';
+const cohortLabel = value => ({
+  'HIGH/LOW/PREMIUM/ELEVATED': 'High-difficulty plan · low workout frequency · Premium subscription · elevated recovery trend',
+  'MODERATE/ACTIVE/STANDARD/STABLE': 'Moderate-difficulty plan · active workout frequency · Standard subscription · stable recovery trend',
+}[value] || 'Approved cohort');
+const displayTime = value => value ? new Date(value).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '—';
 
 if (presenter) document.body.classList.add('presenter');
 
@@ -68,7 +69,6 @@ function preserveUrl() {
 }
 
 function sceneFor(session) {
-  if (session.trust_receipt) return 'trust';
   if (session.state === 'PUBLISHED') return 'publication';
   if (['RESULT_AWAITING_REVIEW', 'RESULT_APPROVED'].includes(session.state)) return 'execution';
   if (['PLAN_AWAITING_REVIEW', 'PLAN_APPROVED', 'APPROVAL_INVALIDATED'].includes(session.state)) return 'plan';
@@ -122,15 +122,18 @@ function renderStage() {
   if (current?.state === 'APPROVAL_INVALIDATED') {
     const drift = (current.governance_drift?.changes || [])
       .map(item => item.reason_code).filter((item, index, values) => values.indexOf(item) === index);
+    const beforeSourceAccess = !current.execution;
     $('#stage').innerHTML = `
       <div class="scene fail-closed">
         <p class="kicker status-invalid">Approval invalidated</p>
-        <h1>Changed policy. No execution.</h1>
-        <p class="lede">RegLineage rechecked governance, found ${esc(drift.join(', ') || 'metadata drift')}, and permanently invalidated the approval before data could run.</p>
+        <h1>${beforeSourceAccess ? 'DataHub changed. Source gateway not called.' : 'DataHub changed. Result authority revoked.'}</h1>
+        <p class="lede">${beforeSourceAccess
+          ? 'Prior approval revoked. Fresh plan required.'
+          : 'RegLineage found new governing evidence after execution. The prior result approval cannot be reused; a fresh plan is required.'}</p>
         <div class="facts">
-          ${fact('Execution', 'Blocked')}
-          ${fact('Prior approval', 'Cannot be reused')}
-          ${fact('Recovery', 'Fresh plan required')}
+          ${fact('Governance change', drift.join(', ') || 'Metadata drift')}
+          ${fact(beforeSourceAccess ? 'Source access' : 'Source re-read', beforeSourceAccess ? 'Zero' : 'Not attempted')}
+          ${fact('Recovery', 'Prior approval revoked · fresh plan required')}
         </div>
       </div>`;
     return;
@@ -140,7 +143,6 @@ function renderStage() {
     plan: renderPlan,
     execution: renderExecution,
     publication: renderPublication,
-    trust: renderTrust,
   };
   $('#stage').innerHTML = renderers[activeTab]();
 }
@@ -149,24 +151,22 @@ function renderIntent() {
   if (!current?.analysis_intent) {
     return `
       <div class="scene">
-        <p class="kicker">Intent</p>
-        <h1>Does this use have a right to exist?</h1>
-        <p class="lede">State the question. RegLineage will find the governed context before it touches data.</p>
-        <label class="sr-only" for="question">Business question</label>
-        <textarea id="question" class="question" rows="2">Why are California fitness customers abandoning their plans in week two, and may we segment results by plan difficulty, workout frequency, subscription tier, and recovery trend?</textarea>
+        <p class="kicker">Registered analysis</p>
+        <h1>California week-two retention</h1>
+        <p class="lede">Determine what to test next using the one fixed sensitive-data analysis whose permitted use DataHub controls.</p>
         <div class="facts">
           ${fact('Jurisdiction', 'California')}
-          ${fact('Output class', 'Aggregate')}
-          ${fact('Sources', 'Awaiting discovery')}
+          ${fact('Decision', 'Propose a bounded experiment')}
+          ${fact('Output', 'Aggregate Insight Brief')}
         </div>
       </div>`;
   }
   const intent = current.analysis_intent;
   return `
     <div class="scene">
-      <p class="kicker">Intent resolved</p>
-      <h1>Does this use have a right to exist?</h1>
-      <p class="lede">${esc(intent.approved_purpose)}</p>
+      <p class="kicker">Registered analysis resolved</p>
+      <h1>DataHub controls the permitted use.</h1>
+      <p class="lede">Product-experience improvement for California adult fitness-app users; aggregate output only.</p>
       <div class="facts">
         ${fact('Jurisdiction', intent.jurisdiction)}
         ${fact('Output class', intent.requested_output_class)}
@@ -185,26 +185,43 @@ function renderPlan() {
         <p class="lede">${unsupported.length ? esc(unsupported.join(', ')) : 'Resolve intent and approved context first.'}</p>
       </div>`;
   }
-  const challenge = current.state === 'PLAN_APPROVED'
-    ? '<button class="secondary-action" data-action="drift" type="button">Challenge this approval with policy drift</button>'
-    : '';
   return `
     <div class="scene">
-      <p class="kicker">Purpose-bound plan</p>
-      <h1>Only what the question needs.</h1>
-      <p class="lede">Three controls define the boundary; the complete field matrix and plan hash stay in Evidence.</p>
+      <p class="kicker">DataHub-controlled use contract</p>
+      <h1>Only the registered analysis is authorized.</h1>
+      <p class="lede">A human reviews this exact contract. Technical identifiers, hashes, SQL, and source anchors stay in Evidence.</p>
       <div class="controls-grid">
-        <div class="control-card" data-tone="verified"><span>Email</span><strong>Tokenized</strong></div>
-        <div class="control-card" data-tone="pending"><span>Biometrics</span><strong>Secure-only</strong></div>
-        <div class="control-card" data-tone="invalid"><span>Raw output</span><strong>Denied</strong></div>
+        <div class="control-card" data-tone="verified"><span>Sources and linkage</span><strong>${esc(current.plan.approved_datasets.length)} sources · ${esc(current.plan.selected_joins.length)} approved joins</strong><p>Join keys are tokenized and never projected.</p></div>
+        <div class="control-card" data-tone="pending"><span>Sensitive processing</span><strong>Biometrics stay secure-only</strong><p>Permission-ineligible records are excluded inside the source boundary.</p></div>
+        <div class="control-card" data-tone="invalid"><span>Release boundary</span><strong>Aggregates only · minimum 20</strong><p>Small cohorts are withheld; raw and customer-level output are denied.</p></div>
       </div>
       <div class="facts">
-        ${fact('Native profile fields', (current.metadata_evidence || []).filter(item => item.profile?.source === 'datasetProfile').length)}
-        ${fact('Profile health', (current.metadata_evidence || []).some(item => item.profile?.status === 'STALE') ? 'Blocked' : 'Current')}
-        ${fact('Drift binding', 'Aspect-level')}
+        ${fact('Approval expires', displayTime(current.plan.expires_at))}
+        ${fact('Required review', 'Human workflow gate')}
+        ${fact('Revalidation', 'Before source access')}
       </div>
-      ${challenge}
     </div>`;
+}
+
+function briefData(result) {
+  const [focus, comparison] = [...result.aggregate_outputs]
+    .filter(output => !output.suppressed)
+    .sort((left, right) => Number(Object.fromEntries(right.metrics).week_2_abandonment_rate) - Number(Object.fromEntries(left.metrics).week_2_abandonment_rate));
+  const focusMetrics = Object.fromEntries(focus.metrics);
+  const comparisonMetrics = Object.fromEntries(comparison.metrics);
+  const focusRate = Number(focusMetrics.week_2_abandonment_rate) * 100;
+  const comparisonRate = Number(comparisonMetrics.week_2_abandonment_rate) * 100;
+  return {
+    focus,
+    comparison,
+    focusMetrics,
+    comparisonMetrics,
+    focusRate: focusRate.toFixed(1),
+    comparisonRate: comparisonRate.toFixed(1),
+    gap: (focusRate - comparisonRate).toFixed(1),
+    ratio: (focusRate / comparisonRate).toFixed(1),
+    scenario: Math.round(((focusRate - comparisonRate) / 100) * focus.cohort_size),
+  };
 }
 
 function renderExecution() {
@@ -235,15 +252,25 @@ function renderExecution() {
       </div>`;
   }
   const result = current.result;
+  const brief = briefData(result);
+  const limitations = result.limitations || result.finding.limitations || [];
   return `
-    <div class="scene">
-      <p class="kicker status-verified">Deterministic finding</p>
-      <h1>${esc(result.finding.metric_value)}</h1>
-      <p class="lede">${esc(result.finding.recommendation)}</p>
+    <div class="scene insight-brief">
+      <p class="kicker status-verified">Insight Brief · descriptive synthetic evidence</p>
+      <h1>Week-two abandonment is ${esc(brief.ratio)}× higher in one approved cohort. Test the plan experience; do not target users.</h1>
+      <p class="lede"><strong>${esc(cohortLabel(brief.focus.cohort))}:</strong> ${esc(brief.focusRate)}% abandoned (${esc(brief.focusMetrics.abandonment_count)} of ${esc(brief.focus.cohort_size)}), versus <strong>${esc(cohortLabel(brief.comparison.cohort))}:</strong> ${esc(brief.comparisonRate)}% (${esc(brief.comparisonMetrics.abandonment_count)} of ${esc(brief.comparison.cohort_size)}).</p>
       <div class="facts">
-        ${fact('Permission exclusions', current.execution?.permission_exclusion_count ?? 0)}
-        ${fact('Suppressed groups', result.suppression_count ?? 0)}
-        ${fact('Execution', current.execution?.status || 'SUCCEEDED')}
+        ${fact('Observed gap', `+${brief.gap} points`, 'metric')}
+        ${fact('Rate ratio', `${brief.ratio}×`, 'metric')}
+        ${fact('Scenario ceiling', `≈${brief.scenario} fewer / ${brief.focus.cohort_size}`, 'metric')}
+      </div>
+      <div class="brief-grid">
+        <article><span>Proposed experiment</span><strong>Randomize a week-one adaptive-difficulty test.</strong><p>Measure week-two abandonment versus control. Do not roll out, target users, use biometric status for assignment, or claim a numeric lift target.</p></article>
+        <article><span>Permission and suppression</span><strong>${esc(current.execution?.permission_exclusion_count ?? 0)} records excluded · ${esc(result.suppression_count ?? 0)} cohort withheld</strong><p>Never estimate excluded outcomes. Suppressed dimensions and size stay hidden; no overall total is shown.</p></article>
+        <article><span>Evidence judgment</span><strong>Large observed pattern; low causal confidence.</strong><p>Measurement integrity is strong for this deterministic snapshot. Causality and generalizability are low.</p></article>
+        <article><span>Limitations and missing evidence</span><strong>No trend, persistence, revenue, or ROI evidence.</strong><p>${limitations.map(esc).join(' ')}</p></article>
+        <article><span>Freshness</span><strong>Executed ${esc(displayTime(current.execution?.executed_at))}</strong><p>DataHub authorization was last checked immediately before source access. Revalidation is action-triggered, not continuous.</p></article>
+        <article><span>Next learning step</span><strong>Test whether the signal persists without biometrics.</strong><p class="status-pending">Needs registered governed template.</p></article>
       </div>
     </div>`;
 }
@@ -268,8 +295,8 @@ function renderPublication() {
   return `
     <div class="scene">
       <p class="kicker status-verified">Published</p>
-      <h1>Five edges. One readable record.</h1>
-      <p class="lede">DataHub read-back confirms the fixed job, aggregate dataset, lineage, and approved Context Document.</p>
+      <h1>Governed result recorded in DataHub.</h1>
+      <p class="lede">Fresh read-back confirms the fixed job, aggregate dataset, lineage, and approved Context Document.</p>
       <div class="facts">
         ${fact('Status', 'Published')}
         ${fact('Lineage edges', receipt.verified_lineage_edges?.length || 0)}
@@ -281,62 +308,30 @@ function renderPublication() {
     </div>`;
 }
 
-function renderTrust() {
-  const trust = current?.trust_receipt;
-  if (!trust) {
-    return `
-      <div class="scene">
-        <p class="kicker status-pending">Fresh verification</p>
-        <h1>${current?.publication ? 'Ready for an independent read-back.' : 'Trust must be earned from published evidence.'}</h1>
-        <p class="lede">${current?.publication ? 'A separate graph read will check schema, lineage, and every integrity anchor.' : 'Publish the approved result before issuing a receipt.'}</p>
-        <div class="facts">
-          ${fact('Sensitive fields released', 0)}
-          ${fact('Expected lineage', current?.publication ? 5 : 0)}
-          ${fact('MCP status', 'External only')}
-        </div>
-      </div>`;
-  }
-  const verified = trust.status === 'VERIFIED';
-  return `
-    <div class="scene ${verified ? '' : 'fail-closed'}">
-      <p class="kicker ${verified ? 'status-verified' : 'status-invalid'}">Deterministic trust receipt</p>
-      <h1 class="${verified ? 'verified-word' : ''}">${esc(trust.status)}</h1>
-      <p class="lede">${verified ? 'Fresh DataHub state matches the approved result and its integrity anchors.' : esc((trust.failure_reasons || []).join(' · '))}</p>
-      <div class="facts">
-        ${fact('Sensitive fields released', trust.raw_sensitive_fields_released)}
-        ${fact('Lineage edges', trust.verified_lineage_edges?.length || 0)}
-        ${fact('Receipt hash', short(trust.receipt_hash))}
-      </div>
-    </div>`;
-}
-
 function renderControls() {
   const label = $('#next-action-label');
   const controls = $('#controls');
   if (!current) {
-    label.textContent = 'Submit the governed question';
-    controls.innerHTML = '<button class="primary" data-action="start" type="button">Start analysis <span aria-hidden="true">→</span></button>';
+    label.textContent = 'Open the registered analysis';
+    controls.innerHTML = '<button class="primary" data-action="start" type="button">Review permitted use <span aria-hidden="true">→</span></button>';
   } else if (current.state === 'PLAN_AWAITING_REVIEW' && current.plan) {
-    label.textContent = 'Approve the purpose-bound plan';
-    controls.innerHTML = '<button class="primary" data-dialog="plan-dialog" type="button">Review plan <span aria-hidden="true">→</span></button>';
+    label.textContent = 'Approve the exact DataHub-controlled contract';
+    controls.innerHTML = '<button class="primary" data-dialog="plan-dialog" type="button">Review use contract <span aria-hidden="true">→</span></button>';
   } else if (current.state === 'PLAN_APPROVED') {
     label.textContent = 'Run the fixed compiler';
     controls.innerHTML = '<button class="primary" data-action="execute" type="button">Execute restricted analysis <span aria-hidden="true">→</span></button>';
   } else if (current.state === 'RESULT_AWAITING_REVIEW') {
-    label.textContent = 'Approve the aggregate result';
-    controls.innerHTML = '<button class="primary" data-dialog="result-dialog" type="button">Review result <span aria-hidden="true">→</span></button>';
+    label.textContent = 'Review the bounded Insight Brief';
+    controls.innerHTML = '<button class="primary" data-dialog="result-dialog" type="button">Review Insight Brief <span aria-hidden="true">→</span></button>';
   } else if (current.state === 'RESULT_APPROVED') {
     label.textContent = 'Publish approved evidence';
     controls.innerHTML = '<button class="primary" data-dialog="publication-dialog" type="button">Prepare publication <span aria-hidden="true">→</span></button>';
-  } else if (current.state === 'PUBLISHED' && !current.trust_receipt) {
-    label.textContent = 'Issue a fresh trust receipt';
-    controls.innerHTML = '<button class="primary" data-action="verify" type="button">Verify fresh DataHub state <span aria-hidden="true">→</span></button>';
   } else if (current.state === 'APPROVAL_INVALIDATED') {
-    label.textContent = 'Restore baseline and require a fresh plan';
-    controls.innerHTML = '<button class="primary" data-action="reset" type="button">Reset governance baseline <span aria-hidden="true">→</span></button>';
-  } else if (current.trust_receipt) {
-    label.textContent = 'Evidence complete · external MCP corroboration is optional';
-    controls.innerHTML = '';
+    label.textContent = 'Restore governance in DataHub, then require a fresh plan';
+    controls.innerHTML = '<button class="primary" data-action="new" type="button">Start fresh plan <span aria-hidden="true">→</span></button>';
+  } else if (current.state === 'PUBLISHED') {
+    label.textContent = 'Published evidence is supporting material';
+    controls.innerHTML = '<button class="primary" data-action="new" type="button">New analysis <span aria-hidden="true">→</span></button>';
   } else {
     label.textContent = 'Start a new supported analysis';
     controls.innerHTML = '<button class="primary" data-action="new" type="button">New analysis <span aria-hidden="true">→</span></button>';
@@ -350,7 +345,7 @@ function evidenceShell() {
     ['plan', 'Field decisions & plan hash'],
     ['execution', 'SQL & execution attestation'],
     ['publication', 'Published lineage & read-back'],
-    ['trust', 'Integrity anchors & MCP Handoff'],
+    ['trust', 'Supporting receipt & optional MCP'],
   ];
   return sections.map(([key, title]) =>
     `<details data-evidence="${key}"><summary>${title}</summary></details>`
@@ -364,7 +359,6 @@ function evidenceContent(key) {
       <div class="evidence-body">
         <div class="evidence-item"><strong>Runtime</strong><p>${esc(systemStatus.mode)}</p></div>
         <div class="evidence-item"><strong>DataHub SDK authentication</strong><p>${esc(systemStatus.gms?.authentication || 'UNKNOWN')}</p></div>
-        <div class="evidence-item"><strong>Navigation provider</strong><p>${esc(systemStatus.agent_provider || 'UNKNOWN')}</p></div>
         <div class="evidence-item"><strong>MCP verifier</strong><p>External and read-only. Its connection is not inspectable from this browser.</p></div>
       </div>`;
   }
@@ -409,6 +403,7 @@ function evidenceContent(key) {
       <div class="evidence-body">
         ${hashRow('Plan hash', current.plan.plan_hash)}
         <p><strong>Minimum cohort:</strong> ${esc(current.plan.minimum_cohort_size)}</p>
+        <p><strong>Required reviewers:</strong> ${esc((current.plan.required_reviewers || []).join(' · '))}</p>
         <p><strong>Output schema:</strong> ${esc((current.plan.output_schema || []).join(' · '))}</p>
         <table><thead><tr><th>Field</th><th>Decision</th><th>Transform</th><th>Reason</th></tr></thead><tbody>${rows}</tbody></table>
         <h3>DataHub metadata evidence</h3>${metadata || '<p>No metadata evidence is available.</p>'}
@@ -508,16 +503,24 @@ async function loadHandoff() {
 async function act(path, body) {
   const buttons = document.querySelectorAll('[data-action], dialog button[type="submit"]');
   buttons.forEach(button => button.disabled = true);
+  const closeSheets = () => document.querySelectorAll('dialog[open]').forEach(dialog => {
+    if (dialog.id !== 'evidence-drawer') dialog.close();
+  });
   try {
     const session = await api(`/api/sessions/${encodeURIComponent(sessionId)}/${path}`, {
       method: 'POST',
       body: body ? JSON.stringify(body) : undefined,
     });
-    document.querySelectorAll('dialog[open]').forEach(dialog => {
-      if (dialog.id !== 'evidence-drawer') dialog.close();
-    });
+    closeSheets();
     render(session);
   } catch (error) {
+    try {
+      const persisted = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
+      closeSheets();
+      render(persisted);
+    } catch {
+      // Keep the original action error when the session cannot be refreshed.
+    }
     $('#error').textContent = error.message;
   } finally {
     buttons.forEach(button => button.disabled = false);
@@ -525,17 +528,11 @@ async function act(path, body) {
 }
 
 async function start() {
-  const question = $('#question');
-  if (!question?.value.trim()) {
-    $('#error').textContent = 'Enter the governed question.';
-    question?.focus();
-    return;
-  }
   try {
     handoff = null;
     render(await api('/api/sessions', {
       method: 'POST',
-      body: JSON.stringify({question: question.value}),
+      body: JSON.stringify({question: registeredQuestion}),
     }));
   } catch (error) {
     $('#error').textContent = error.message;
@@ -561,17 +558,6 @@ async function dispatch(action) {
   if (action === 'start') return start();
   if (action === 'new') return newAnalysis();
   if (action === 'execute') return act('execute');
-  if (action === 'verify') return act('verify');
-  if (action === 'drift') return act('simulate-governance-drift', mutation);
-  if (action === 'reset') {
-    try {
-      await api('/api/demo/reset-governance', {method: 'POST', body: JSON.stringify(mutation)});
-      newAnalysis();
-      toast('Baseline restored. A fresh plan is required.');
-    } catch (error) {
-      $('#error').textContent = error.message;
-    }
-  }
 }
 
 function selectTab(tab, focus = true) {
@@ -589,13 +575,10 @@ document.addEventListener('click', async event => {
   const dialogId = event.target.closest('[data-dialog]')?.dataset.dialog;
   if (dialogId) {
     if (dialogId === 'plan-dialog') {
-      $('#plan-reviewer').value = reviewer;
-      $('#plan-rationale').value = 'Reviewed the governed plan and its limitations.';
+      $('#plan-review-summary').textContent = `${current.plan.approved_datasets.length} approved sources · ${current.plan.selected_joins.length} tokenized joins · aggregate only · minimum cohort ${current.plan.minimum_cohort_size} · expires ${displayTime(current.plan.expires_at)}.`;
     } else if (dialogId === 'result-dialog') {
-      $('#result-reviewer').value = reviewer;
-      $('#result-rationale').value = 'Reviewed the aggregate result and its limitations.';
-    } else {
-      $('#requester').value = reviewer;
+      const brief = briefData(current.result);
+      $('#result-review-summary').textContent = `${brief.focusRate}% (${brief.focusMetrics.abandonment_count} of ${brief.focus.cohort_size}) versus ${brief.comparisonRate}% (${brief.comparisonMetrics.abandonment_count} of ${brief.comparison.cohort_size}); +${brief.gap} points, ${brief.ratio}×, about ${brief.scenario} as a scenario ceiling. ${current.result.suppression_count} cohort withheld; ${current.execution.permission_exclusion_count} records excluded.`;
     }
     return document.getElementById(dialogId).showModal();
   }
@@ -633,15 +616,15 @@ $('#evidence-drawer').addEventListener('close', () => {
 });
 $('#plan-form').onsubmit = event => {
   event.preventDefault();
-  act('plan-approval', {reviewer: $('#plan-reviewer').value, rationale: $('#plan-rationale').value});
+  act('plan-approval', {reviewer, rationale: 'Reviewed the exact governed use contract and its limitations.'});
 };
 $('#result-form').onsubmit = event => {
   event.preventDefault();
-  act('result-approval', {reviewer: $('#result-reviewer').value, rationale: $('#result-rationale').value});
+  act('result-approval', {reviewer, rationale: 'Reviewed the descriptive Insight Brief, suppression, and limitations.'});
 };
 $('#publication-form').onsubmit = event => {
   event.preventDefault();
-  act('publish', {requester: $('#requester').value, idempotency_key: $('#idempotency-key').value});
+  act('publish', {requester: reviewer, idempotency_key: `reglineage-browser-${sessionId}`});
 };
 
 renderTabs();

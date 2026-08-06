@@ -1,4 +1,4 @@
-"""Guided, policy-separated analyst copilot."""
+"""Guided, policy-separated governed analysis workflow."""
 
 from reglineage.agent.models import (
     AgentDirective,

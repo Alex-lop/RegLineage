@@ -24,6 +24,7 @@ from reglineage.analytics.models import (
     UserPermissionState,
 )
 from reglineage.analytics.policy import POLICY_ENGINE_VERSION
+from reglineage.analytics.policy_contract import ApplicablePolicyEvidence
 from reglineage.analytics.output_schema import (
     FieldLineageMapping,
     build_field_lineage,
@@ -98,6 +99,11 @@ class AnalyticsPublicationPayload:
     permission_snapshot_hash: str
     metadata_snapshot_hashes: tuple[str, ...]
     context_snapshot_hashes: tuple[str, ...]
+    policy_document_urn: str
+    policy_id: str
+    policy_version: int
+    policy_contract_hash: str
+    policy_resolution_set_fingerprint: str
     policy_decision_hashes: tuple[str, ...]
     result_approval_hash: str
     result_review_package_hash: str
@@ -109,6 +115,8 @@ class AnalyticsPublicationPayload:
     field_lineage: tuple[FieldLineageMapping, ...]
     transformation_sql: str
     approved_output_schema: tuple[str, ...]
+    source_gateway_identity: str
+    source_snapshot_anchors: tuple[tuple[str, str, str], ...]
     publication_status: str
     payload_hash: str
 
@@ -125,6 +133,8 @@ class AnalyticsPublicationPayload:
             raise ValueError("Publication requires field lineage mappings")
         if not self.transformation_sql.strip():
             raise ValueError("Publication requires transformation SQL for field lineage")
+        if self.policy_version < 1 or not self.source_gateway_identity.strip():
+            raise ValueError("Publication policy and source identities are required")
         hash_values = (
             self.purpose_hash,
             self.approved_plan_hash,
@@ -136,7 +146,10 @@ class AnalyticsPublicationPayload:
             self.result_review_package_hash,
             *self.metadata_snapshot_hashes,
             *self.context_snapshot_hashes,
+            self.policy_contract_hash,
+            self.policy_resolution_set_fingerprint,
             *self.policy_decision_hashes,
+            *(item[2] for item in self.source_snapshot_anchors),
         )
         if self.suppression_count < 0 or any(
             not _SHA256.fullmatch(value) for value in hash_values
@@ -328,6 +341,7 @@ def build_approved_publication_payload(
     result_approval: AnalyticsApproval,
     permission_state: UserPermissionState,
     current_metadata_hashes: tuple[str, ...],
+    current_policy_evidence: ApplicablePolicyEvidence,
     current_source_snapshots: tuple[SourceSnapshot, ...],
     now: datetime | None = None,
 ) -> AnalyticsPublicationPayload:
@@ -337,7 +351,7 @@ def build_approved_publication_payload(
     if run.state != AnalyticsState.RESULT_APPROVED:
         raise AnalyticsPublicationError("Publication requires RESULT_APPROVED")
     if run.manifest_hash != manifest.manifest_hash or not result_approval_is_current(
-        result_approval, manifest
+        result_approval, manifest, plan, current_policy_evidence
     ):
         raise AnalyticsPublicationError(
             "Result approval is not bound to the final manifest"
@@ -417,8 +431,23 @@ def build_approved_publication_payload(
         ("metadata_snapshot_hashes", ",".join(metadata_hashes)),
         ("metadata_evidence_hash", canonical_sha256(metadata_hashes)),
         ("context_snapshot_hashes", ",".join(plan.context_snapshot_hashes)),
+        ("policy_contract_hash", plan.policy_evidence.policy_hash),
+        (
+            "policy_resolution_set_fingerprint",
+            current_policy_evidence.policy_resolution_set_fingerprint,
+        ),
         ("policy_decision_hashes", ",".join(policy_hashes)),
         ("attestation_hash", attestation.attestation_hash),
+        ("source_gateway_identity", attestation.source_gateway_identity),
+        (
+            "source_snapshot_anchors",
+            canonical_sha256(
+                tuple(
+                    (item.asset_urn, str(item.row_count), item.content_hash)
+                    for item in attestation.source_snapshots
+                )
+            ),
+        ),
         ("manifest_hash", manifest.manifest_hash),
         ("result_review_package_hash", review_package.package_hash),
         ("result_approval_hash", result_approval.approval_hash),
@@ -457,6 +486,13 @@ def build_approved_publication_payload(
         "permission_snapshot_hash": permission_state.permission_hash,
         "metadata_snapshot_hashes": metadata_hashes,
         "context_snapshot_hashes": plan.context_snapshot_hashes,
+        "policy_document_urn": plan.policy_evidence.policy_document_urn,
+        "policy_id": plan.policy_evidence.policy_id,
+        "policy_version": plan.policy_evidence.policy_version,
+        "policy_contract_hash": plan.policy_evidence.policy_hash,
+        "policy_resolution_set_fingerprint": (
+            plan.policy_evidence.policy_resolution_set_fingerprint
+        ),
         "policy_decision_hashes": policy_hashes,
         "result_approval_hash": result_approval.approval_hash,
         "result_review_package_hash": review_package.package_hash,
@@ -468,6 +504,15 @@ def build_approved_publication_payload(
         "field_lineage": build_field_lineage(),
         "transformation_sql": safe_sql,
         "approved_output_schema": manifest.aggregate_output_schema,
+        "source_gateway_identity": attestation.source_gateway_identity,
+        "source_snapshot_anchors": tuple(
+            (
+                item.asset_urn,
+                str(item.row_count),
+                item.content_hash,
+            )
+            for item in attestation.source_snapshots
+        ),
         "publication_status": AnalyticsState.RESULT_APPROVED.value,
     }
     payload = AnalyticsPublicationPayload(

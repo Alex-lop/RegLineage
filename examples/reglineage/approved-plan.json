@@ -1,0 +1,60 @@
+{
+  "does_not_claim": "live DataHub verification",
+  "evidence_scope": "LOCAL_DETERMINISTIC",
+  "plan": {
+    "approved_datasets": [
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)"
+    ],
+    "context_snapshot_hashes": [
+      "76f6bdfc2e74defb7e722496baa61f88dc41bc81968bb4b70753ec7802b393fc",
+      "d791f5a493dd4cdd88ab8749f046a406a66584cd55929161c20ebe76ce5fc010"
+    ],
+    "expires_at": "2027-01-01T00:00:00Z",
+    "minimum_cohort_size": 20,
+    "output_schema": [
+      "plan_difficulty",
+      "workout_frequency_band",
+      "subscription_tier",
+      "recovery_trend_band",
+      "cohort_size",
+      "abandonment_count",
+      "week_2_abandonment_rate"
+    ],
+    "plan_hash": "595fec840f6baa220891ff37b63f2c7e54064f5117af729479f3ac6e7411eb78",
+    "plan_id": "plan:fitness-retention-00000000002a0000:v1",
+    "required_reviewers": [
+      "urn:li:corpuser:reglineage_probe_privacy_owner"
+    ],
+    "selected_joins": [
+      "profiles_to_workouts",
+      "profiles_to_subscriptions",
+      "profiles_to_biometrics"
+    ],
+    "transformations": [
+      "profiles_to_biometrics:do not project join keys",
+      "profiles_to_biometrics:tokenize both join keys before linkage",
+      "profiles_to_subscriptions:do not project join keys",
+      "profiles_to_subscriptions:tokenize both join keys before linkage",
+      "profiles_to_workouts:do not project join keys",
+      "profiles_to_workouts:tokenize both join keys before linkage",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#email:tokenize",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_biometric_summaries,PROD)#resting_heart_rate_trend:trend_band",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#age:age_band",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)#email:tokenize",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_subscription_events,PROD)#email:tokenize",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#email:tokenize",
+      "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)#workout_frequency:workout_frequency_band"
+    ]
+  },
+  "policy": {
+    "contract_hash": "26dcca57f17e4abb6da382cb5eddfe3902b21f7e46602e69e0f3f36defec7bcf",
+    "document_urn": "urn:li:document:reglineage_probe_fitness_data_use_policy",
+    "policy_id": "reglineage-fitness-product-improvement",
+    "resolution_set_fingerprint": "8504ecf878de8edf0b6cdddafa11c0c19c44b3ee36047cb26622862300c17506",
+    "version": 1
+  },
+  "verification_basis": "temporary external DuckDB plus in-memory DataHub adapter"
+}

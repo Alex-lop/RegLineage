@@ -23,9 +23,10 @@ from reglineage.analytics.models import (
     UserPermissionState,
     with_canonical_hash,
 )
+from reglineage.analytics.policy_contract import ApplicablePolicyEvidence
 from reglineage.datahub.analytics_gateway import AnalyticsMetadataGateway
 
-POLICY_ENGINE_VERSION = "reglineage-analytics-policy-2"
+POLICY_ENGINE_VERSION = "reglineage-analytics-policy-3"
 MINIMUM_QUALITY_SCORE = 0.80
 MAX_PROFILE_AGE = timedelta(days=7)
 DEFAULT_MINIMUM_COHORT_SIZE = 20
@@ -483,13 +484,53 @@ def evaluate_policy(
     requested_fields: tuple[RequestedField, ...],
     requested_joins: tuple[RequestedJoin, ...],
     metadata: AnalyticsMetadataGateway,
+    policy_evidence: ApplicablePolicyEvidence | None = None,
     evaluated_at: datetime | None = None,
-    minimum_cohort_size: int = DEFAULT_MINIMUM_COHORT_SIZE,
-    context_snapshot_hashes: tuple[str, ...] = (),
 ) -> PolicyGateResult:
     """Evaluate requested use and return an immutable plan or structured rejection."""
 
     now = evaluated_at or datetime.now(timezone.utc)
+    if policy_evidence is None:
+        # Low-level evaluator compatibility for focused decision tests. Application
+        # callers must cross AnalyticsWorkflowService with an explicit resolution.
+        from reglineage.analytics.fixtures import build_policy_resolution
+
+        policy_evidence = build_policy_resolution(now=now).evidence
+        if policy_evidence is None:
+            raise ValueError("Fixture policy evidence did not resolve")
+    requested_identities = {item.identity for item in requested_fields}
+    if not requested_identities.issubset(policy_evidence.allowed_fields):
+        return PolicyGateResult(
+            None,
+            (),
+            (),
+            (
+                PolicyRejection(
+                    ReasonCode.POLICY_FIELD_DENIED,
+                    policy_evidence.policy_document_urn,
+                    "Applicable policy evidence does not authorize every requested field",
+                ),
+            ),
+        )
+    if (
+        purpose.approved_purpose not in policy_evidence.authorized_purposes
+        or purpose.jurisdiction != policy_evidence.jurisdiction
+        or now < policy_evidence.effective_at
+        or now >= policy_evidence.expires_at
+    ):
+        return PolicyGateResult(
+            None,
+            (),
+            (),
+            (
+                PolicyRejection(
+                    ReasonCode.POLICY_SCOPE_MISMATCH,
+                    policy_evidence.policy_document_urn,
+                    "Applicable policy evidence does not authorize this request",
+                ),
+            ),
+        )
+    minimum_cohort_size = policy_evidence.minimum_cohort_size
     if not metadata.capabilities().supports_policy_gate:
         return PolicyGateResult(
             None,
@@ -598,12 +639,14 @@ def evaluate_policy(
             tuple(rejections),
         )
 
-    required_reviewers = set(purpose.required_reviewers)
+    required_reviewers = set(policy_evidence.plan_review.allowed_principal_urns)
+    result_reviewers = set(policy_evidence.result_review.allowed_principal_urns)
     transformations: set[str] = set()
     secure_inputs: set[str] = set()
     for request, decision in zip(requested_fields, field_decisions, strict=True):
         passport = passports[(request.asset_urn, request.field_path)]
         required_reviewers.update(passport.required_reviewers)
+        result_reviewers.update(passport.required_reviewers)
         if decision.required_transformation:
             transformations.add(
                 f"{request.identity}:{decision.required_transformation}"
@@ -621,10 +664,9 @@ def evaluate_policy(
         plan_id=f"plan:{purpose.purpose_id}:v{purpose.version}",
         version=1,
         purpose_contract=purpose,
+        policy_evidence=policy_evidence,
         permission_snapshot_hash=permission_state.permission_hash,
-        approved_datasets=tuple(
-            sorted({request.asset_urn for request in requested_fields})
-        ),
+        approved_datasets=tuple(sorted(policy_evidence.covered_dataset_urns)),
         field_decisions=tuple(field_decisions),
         join_decisions=tuple(join_decisions),
         required_transformations=tuple(sorted(transformations)),
@@ -670,12 +712,13 @@ def evaluate_policy(
             )
         ),
         required_reviewers=tuple(sorted(required_reviewers)),
+        result_reviewers=tuple(sorted(result_reviewers)),
         created_at=now,
         expires_at=min(
             purpose.expires_at,
+            policy_evidence.expires_at,
             *(decision.expires_at for decision in field_decisions),
             *(decision.expires_at for decision in join_decisions),
         ),
-        context_snapshot_hashes=tuple(sorted(set(context_snapshot_hashes))),
     )
     return PolicyGateResult(plan, tuple(field_decisions), tuple(join_decisions), ())

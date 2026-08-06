@@ -1,5 +1,7 @@
 # RegLineage MVP boundaries
 
+> **Historical Phase 0/MVP boundary:** preserved without deleting project history. The current submission includes the FastAPI review UI, external DuckDB gateway, DataHub policy drift invalidation, and strict verified publication described in the README and Phase 3A architecture.
+
 ## Included
 
 - One jurisdiction: California.

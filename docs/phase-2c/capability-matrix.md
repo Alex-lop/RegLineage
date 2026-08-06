@@ -1,5 +1,7 @@
 # Phase 2C capability matrix
 
+> **Historical Phase 2 record:** preserved as development evidence. The current external-source, policy-contract, and receipt boundaries are documented in the README and Phase 3A material; status and commands below may be superseded.
+
 Status reflects this repository checkout on 2026-08-02. The SDK integration suite completed against local DataHub Core. Cursor MCP is a distinct authenticated surface and remains explicitly unverified from this workspace.
 
 | Capability | Status | Evidence / fallback |

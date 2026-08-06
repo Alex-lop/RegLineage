@@ -59,7 +59,8 @@ from reglineage.analytics.models import (
 )
 from reglineage.analytics.policy import catalog_capability_ceiling
 from reglineage.analytics.synthetic_data import build_synthetic_sources, source_snapshots
-from reglineage.canonical import canonical_data
+from reglineage.analytics.source_gateway import SOURCE_LAYOUT
+from reglineage.canonical import canonical_data, canonical_sha256
 from reglineage.datahub.analytics_gateway import SDKAnalyticsMetadataGateway
 from reglineage.datahub.context_fixtures import build_approved_context_documents
 
@@ -69,31 +70,7 @@ ANALYTICS_DOMAIN_URN = "urn:li:domain:reglineage_probe_fitness_analytics"
 ANALYTICS_SYNTHETIC_TAG_URN = "urn:li:tag:reglineage_probe_synthetic"
 
 SOURCE_SCHEMA: dict[str, tuple[tuple[str, str], ...]] = {
-    CUSTOMER_PROFILES_URN: (
-        ("email", "VARCHAR"),
-        ("age", "BIGINT"),
-        ("device_type", "VARCHAR"),
-        ("time_zone", "VARCHAR"),
-    ),
-    WORKOUT_SESSIONS_URN: (
-        ("email", "VARCHAR"),
-        ("week_number", "BIGINT"),
-        ("workout_frequency", "BIGINT"),
-        ("plan_difficulty", "VARCHAR"),
-    ),
-    SUBSCRIPTION_EVENTS_URN: (
-        ("email", "VARCHAR"),
-        ("subscription_tier", "VARCHAR"),
-        ("plan_abandoned", "BOOLEAN"),
-    ),
-    BIOMETRIC_SUMMARIES_URN: (
-        ("email", "VARCHAR"),
-        ("baseline_resting_heart_rate", "DOUBLE"),
-        ("resting_heart_rate", "DOUBLE"),
-        # A documented secure-boundary derived feature, not a raw warehouse column.
-        ("resting_heart_rate_trend", "VARCHAR"),
-        ("sensitive_permission", "BOOLEAN"),
-    ),
+    table.asset_urn: table.columns for table in SOURCE_LAYOUT
 }
 
 
@@ -429,9 +406,7 @@ class SDKAnalyticsDataHubSeeder:
         """Emit aggregate-only native profiles; never include sample values."""
         if observed_at.tzinfo is None or observed_at.utcoffset() is None:
             raise ValueError("Profile observation time must be timezone-aware")
-        observed_at = observed_at.astimezone(timezone.utc).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        )
+        observed_at = observed_at.astimezone(timezone.utc)
         timestamp_ms = int(observed_at.timestamp() * 1000)
         sources = build_synthetic_sources()
         rows_by_urn = {
@@ -446,8 +421,14 @@ class SDKAnalyticsDataHubSeeder:
         graph = getattr(self._client, "_graph", None)
         for asset_urn, schema in SOURCE_SCHEMA.items():
             rows = rows_by_urn[asset_urn]
+            profile_fingerprint = canonical_sha256(
+                {
+                    "content_hash": snapshot_by_urn[asset_urn],
+                    "schema": schema,
+                }
+            )
             message_id = (
-                f"reglineage:{snapshot_by_urn[asset_urn]}:{observed_at.date()}"
+                f"reglineage:{profile_fingerprint}:{observed_at.date()}"
             )
             latest = None
             if graph is not None:

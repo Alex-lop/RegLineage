@@ -1,0 +1,84 @@
+{
+  "does_not_claim": "live DataHub verification",
+  "evidence_scope": "LOCAL_DETERMINISTIC",
+  "result": {
+    "aggregate_outputs": [
+      {
+        "cohort": "HIGH/LOW/PREMIUM/ELEVATED",
+        "cohort_size": 23,
+        "metrics": [
+          [
+            "abandonment_count",
+            "18"
+          ],
+          [
+            "week_2_abandonment_rate",
+            "0.7826"
+          ]
+        ],
+        "output_id": "cohort:cbeb4a24d276ec08",
+        "suppressed": false
+      },
+      {
+        "cohort": "MODERATE/ACTIVE/STANDARD/STABLE",
+        "cohort_size": 25,
+        "metrics": [
+          [
+            "abandonment_count",
+            "5"
+          ],
+          [
+            "week_2_abandonment_rate",
+            "0.2000"
+          ]
+        ],
+        "output_id": "cohort:3161bd96478aa9b5",
+        "suppressed": false
+      },
+      {
+        "cohort": "SUPPRESSED",
+        "cohort_size": 0,
+        "metrics": [],
+        "output_id": "suppressed-groups",
+        "suppressed": true
+      }
+    ],
+    "finding": {
+      "cohort": "HIGH/LOW/PREMIUM/ELEVATED",
+      "evidence_quality": "deterministic synthetic cohort aggregate",
+      "finding_id": "finding:fitness-week-2-abandonment-v1",
+      "limitations": [
+        "Synthetic aggregate data; association does not establish causation.",
+        "1 small cohort group(s) were withheld.",
+        "2 row(s) were excluded from biometric-dependent analysis.",
+        "No overall total is emitted, reducing secondary small-cell disclosure."
+      ],
+      "metric_name": "week_2_abandonment_rate_comparison",
+      "metric_value": "HIGH/LOW/PREMIUM/ELEVATED abandonment rate 78.3% (n=23) versus MODERATE/ACTIVE/STANDARD/STABLE 20.0% (n=25)",
+      "prohibited_interpretations": [
+        "medical diagnosis",
+        "individual health conclusion",
+        "named-user ranking",
+        "individual intervention target",
+        "advertising audience",
+        "insurance recommendation",
+        "employment recommendation"
+      ],
+      "provenance_references": [
+        "c03b54a60215ba5813dcddddb5390cd0e84ede9dea8e247a29dd61f88c13e8a1"
+      ],
+      "recommendation": "Test an adaptive plan-difficulty check during week one to reduce week-two abandonment in the approved cohorts."
+    },
+    "limitations": [
+      "Synthetic aggregate data; association does not establish causation.",
+      "1 small cohort group(s) were withheld.",
+      "2 row(s) were excluded from biometric-dependent analysis.",
+      "No overall total is emitted, reducing secondary small-cell disclosure."
+    ],
+    "provenance": [
+      "c03b54a60215ba5813dcddddb5390cd0e84ede9dea8e247a29dd61f88c13e8a1"
+    ],
+    "suppression_count": 1
+  },
+  "verification_basis": "temporary external DuckDB plus in-memory DataHub adapter"
+}

@@ -23,10 +23,11 @@ from reglineage.analytics.fixtures import (
 )
 from reglineage.analytics.models import AnalyticsState, ProcessingMode
 from reglineage.analytics.policy import evaluate_policy
+from reglineage.analytics.policy_contract import resolve_policy_documents
 from reglineage.analytics.publication_service import AnalyticsPublicationService
 from reglineage.analytics.service import AnalyticsWorkflowService
+from reglineage.analytics.source_gateway import DuckDBSourceGateway, bootstrap_duckdb
 from reglineage.analytics.store import AnalyticsStore
-from reglineage.analytics.synthetic_data import build_synthetic_sources, source_snapshots
 from reglineage.config import Settings
 from reglineage.datahub.analytics_gateway import SDKAnalyticsMetadataGateway
 from reglineage.datahub.analytics_publisher import SDKAnalyticsPublisher
@@ -48,6 +49,26 @@ def _hashes(gateway: SDKAnalyticsMetadataGateway) -> tuple[str, ...]:
     if any(item is None for item in passports):
         raise AssertionError("Live governance passport missing")
     return tuple(sorted({item.metadata_snapshot_hash for item in passports}))
+
+
+def _policy_resolution(catalog: SDKCatalogDiscoveryGateway, clock: datetime):
+    purpose = build_purpose_contract()
+    fields = build_requested_fields()
+    return resolve_policy_documents(
+        catalog.search_context_documents(purpose.business_question, 100),
+        jurisdiction=purpose.jurisdiction,
+        purpose=purpose.approved_purpose,
+        requested_dataset_urns=INPUT_URNS,
+        requested_fields=tuple(item.identity for item in fields),
+        requested_dimensions=(
+            "plan_difficulty",
+            "workout_frequency_band",
+            "subscription_tier",
+            "recovery_trend_band",
+        ),
+        requested_output_class="AGGREGATE_ONLY",
+        now=clock,
+    )
 
 
 @unittest.skipUnless(
@@ -127,12 +148,17 @@ class Phase2CLiveDataHubTest(unittest.TestCase):
             self.assertNotEqual(
                 original.metadata_snapshot_hash, changed.metadata_snapshot_hash
             )
+            resolution = _policy_resolution(
+                self.catalog, datetime.now(timezone.utc)
+            )
+            self.assertIsNotNone(resolution.evidence)
             gate = evaluate_policy(
                 purpose=build_purpose_contract(),
                 permission_state=build_permission_state(),
                 requested_fields=build_requested_fields(),
                 requested_joins=build_requested_joins(),
                 metadata=changed_gateway,
+                policy_evidence=resolution.evidence,
                 evaluated_at=datetime.now(timezone.utc),
             )
             self.assertFalse(gate.approved)
@@ -142,10 +168,15 @@ class Phase2CLiveDataHubTest(unittest.TestCase):
     def test_full_publication_schema_lineage_document_and_search(self) -> None:
         clock = datetime.now(timezone.utc)
         purpose = build_purpose_contract()
-        permission = build_permission_state()
-        sources = build_synthetic_sources()
         with tempfile.TemporaryDirectory() as directory:
             store = AnalyticsStore(Path(directory) / "phase2c-live.db")
+            source_path = Path(directory) / "phase2c-source.duckdb"
+            bootstrap_duckdb(source_path)
+            source_gateway = DuckDBSourceGateway(source_path)
+            permission = source_gateway.permission_state(observed_at=clock)
+            policy_resolution = _policy_resolution(self.catalog, clock)
+            self.assertIsNotNone(policy_resolution.evidence)
+            policy_evidence = policy_resolution.evidence
             try:
                 workflow = AnalyticsWorkflowService(store)
                 run = workflow.create(purpose, now=clock)
@@ -156,6 +187,7 @@ class Phase2CLiveDataHubTest(unittest.TestCase):
                     requested_fields=build_requested_fields(),
                     requested_joins=build_requested_joins(),
                     metadata=self.metadata,
+                    policy_resolution=policy_resolution,
                     now=clock,
                 )
                 self.assertTrue(gate.approved, gate.rejections)
@@ -164,6 +196,7 @@ class Phase2CLiveDataHubTest(unittest.TestCase):
                     gate.plan,
                     reviewer_id=REVIEWER,
                     rationale="Live Phase 2C integration plan approval.",
+                    current_policy_evidence=policy_evidence,
                     now=clock,
                 )
                 run, manifest, result, package = GovernedExecutionService(
@@ -174,10 +207,11 @@ class Phase2CLiveDataHubTest(unittest.TestCase):
                     purpose=purpose,
                     permission_state=permission,
                     current_metadata_hashes=_hashes(self.metadata),
+                    current_policy_evidence=policy_evidence,
                     plan_approval=plan_approval,
-                    sources=sources,
+                    source_gateway=source_gateway,
+                    metadata=self.metadata,
                     tokenization_key=KEY,
-                    approved_source_snapshots=source_snapshots(sources),
                     now=clock,
                 )
                 run, approval = workflow.approve_result(
@@ -189,6 +223,7 @@ class Phase2CLiveDataHubTest(unittest.TestCase):
                     attestation=result.attestation,
                     compiled_query=result.compiled_query,
                     current_source_snapshots=result.attestation.source_snapshots,
+                    current_policy_evidence=policy_evidence,
                     now=clock,
                 )
                 publisher = SDKAnalyticsPublisher(
@@ -206,6 +241,7 @@ class Phase2CLiveDataHubTest(unittest.TestCase):
                     result_approval=approval,
                     permission_state=permission,
                     current_metadata_hashes=_hashes(self.metadata),
+                    current_policy_evidence=policy_evidence,
                     requested_by=REVIEWER,
                     idempotency_key="reglineage_probe_phase2c_live",
                     now=clock,
