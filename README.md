@@ -1,4 +1,7 @@
-# RegLineage
+<p align="center">
+  <img src="docs/images/Horizontal_profile_baby_blue_transparent.png" alt="RegLineage — purpose-bound data activation" width="480"/>
+</p>
+
 
 RegLineage turns one registered sensitive-data analysis into the strongest decision-ready insight DataHub currently permits—and refuses stale authorization before source access.
 
