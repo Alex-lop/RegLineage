@@ -4,9 +4,10 @@ import hashlib
 import json
 import tempfile
 import unittest
-from dataclasses import fields, replace
+from dataclasses import fields
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 from reglineage.analytics.duckdb_engine import DuckDBAnalyticsEngine
 from reglineage.analytics.execution_service import GovernedExecutionService
@@ -49,7 +50,10 @@ from reglineage.analytics.synthetic_data import (
 )
 from reglineage.canonical import canonical_data, canonical_json, canonical_sha256
 from reglineage.datahub.analytics_gateway import SDKAnalyticsMetadataGateway
-from reglineage.datahub.analytics_publisher import InMemoryAnalyticsPublisher
+from reglineage.datahub.analytics_publisher import (
+    InMemoryAnalyticsPublisher,
+    SDKAnalyticsPublisher,
+)
 from reglineage.datahub.publisher import IdempotencyConflictError
 
 REVIEWER = "urn:li:corpuser:reglineage_probe_privacy_owner"
@@ -339,6 +343,38 @@ class LiveMetadataGatewayTest(unittest.TestCase):
                 for code in decision.reason_codes
             },
         )
+
+
+class SDKPublisherReadBackTest(unittest.TestCase):
+    def _document(self, *, status: object = "PUBLISHED", visible: object = None):
+        info: dict[str, object] = {
+            "title": "governed result",
+            "contents": {"text": "aggregate only"},
+        }
+        if status is not None:
+            info["status"] = status
+        aspects: dict[str, object] = {"documentInfo": info}
+        if visible is not None:
+            aspects["documentSettings"] = {"showInGlobalContext": visible}
+        document_urn = "urn:li:document:readback-test"
+        entities = {
+            ANALYTICS_FLOW_URN: _Entity({}),
+            ANALYTICS_JOB_URN: _Entity({}),
+            COHORT_OUTPUT_URN: _Entity({"schemaMetadata": {"fields": []}}),
+            document_urn: _Entity(aspects),
+        }
+        publisher = SDKAnalyticsPublisher(
+            "http://unused",
+            client=SimpleNamespace(entities=_Entities(entities)),
+        )
+        return publisher._read_back(document_urn, ())["document"]  # noqa: SLF001
+
+    def test_sdk_document_visibility_and_status_read_back_fail_closed(self):
+        self.assertIs(self._document()["show_in_global_context"], True)
+        self.assertIs(
+            self._document(visible=False)["show_in_global_context"], False
+        )
+        self.assertEqual(self._document(status=None)["status"], "")
 
 
 class Phase2CPublicationTest(unittest.TestCase):

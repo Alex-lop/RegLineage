@@ -23,6 +23,7 @@ from reglineage.analytics.models import (
     capability_property_name,
     with_canonical_hash,
 )
+from reglineage.canonical import canonical_sha256
 
 
 def _field_aspect_types() -> dict[str, Any]:
@@ -38,7 +39,6 @@ def _field_aspect_types() -> dict[str, Any]:
         "globalTags": GlobalTagsClass,
         "glossaryTerms": GlossaryTermsClass,
     }
-from reglineage.canonical import canonical_sha256
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,8 +135,18 @@ class InMemoryAnalyticsMetadataGateway:
         self._passports[(asset_urn, field_path)] = changed
         return changed
 
-    def reset_demo_governance(self) -> None:
-        self._passports = dict(self._baseline)
+    def reset_demo_governance(
+        self, asset_urn: str | None = None, field_path: str | None = None
+    ) -> None:
+        if asset_urn is None and field_path is None:
+            self._passports = dict(self._baseline)
+            return
+        if asset_urn is None or field_path is None:
+            raise ValueError("Both asset_urn and field_path are required")
+        key = (asset_urn, field_path)
+        if key not in self._baseline:
+            raise KeyError(f"Unknown governed field: {asset_urn}#{field_path}")
+        self._passports[key] = self._baseline[key]
 
 
 class SDKAnalyticsMetadataGateway:

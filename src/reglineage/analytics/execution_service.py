@@ -141,12 +141,23 @@ class GovernedExecutionService:
         else:
             self._block(run, "SOURCE_GATEWAY_REQUIRED", clock)
             raise ExecutionAuthorizationError("Execution requires a source gateway")
-        if approved_source_snapshots is not None and (
-            tuple((item.asset_urn, item.content_hash) for item in approved_source_snapshots)
-            != tuple((item.asset_urn, item.content_hash) for item in observed_sources)
-        ):
-            self._block(run, "SOURCE_SNAPSHOT_DRIFT", clock)
-            raise ExecutionAuthorizationError("Source snapshot drift detected")
+        if approved_source_snapshots is not None:
+            approved_pairs = tuple(
+                sorted(
+                    (item.asset_urn, item.content_hash)
+                    for item in approved_source_snapshots
+                )
+            )
+            observed_pairs = tuple(
+                sorted((item.asset_urn, item.content_hash) for item in observed_sources)
+            )
+            unique = (
+                len({item[0] for item in approved_pairs}) == len(approved_pairs)
+                and len({item[0] for item in observed_pairs}) == len(observed_pairs)
+            )
+            if not unique or approved_pairs != observed_pairs:
+                self._block(run, "SOURCE_SNAPSHOT_DRIFT", clock)
+                raise ExecutionAuthorizationError("Source snapshot drift detected")
 
         ready = transition_run(run, AnalyticsState.READY_FOR_EXECUTION, now=clock)
         self.store.save_run(ready)

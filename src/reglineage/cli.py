@@ -39,28 +39,162 @@ def _build_service(args: argparse.Namespace) -> WorkflowService:
     return WorkflowService(store, gateway, publisher, settings)  # type: ignore[arg-type]
 
 
+def _confirm(action: str, bound_id: str) -> None:
+    """Require a person at a terminal for privileged runtime transitions."""
+    if (
+        not bound_id
+        or len(bound_id) > 512
+        or any(
+            not (character.isascii() and (character.isalnum() or character in "._:-"))
+            for character in bound_id
+        )
+    ):
+        raise PermissionError("Confirmation binding contains unsafe text")
+    phrase = f"{action} {bound_id}"
+    if not sys.stdin.isatty():
+        raise PermissionError(f"{action} requires an interactive TTY confirmation")
+    entered = input(
+        f'Submitted identity labels are not authenticated. Type "{phrase}" to continue: '
+    )
+    if entered != phrase:
+        raise PermissionError("Confirmation phrase did not match the bound record")
+
+
+def _terminal_tokenization_key() -> bytes:
+    value = os.getenv("REGLINEAGE_TOKENIZATION_KEY")
+    if value is None or len(value.encode("utf-8")) < 32:
+        raise RuntimeError(
+            "REGLINEAGE_TOKENIZATION_KEY must contain at least 32 bytes"
+        )
+    return value.encode("utf-8")
+
+
+def _require_live_loopback_write(settings: Settings, action: str) -> None:
+    if (
+        not settings.live_datahub
+        or not settings.loopback_gms
+        or not settings.live_demo_mutations_enabled
+    ):
+        raise RuntimeError(
+            f"{action} requires live loopback DataHub and explicit "
+            "demo-mutation enablement"
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="reglineage",
         description=(
             "RegLineage deterministic governance CLI. Technical review and "
-            "synthetic analytics only. Not legal advice."
+            "governed demo analytics. Not legal advice."
         ),
     )
     parser.add_argument(
         "--db",
-        help="SQLite workflow database path (default: var/reglineage_workflow.db)",
+        help=(
+            "SQLite path (workflow default: var/reglineage_workflow.db; "
+            "analytics default: var/reglineage_analytics_workflow.db; "
+            "agent/runtime default: REGLINEAGE_AGENT_DB or var/reglineage_agent.db)"
+        ),
     )
     parser.add_argument(
         "--in-memory-publisher",
         action="store_true",
-        help="Use in-memory DataHub fake (unit/demo without live GMS writes)",
+        help=(
+            "Use the in-memory publisher for regulatory workflow commands and "
+            "analytics-publish; ignored by agent/runtime/MCP commands"
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser("serve", help="Run the Phase 3A governed insight web app")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
+
+    sub.add_parser("mcp", help="Serve the governed runtime over newline JSON-RPC stdio")
+    agent_start = sub.add_parser("agent-start", help="Start a registered analysis")
+    agent_start.add_argument("question")
+    agent_status = sub.add_parser("agent-status", help="Show a governed agent session")
+    agent_status.add_argument("session")
+    approve_plan = sub.add_parser(
+        "agent-approve-plan", help="Interactive operator plan approval"
+    )
+    approve_plan.add_argument("session")
+    approve_plan.add_argument("--expected-plan-hash", required=True)
+    approve_plan.add_argument("--reviewer", required=True)
+    approve_plan.add_argument("--rationale", required=True)
+    sub.add_parser("runtime-list", help="List registered governed analyses")
+    runtime_get = sub.add_parser("runtime-get", help="Read one scoped capability")
+    runtime_get.add_argument("capability")
+    runtime_issue = sub.add_parser(
+        "runtime-issue", help="Issue capabilities from an approved registered plan"
+    )
+    runtime_issue.add_argument("session")
+    runtime_issue.add_argument("--client-label", required=True)
+    runtime_check = sub.add_parser(
+        "runtime-check", help="Check current evidence and suspend affected operations"
+    )
+    runtime_check.add_argument("capability")
+    runtime_propose = sub.add_parser(
+        "runtime-propose", help="Get the fixed deterministic repair proposal"
+    )
+    runtime_propose.add_argument("change")
+    runtime_execute = sub.add_parser(
+        "runtime-execute", help="Execute the fixed compiler under one capability"
+    )
+    runtime_execute.add_argument("capability")
+    approve_result = sub.add_parser(
+        "agent-approve-result", help="Interactive operator result approval"
+    )
+    approve_result.add_argument("session")
+    approve_result.add_argument("--expected-manifest-hash", required=True)
+    approve_result.add_argument("--reviewer", required=True)
+    approve_result.add_argument("--rationale", required=True)
+    agent_publish = sub.add_parser(
+        "agent-publish", help="Interactive operator DataHub publication"
+    )
+    agent_publish.add_argument("session")
+    agent_publish.add_argument("--expected-result-approval-hash", required=True)
+    agent_publish.add_argument("--requester", required=True)
+    agent_publish.add_argument("--idempotency-key", required=True)
+    agent_verify = sub.add_parser(
+        "agent-verify", help="Freshly verify a published DataHub graph"
+    )
+    agent_verify.add_argument("session")
+    approve_repair = sub.add_parser(
+        "runtime-approve-repair", help="Interactive operator repair approval"
+    )
+    approve_repair.add_argument("proposal")
+    approve_repair.add_argument("--reviewer", required=True)
+    approve_repair.add_argument("--rationale", required=True)
+    apply_repair = sub.add_parser(
+        "runtime-apply-repair",
+        help="Interactive operator application of an approved repair",
+    )
+    apply_repair.add_argument("approval")
+    apply_repair.add_argument("--applied-by", required=True)
+    publish_correction = sub.add_parser(
+        "runtime-publish-correction",
+        help="Interactive operator correction Context Document publication",
+    )
+    publish_correction.add_argument("application")
+    publish_correction.add_argument("capability")
+    publish_correction.add_argument("--idempotency-key", required=True)
+    build_handoff = sub.add_parser(
+        "runtime-build-handoff", help="Build a verified immutable correction handoff"
+    )
+    build_handoff.add_argument("receipt")
+    get_handoff = sub.add_parser(
+        "runtime-get-handoff", help="Freshly verify a correction handoff"
+    )
+    get_handoff.add_argument("handoff")
+    inherit = sub.add_parser(
+        "runtime-inherit", help="Inherit a verified no-broader correction capability"
+    )
+    inherit.add_argument("handoff")
+    inherit.add_argument("--client-label", required=True)
+    runtime_audit = sub.add_parser("runtime-audit", help="Read runtime audit evidence")
+    runtime_audit.add_argument("analysis_id")
 
     analytics_demo = sub.add_parser(
         "analytics-demo",
@@ -157,9 +291,200 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         import uvicorn
 
-        from reglineage.agent.web import create_app
+        from reglineage.agent.web import build_default_service, create_app
 
-        uvicorn.run(create_app(), host=args.host, port=args.port)
+        db_path = Path(args.db) if args.db else None
+        uvicorn.run(
+            create_app(build_default_service(db_path)), host=args.host, port=args.port
+        )
+        return 0
+
+    terminal_commands = {
+        "mcp",
+        "agent-start",
+        "agent-status",
+        "agent-approve-plan",
+        "runtime-list",
+        "runtime-get",
+        "runtime-issue",
+        "runtime-check",
+        "runtime-propose",
+        "runtime-execute",
+        "agent-approve-result",
+        "agent-publish",
+        "agent-verify",
+        "runtime-approve-repair",
+        "runtime-apply-repair",
+        "runtime-publish-correction",
+        "runtime-build-handoff",
+        "runtime-get-handoff",
+        "runtime-inherit",
+        "runtime-audit",
+    }
+    if args.command in terminal_commands:
+        from reglineage.agent.web import build_default_service
+
+        try:
+            key = _terminal_tokenization_key()
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        agent = build_default_service(
+            Path(args.db) if args.db else None, tokenization_key=key
+        )
+        runtime_store = None
+        try:
+            if args.command == "agent-start":
+                result = agent.start(args.question)
+            elif args.command == "agent-status":
+                result = agent.get_session(args.session)
+            elif args.command == "agent-approve-plan":
+                session = agent.store.load_agent_session(args.session)
+                plan = agent._artifacts(session)["plan"]
+                if plan.plan_hash != args.expected_plan_hash:
+                    raise PermissionError("Expected plan hash does not match")
+                _confirm("APPROVE PLAN", args.expected_plan_hash)
+                result = agent.approve_plan(
+                    args.session, args.reviewer, args.rationale
+                )
+            elif args.command == "agent-approve-result":
+                session = agent.store.load_agent_session(args.session)
+                manifest = agent._artifacts(session, executed=True)["manifest"]
+                if manifest.manifest_hash != args.expected_manifest_hash:
+                    raise PermissionError("Expected manifest hash does not match")
+                _confirm("APPROVE RESULT", args.expected_manifest_hash)
+                result = agent.approve_result(
+                    args.session, args.reviewer, args.rationale
+                )
+            elif args.command == "agent-publish":
+                session = agent.store.load_agent_session(args.session)
+                approval = agent._approval(str(session["analysis_id"]), "RESULT")
+                if (
+                    approval is None
+                    or approval.approval_hash
+                    != args.expected_result_approval_hash
+                ):
+                    raise PermissionError("Expected result approval hash does not match")
+                _confirm("PUBLISH RESULT", args.expected_result_approval_hash)
+                result = agent.publish(
+                    args.session, args.requester, args.idempotency_key
+                )
+            elif args.command == "agent-verify":
+                result = agent.verify_publication(args.session)
+            else:
+                from reglineage.datahub.analytics_publisher import (
+                    InMemoryAnalyticsPublisher,
+                )
+                from reglineage.runtime.datahub import (
+                    InMemoryCorrectionPublisher,
+                    SDKCorrectionPublisher,
+                    SDKRegisteredRepairControl,
+                )
+                from reglineage.runtime.models import (
+                    ChangeSet,
+                    GovernanceSnapshot,
+                    RepairApproval,
+                    RepairProposal,
+                )
+                from reglineage.runtime.service import GovernedRuntime
+                from reglineage.runtime.store import RuntimeStore
+
+                runtime_store = RuntimeStore(agent.store.db_path)
+                settings = Settings.from_env()
+                correction_publisher = None
+                if args.command in {
+                    "mcp",
+                    "runtime-publish-correction",
+                    "runtime-build-handoff",
+                    "runtime-get-handoff",
+                    "runtime-inherit",
+                }:
+                    if settings.live_datahub:
+                        correction_publisher = SDKCorrectionPublisher(
+                            settings, graph=agent.publisher
+                        )
+                    elif isinstance(agent.publisher, InMemoryAnalyticsPublisher):
+                        correction_publisher = InMemoryCorrectionPublisher(
+                            agent.publisher
+                        )
+                    else:
+                        raise RuntimeError("Unsupported correction publisher")
+                runtime = GovernedRuntime(
+                    agent,
+                    runtime_store,
+                    correction_publisher=correction_publisher,
+                )
+                if args.command == "mcp":
+                    from reglineage.runtime.mcp import serve_stdio
+
+                    serve_stdio(runtime)
+                    return 0
+                if args.command == "runtime-list":
+                    result = runtime.list_registered_analyses()
+                elif args.command == "runtime-get":
+                    result = runtime.get_capability(args.capability)
+                elif args.command == "runtime-issue":
+                    result = runtime.issue_capability(
+                        args.session, args.client_label
+                    )
+                elif args.command == "runtime-check":
+                    result = runtime.check_capability(args.capability)
+                elif args.command == "runtime-propose":
+                    result = runtime.get_repair_proposal(args.change)
+                elif args.command == "runtime-execute":
+                    result = runtime.execute(args.capability)
+                elif args.command == "runtime-approve-repair":
+                    _confirm("APPROVE REPAIR", args.proposal)
+                    result = runtime.approve_repair(
+                        args.proposal, args.reviewer, args.rationale
+                    )
+                elif args.command == "runtime-apply-repair":
+                    _confirm("APPLY REPAIR", args.approval)
+                    _require_live_loopback_write(settings, "Repair application")
+                    approval = runtime_store.get(RepairApproval, args.approval)
+                    proposal = runtime_store.get(
+                        RepairProposal, approval.proposal_hash
+                    )
+                    change = runtime_store.get(ChangeSet, proposal.change_hash)
+                    approved = runtime_store.get(
+                        GovernanceSnapshot, change.before_snapshot_hash
+                    )
+                    runtime.repair_control = SDKRegisteredRepairControl(
+                        settings, approved, metadata=agent.metadata
+                    )
+                    result = runtime.apply_repair(args.approval, args.applied_by)
+                elif args.command == "runtime-publish-correction":
+                    _confirm(
+                        "PUBLISH CORRECTION",
+                        f"{args.application}:{args.capability}:{args.idempotency_key}",
+                    )
+                    _require_live_loopback_write(
+                        settings, "Correction publication"
+                    )
+                    result = runtime.publish_correction(
+                        args.application,
+                        args.capability,
+                        args.idempotency_key,
+                    )
+                elif args.command == "runtime-build-handoff":
+                    _confirm("BUILD HANDOFF", args.receipt)
+                    result = runtime.build_handoff(args.receipt)
+                elif args.command == "runtime-get-handoff":
+                    result = runtime.get_correction_handoff(args.handoff)
+                elif args.command == "runtime-audit":
+                    result = runtime_store.list_audit(args.analysis_id)
+                else:
+                    result = runtime.inherit_correction(
+                        args.handoff, args.client_label
+                    )
+            _print(result)
+        except Exception as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        finally:
+            if runtime_store is not None:
+                runtime_store.close()
+            agent.close()
         return 0
 
     if args.command == "analytics-seed-datahub":

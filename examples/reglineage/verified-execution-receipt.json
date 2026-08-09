@@ -4,7 +4,7 @@
   "independent_mcp_status": "SKIPPED",
   "receipt": {
     "analysis_id": "analytics:fitness-retention-00000000002a0000",
-    "document_urn": "urn:li:document:reglineage_probe_week_2_abandonment_744ef39fcc76f34f",
+    "document_urn": "urn:li:document:reglineage_probe_week_2_abandonment_e17d972e3c40afee",
     "does_not_prove": [
       "legal compliance or legal advice",
       "reviewer identity or non-repudiation",
@@ -23,19 +23,19 @@
       ],
       [
         "manifest_hash",
-        "744ef39fcc76f34f90ab7356967599f4fc465b7cd8decc6dbb5f39c5713c92f2"
+        "e17d972e3c40afeedb1d49b064bb460c9790d1649077da8948bbcf03d804f9de"
       ],
       [
         "attestation_hash",
-        "49ef407657094189d78aae4cdf46e3f92cd71989da1a95d83b1564d439dbde62"
+        "0039d50a13bf85afbacf8054b8468c049964267c85f83dddabf56f447de21ffc"
       ],
       [
         "result_approval_hash",
-        "cf797d70549b713728df3f957a794e549c2c0a564868afc5d4e4fd795ef19f5d"
+        "e97f9f885065c4175e2d192061c1b4e45eb9d7d4674973807c413eda6ca61bfe"
       ],
       [
         "request_hash",
-        "5a42b42ca088e4e62afec7c82a18db891e8a057ed8709ba07897b21c4fa817e0"
+        "4463a1f1bf5dd24142fd2c4890ad4f8ad763c59fe8e2bc1c784a5833fe10b39d"
       ],
       [
         "source_gateway_identity",
@@ -43,7 +43,7 @@
       ],
       [
         "source_snapshot_anchors",
-        "950c8bebc29bf3c718ec87a8ed1e56fe7e7a4397804c0ade4b6261c9dee22326"
+        "3d586d87f5d27a72dc8096f5bc99b16c0fc40f406b95dd105f20a0150cf31c7c"
       ]
     ],
     "metadata_anchors": [
@@ -143,13 +143,13 @@
       "At verification time, fresh DataHub entity/aspect readback verified the published entities, approved Context Document, schema, lineage, and persistence of the execution-time source-anchor hash."
     ],
     "raw_sensitive_fields_released": 0,
-    "read_back_fingerprint": "683fa07329edfed9e344eecd9f3453e77da6a6138bfb243e7939d6d796200c88",
-    "receipt_hash": "72d2b73b3c03bb6627db077d333c55ba24c03b5ac29a151c174be8b8f0e279d1",
+    "read_back_fingerprint": "9df71303f8fc6be1a32d62867df115686d486a0b19f06996a2962648e5e940c7",
+    "receipt_hash": "b41234f6f05b38a6b86e14e338bc58ed2f1a048d6b69b65524cd1dd54c2f9543",
     "source_anchors": [
       [
         "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)",
         "55",
-        "1aada423db7c8cd1c13aabda3886a1324c6160830a8ebd0196220c64f3fde834"
+        "0ea7d68f6a95aa2a0db8f6681a6daa5da8da13aaa077fa2a51831a750941f8b5"
       ],
       [
         "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_workout_sessions,PROD)",
@@ -174,7 +174,7 @@
       "canonical SHA-256 published-graph comparison",
       "persistence of the execution-time source-anchor hash"
     ],
-    "verification_id": "verification:e07bbed4c06964e7",
+    "verification_id": "verification:cfa371d50b243c17",
     "verified_at": "2026-07-01T12:00:00Z"
   },
   "verification_basis": "temporary external DuckDB plus in-memory DataHub adapter"

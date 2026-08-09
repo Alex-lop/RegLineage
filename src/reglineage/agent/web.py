@@ -67,9 +67,15 @@ class DemoMutationRequest(BaseModel):
     confirmation: str = ""
 
 
-def build_default_service() -> GuidedAgentService:
+def build_default_service(
+    db_path: Path | None = None,
+    *,
+    tokenization_key: bytes | None = None,
+) -> GuidedAgentService:
     settings = Settings.from_env()
-    db_path = Path(os.getenv("REGLINEAGE_AGENT_DB", "var/reglineage_agent.db"))
+    db_path = db_path or Path(
+        os.getenv("REGLINEAGE_AGENT_DB", "var/reglineage_agent.db")
+    )
     api_key = os.getenv("OPENAI_API_KEY")
     model_name = os.getenv("REGLINEAGE_AGENT_MODEL")
     model = (
@@ -78,7 +84,7 @@ def build_default_service() -> GuidedAgentService:
         else ScriptedAgentModel()
     )
     key_text = os.getenv("REGLINEAGE_TOKENIZATION_KEY")
-    key = (
+    key = tokenization_key or (
         key_text.encode("utf-8")
         if key_text is not None
         else hashlib.sha256(os.urandom(32)).digest()

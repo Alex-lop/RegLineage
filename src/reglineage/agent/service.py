@@ -29,6 +29,7 @@ from reglineage.analytics.execution_models import (
     CompiledQuery,
     ResultReviewPackage,
     RuntimeAttestation,
+    SourceSnapshot,
 )
 from reglineage.analytics.execution_service import GovernedExecutionService
 from reglineage.analytics.fixtures import (
@@ -37,7 +38,6 @@ from reglineage.analytics.fixtures import (
     COHORT_OUTPUT_URN,
     CUSTOMER_PROFILES_URN,
     INPUT_URNS,
-    build_permission_state,
     build_purpose_contract,
     build_requested_fields,
     build_requested_joins,
@@ -70,10 +70,6 @@ from reglineage.analytics.receipt import verify_datahub_execution
 from reglineage.analytics.serialization import from_canonical
 from reglineage.analytics.service import AnalyticsWorkflowService
 from reglineage.analytics.store import AnalyticsStore
-from reglineage.analytics.synthetic_data import (
-    build_synthetic_sources,
-    source_snapshots,
-)
 from reglineage.analytics.source_gateway import (
     DuckDBSourceGateway,
     FixtureSourceGateway,
@@ -90,7 +86,6 @@ from reglineage.datahub.discovery import (
     ApprovedContextSnapshot,
     AssetSummary,
     CatalogDiscoveryGateway,
-    ContextKind,
 )
 from reglineage.datahub.publisher import IdempotencyConflictError
 
@@ -166,12 +161,24 @@ class GuidedAgentService:
     def close(self) -> None:
         self.store.close()
 
-    def start(self, question: str) -> dict[str, object]:
+    def start(
+        self, question: str, *, session_id: str | None = None
+    ) -> dict[str, object]:
         question = sanitize_text(question)
         if not question:
             raise ValueError("Question is required")
         now = datetime.now(timezone.utc)
-        session_id = f"agent:{uuid4().hex[:16]}"
+        if session_id is None:
+            session_id = f"agent:{uuid4().hex[:16]}"
+        elif not re.fullmatch(r"agent:repair:[0-9a-f]{16}", session_id):
+            raise ValueError("Replacement session ID is invalid")
+        else:
+            try:
+                self.store.load_agent_session(session_id)
+            except KeyError:
+                pass
+            else:
+                raise ValueError("Replacement session already exists")
         payload = {
             "discovered_assets": [],
             "inspected_asset_urns": [],
@@ -364,7 +371,12 @@ class GuidedAgentService:
         self._save(session_id, state=run.state.value, payload=session["payload"])
         return self.get_session(session_id)
 
-    def execute(self, session_id: str) -> dict[str, object]:
+    def execute(
+        self,
+        session_id: str,
+        *,
+        approved_source_snapshots: tuple[SourceSnapshot, ...] | None = None,
+    ) -> dict[str, object]:
         session = self.store.load_agent_session(session_id)
         if session["state"] != AnalyticsState.PLAN_APPROVED.value:
             raise PermissionError("Execution requires explicit plan approval")
@@ -390,6 +402,7 @@ class GuidedAgentService:
                 source_gateway=self.source_gateway,
                 metadata=self.metadata,
                 tokenization_key=self.tokenization_key,
+                approved_source_snapshots=approved_source_snapshots,
             )
         except Exception:
             run = self._current_run(run.analysis_id)
@@ -663,6 +676,12 @@ class GuidedAgentService:
             "mcp": {
                 "role": "EXTERNAL_READ_ONLY_VERIFIER",
                 "connection_status": "NOT_INSPECTABLE_FROM_BROWSER",
+            },
+            "reglineage_runtime": {
+                "role": "LOCAL_GOVERNED_MCP_RUNTIME",
+                "transport": "STDIO",
+                "connection_status": "NOT_INSPECTABLE_FROM_BROWSER",
+                "identity_assurance": "UNAUTHENTICATED_SUBMITTED_LABELS",
             },
         }
 

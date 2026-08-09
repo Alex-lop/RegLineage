@@ -228,6 +228,21 @@ def _keyed_snapshots(
     return tuple(snapshots)
 
 
+def _project_execution_fields(sources: SyntheticSources) -> SyntheticSources:
+    values: dict[str, tuple[dict[str, object], ...]] = {}
+    for table in SOURCE_LAYOUT:
+        names = tuple(
+            field
+            for field, _native_type in table.columns
+            if f"{table.asset_urn}#{field}" in _EXECUTION_FIELDS
+        )
+        values[table.batch_attribute] = tuple(
+            {name: row[name] for name in names}
+            for row in getattr(sources, table.batch_attribute)
+        )
+    return SyntheticSources(**values)
+
+
 def _validate_plan_and_metadata(
     plan: AnalysisPlan, metadata: AnalyticsMetadataGateway
 ) -> None:
@@ -249,9 +264,25 @@ def _validate_plan_and_metadata(
                 raise SourceBoundaryError(
                     f"DataHub schema mismatch: {table.asset_urn}#{field}"
                 )
+            identity = f"{table.asset_urn}#{field}"
+            if identity in _EXECUTION_FIELDS and (
+                passport.metadata_snapshot_hash
+                != plan.field_decision(identity).passport_snapshot_hash
+            ):
+                raise SourceBoundaryError(
+                    f"DataHub governance changed before source access: {identity}"
+                )
 
 
 def _filter_permissions(sources: SyntheticSources) -> tuple[SyntheticSources, int]:
+    if any(
+        row["plan_difficulty"] not in {"HIGH", "MODERATE", "EXPERIMENTAL"}
+        for row in sources.workout_sessions
+    ) or any(
+        row["subscription_tier"] not in {"PREMIUM", "STANDARD", "TRIAL"}
+        for row in sources.subscription_events
+    ):
+        raise SourceBoundaryError("Source cohort value is outside the registered domain")
     profiles = {str(row["email"]): row for row in sources.customer_profiles}
     biometrics = {str(row["email"]): row for row in sources.biometric_summaries}
     table_emails = (
@@ -321,8 +352,9 @@ class FixtureSourceGateway:
         self._gateway_invocation_attempts += 1
         _validate_plan_and_metadata(plan, metadata)
         self._source_open_attempts += 1
-        snapshots = _keyed_snapshots(self._sources, tokenization_key)
-        filtered, exclusions = _filter_permissions(self._sources)
+        sources = _project_execution_fields(self._sources)
+        snapshots = _keyed_snapshots(sources, tokenization_key)
+        filtered, exclusions = _filter_permissions(sources)
         batch = SourceBatch(
             filtered,
             source_snapshots=snapshots,
@@ -386,7 +418,11 @@ class DuckDBSourceGateway:
                     raise SourceBoundaryError(
                         f"DuckDB schema mismatch for {table.table_name}"
                     )
-                names = tuple(name for name, _ in table.columns)
+                names = tuple(
+                    name
+                    for name, _native_type in table.columns
+                    if f"{table.asset_urn}#{name}" in _EXECUTION_FIELDS
+                )
                 rows = connection.execute(
                     f"SELECT {', '.join(names)} FROM {table.table_name} ORDER BY email"
                 ).fetchall()

@@ -3,13 +3,15 @@
 </p>
 
 
-RegLineage turns one registered California retention question into a decision-ready Insight Brief under a current governed use contract—and refuses stale approval before source access.
+RegLineage is a terminal-first governed MCP runtime for Claude Code, Codex, and other agents. It issues hash-bound capabilities for registered analyses, explicitly checks current DataHub and keyed source evidence, suspends only affected operations, proposes a deterministic safe repair, and lets a later agent inherit the approved correction without inheriting approval authority.
+
+The included vertical slice still turns one registered California retention question into a decision-ready Insight Brief under a current governed use contract—and refuses stale approval before source access. The original regulatory workflow and fitness workflow remain available and independently tested.
 
 **A decision-ready Insight Brief with a use contract that can be revoked.**
 
 Organization-approved policy and explicit human workflow gates define the allowed use; regulatory evidence may only restrict it; configured source permission flags determine eligible demo records. DataHub stores and serves that governing evidence with schema, field governance, ownership, quality, lineage, and drift state. RegLineage owns the registered template, resolves and enforces the current contract, executes the fixed analysis, and frames the cautious experiment proposal. Neither DataHub nor RegLineage determines legal compliance or lawfulness.
 
-RegLineage is not general analytics, text-to-SQL, continuous monitoring, a compliance or causality determination, authenticated approval, or an autonomous agent.
+RegLineage is not general analytics, text-to-SQL, continuous monitoring, a compliance or causality determination, authenticated approval, or an autonomous approver/publisher. Client and reviewer names are submitted labels, not authenticated identities.
 
 The recorded demo uses deterministic guidance. When separately configured, an optional model may interpret bounded intent and return typed navigation directives; the service validates every directive. The model cannot authorize, author policy or SQL, access source rows, approve, execute, publish, mutate DataHub, or directly set or bypass workflow state.
 
@@ -30,6 +32,25 @@ uv run python scripts/rehearse_phase3a_demo.py
 ```
 
 The rehearsal uses a temporary external DuckDB file, a deterministic in-memory DataHub adapter, fixed time/IDs, and byte-compares six redacted artifacts in [examples/reglineage](examples/reglineage/). It labels this evidence `LOCAL_DETERMINISTIC`; it does not claim live DataHub verification.
+
+## Terminal-first runtime
+
+The additive runtime wraps the same deterministic plan, source, execution, approval, and publication boundaries. MCP exposes exactly eight allowlisted tools: `list_registered_analyses`, `get_capability`, `issue_capability`, `check_capability`, `execute_registered`, `get_repair_proposal`, `get_correction_handoff`, and `inherit_correction`. It exposes no plan/result/repair approval, repair application, DataHub publication, SQL, policy authoring, or caller-selected mutation.
+
+```shell
+export REGLINEAGE_DATAHUB_MODE=synthetic
+export REGLINEAGE_TOKENIZATION_KEY=local-runtime-key-at-least-32-bytes
+
+codex mcp add reglineage \
+  -- uv run python -m reglineage --db /absolute/path/reglineage-runtime.db mcp
+
+claude mcp add --transport stdio reglineage \
+  -- uv run python -m reglineage --db /absolute/path/reglineage-runtime.db mcp
+```
+
+Replace absolute paths and example keys locally; keep real secrets out of shell history, configuration, and version control. See [the terminal runtime contract](docs/runtime/terminal-first.md) for the flat CLI and complete safety contract. Change detection is explicit and action-triggered, not a watcher. The only registered repair restores `customer_profiles#email` from the observed demo `DENY` control to the fixed `ALLOW_TOKENIZED` control after a hash-bound human approval, compare-before-write, and fresh post-read. It never changes source rows. It opens a replacement analysis whose plan and result require independent approvals; old approvals never transfer. CLI control repair and correction publication require live loopback DataHub and explicit demo-mutation enablement; the synthetic graph is an in-process test boundary, not a cross-process publication store.
+
+The existing browser plan review, result review, and publication routes remain the legacy fitness workflow. “Terminal-only” applies to the new repair-control and correction-publication transitions; it does not remove or weaken those legacy routes.
 
 ## Six-step governed flow
 
@@ -83,16 +104,16 @@ uv run python -m reglineage serve --host 127.0.0.1 --port 8000
 
 `bootstrap-demo --replace` exclusively creates/replaces the configured DuckDB file and seeds the four DataHub datasets, field governance, policy, and regulatory reference, then exits. The live rehearsal mutates only exact `reglineage_probe_` evidence and restores the captured policy and field-governance aspects in `finally`.
 
-That automated mutation is acceptance infrastructure, not the judge path. The recorded proof changes the field-governance aspect through a direct DataHub-admin action outside RegLineage.
+That automated mutation is acceptance infrastructure, not the judge path. The judge path changes the field-governance aspect through a direct DataHub-admin action outside RegLineage.
 
-Technical optional tooling only: `--mcp` invokes a separately configured read-only verifier. Its current submission status is non-claiming `SKIPPED`; it is not submission evidence or part of the recorded demo.
+The MCP runtime is a local stdio control surface. Its synthetic mode is not live DataHub evidence; only an actually configured SDK read/write/readback run may be labeled live.
 
 ## Current evidence status
 
 - The locked offline suites, deterministic external-source rehearsal, artifact comparison, and container health smoke are CI requirements.
 - The zero-policy regression, external DuckDB execution, permission filtering, cohort suppression, strict publication/readback, and receipt failure matrix are automated.
 - Committed examples are secret-free local evidence, not proof of a live DataHub run.
-- Automated live loopback integration passed with exact aspect restoration; this is not a recorded browser proof.
+- Historical Phase 3A live loopback analytics integration passed with exact aspect restoration; the new runtime correction round-trip has not yet been run live and is not a recorded proof.
 - The real external-mutation browser screenshot and video are **pending**; no capture artifact is currently committed.
 - The hosted walkthrough uses synthetic application mode and is not evidence of live DataHub behavior.
 - A final hackathon `GO` still requires the clean public submission commit to pass CI plus inspected, secret-free capture artifacts and verified public links.

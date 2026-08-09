@@ -62,6 +62,12 @@ class ShapeRuleTest(unittest.TestCase):
             screen({"cohort": token}, CLOSED)
         self.assertEqual(caught.exception.reason, IDENTITY_TOKEN)
 
+    def test_direct_identifier_formats_are_blocked(self) -> None:
+        for value in ("SSN 123-45-6789", "call +1-202-555-0147"):
+            with self.subTest(value=value), self.assertRaises(EgressViolation) as caught:
+                screen({"cohort": value}, CLOSED)
+            self.assertEqual(caught.exception.reason, RAW_IDENTIFIER)
+
     def test_governed_aggregate_passes(self) -> None:
         payload = {
             "cohort": "HIGH/LOW/PREMIUM/ELEVATED",

@@ -136,16 +136,29 @@ class SourceGatewayTest(unittest.TestCase):
             for item in passports
             if item.asset_urn == CUSTOMER_PROFILES_URN and item.field_path == "age"
         )
+        current_index = passports.index(current)
         values = {
             item.name: getattr(current, item.name)
             for item in fields(DataUsePassport)
             if item.name != "metadata_snapshot_hash"
         }
         values["schema_field_type"] = "VARCHAR"
-        passports[passports.index(current)] = with_canonical_hash(
+        passports[current_index] = with_canonical_hash(
             DataUsePassport, **values
         )
         with self.assertRaisesRegex(SourceBoundaryError, "DataHub schema mismatch"):
+            DuckDBSourceGateway(self.path).load(
+                plan=self.plan,
+                metadata=InMemoryAnalyticsMetadataGateway(tuple(passports)),
+                tokenization_key=KEY,
+            )
+
+        values["schema_field_type"] = current.schema_field_type
+        values["quality_score"] = current.quality_score - 0.01
+        passports[current_index] = with_canonical_hash(
+            DataUsePassport, **values
+        )
+        with self.assertRaisesRegex(SourceBoundaryError, "governance changed"):
             DuckDBSourceGateway(self.path).load(
                 plan=self.plan,
                 metadata=InMemoryAnalyticsMetadataGateway(tuple(passports)),
@@ -182,6 +195,70 @@ class SourceGatewayTest(unittest.TestCase):
             plan=self.plan, metadata=self.metadata, tokenization_key=KEY
         )
         self.assertNotEqual(first.source_snapshots, changed.source_snapshots)
+
+    def test_unregistered_cohort_values_fail_at_the_source_boundary(self):
+        for column, statement, value in (
+            (
+                "plan_difficulty",
+                "UPDATE workout_sessions SET plan_difficulty = ?",
+                "customer-123",
+            ),
+            (
+                "subscription_tier",
+                "UPDATE subscription_events SET subscription_tier = ?",
+                "550e8400-e29b-41d4-a716-446655440000",
+            ),
+        ):
+            with self.subTest(column=column):
+                bootstrap_duckdb(self.path, replace=True)
+                connection = duckdb.connect(str(self.path))
+                connection.execute(statement, [value])
+                connection.close()
+                with self.assertRaisesRegex(
+                    SourceBoundaryError, "outside the registered domain"
+                ):
+                    DuckDBSourceGateway(self.path).load(
+                        plan=self.plan, metadata=self.metadata, tokenization_key=KEY
+                    )
+
+    def test_unused_physical_columns_do_not_enter_execution_or_source_hashes(self):
+        gateway = DuckDBSourceGateway(self.path)
+        first = gateway.load(
+            plan=self.plan, metadata=self.metadata, tokenization_key=KEY
+        )
+        connection = duckdb.connect(str(self.path))
+        connection.execute(
+            "UPDATE customer_profiles SET device_type = 'unused-change', "
+            "time_zone = 'unused-zone'"
+        )
+        connection.close()
+        repeated = gateway.load(
+            plan=self.plan, metadata=self.metadata, tokenization_key=KEY
+        )
+        self.assertEqual(first.source_snapshots, repeated.source_snapshots)
+
+        passports = list(build_passports())
+        current = next(
+            item
+            for item in passports
+            if item.asset_urn == CUSTOMER_PROFILES_URN
+            and item.field_path == "device_type"
+        )
+        values = {
+            item.name: getattr(current, item.name)
+            for item in fields(DataUsePassport)
+            if item.name != "metadata_snapshot_hash"
+        }
+        values["quality_score"] = current.quality_score - 0.01
+        passports[passports.index(current)] = with_canonical_hash(
+            DataUsePassport, **values
+        )
+        observed = gateway.load(
+            plan=self.plan,
+            metadata=InMemoryAnalyticsMetadataGateway(tuple(passports)),
+            tokenization_key=KEY,
+        )
+        self.assertEqual(first.source_snapshots, observed.source_snapshots)
 
     def test_source_batch_is_opaque_and_external_execution_is_aggregate_only(self):
         gateway = DuckDBSourceGateway(self.path)

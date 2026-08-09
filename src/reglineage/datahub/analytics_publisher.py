@@ -16,7 +16,6 @@ from reglineage.analytics.output_schema import (
     DATASET_DESCRIPTION,
     FLOW_DESCRIPTION,
     JOB_DESCRIPTION,
-    build_field_lineage,
     column_lineage_dict,
     field_lineage_summary,
     output_type,
@@ -474,6 +473,7 @@ class SDKAnalyticsPublisher:
             if isinstance(item, dict) and item.get("fieldPath")
         )
         info = self._aspect(document, "documentInfo")
+        settings = self._aspect(document, "documentSettings")
         contents = info.get("contents") or {}
         text = str(contents.get("text") or info.get("text") or "")
         related: list[str] = []
@@ -488,11 +488,11 @@ class SDKAnalyticsPublisher:
             str(key): str(value)
             for key, value in (info.get("customProperties") or {}).items()
         }
-        status_raw = info.get("status") or "PUBLISHED"
+        status_raw = info.get("status")
         status = (
-            str(status_raw.get("state") or "PUBLISHED")
+            str(status_raw.get("state") or "")
             if isinstance(status_raw, dict)
-            else str(status_raw)
+            else str(status_raw or "")
         )
         edges: list[tuple[str, str]] = []
         for upstream, downstream in governed_lineage:
@@ -519,7 +519,9 @@ class SDKAnalyticsPublisher:
                 "title": str(info.get("title") or ""),
                 "text": text,
                 "status": status,
-                "show_in_global_context": bool(info.get("showInGlobalContext", True)),
+                "show_in_global_context": settings.get(
+                    "showInGlobalContext", info.get("showInGlobalContext", True)
+                ),
                 "related_asset_urns": tuple(sorted(related)),
                 "custom_properties": custom,
             } if document is not None else None,
@@ -588,6 +590,8 @@ def _verify_read_back(
         raise RuntimeError("Context Document content mismatch")
     if str(document.get("status")) != "PUBLISHED":
         raise RuntimeError("Context Document is not published")
+    if document.get("show_in_global_context") is not True:
+        raise RuntimeError("Context Document is not globally visible")
     if set(document.get("related_asset_urns", ())) != set(payload.related_asset_urns):
         raise RuntimeError("Context Document related assets mismatch")
     custom = document.get("custom_properties")
