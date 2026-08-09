@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Event
 
 from reglineage.canonical import canonical_sha256
 from reglineage.runtime import (
@@ -241,7 +242,7 @@ class CapabilityRuntimeTest(unittest.TestCase):
             ),
             start=2,
         ):
-            value = lease(f"lease-hard-{index}", zone=True)
+            value = lease(f"lease-hard-{index}", zone=True, epoch=index)
             self.issue(value)
             change = event(f"event-hard-{index}", epoch=index, effect=effect)
             self.runtime.assess_event(change)
@@ -401,6 +402,88 @@ class CapabilityRuntimeTest(unittest.TestCase):
             outcomes = list(pool.map(complete, ("worker:a", "worker:b")))
         self.assertCountEqual(outcomes, ("won", "fenced"))
         self.assertEqual(self.runtime.lease_status(value.lease_id).state, LeaseState.SUSPENDED)
+
+    def test_same_instance_read_waits_for_issue_commit(self) -> None:
+        value = lease("lease-atomic-read", zone=True)
+        append_entered, release_append, reader_started = Event(), Event(), Event()
+        original_append = self.runtime._append_transition
+
+        def paused_append(*args: object, **kwargs: object):
+            append_entered.set()
+            if not release_append.wait(2):
+                raise AssertionError("test did not release paused transition")
+            return original_append(*args, **kwargs)
+
+        def read_status():
+            reader_started.set()
+            return self.runtime.lease_status(value.lease_id)
+
+        self.runtime._append_transition = paused_append  # type: ignore[method-assign]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            writer = pool.submit(
+                self.runtime.issue_lease,
+                value,
+                actor="reviewer",
+                idempotency_key="issue:atomic-read",
+            )
+            self.assertTrue(append_entered.wait(1))
+            reader = pool.submit(read_status)
+            self.assertTrue(reader_started.wait(1))
+            try:
+                with self.assertRaises(TimeoutError):
+                    reader.result(timeout=0.05)
+            finally:
+                release_append.set()
+            self.assertEqual(writer.result().state, LeaseState.ACTIVE)
+            self.assertEqual(reader.result().state, LeaseState.ACTIVE)
+        self.runtime._append_transition = original_append  # type: ignore[method-assign]
+
+    def test_lease_issuance_checks_newer_accepted_relevant_events(self) -> None:
+        self.runtime.assess_event(event("event-before-issuance", epoch=2))
+        with self.assertRaisesRegex(BoundaryDenied, "accepted relevant event"):
+            self.issue(lease("lease-stale-at-issuance", zone=True, epoch=1))
+
+        unrelated = lease("lease-unrelated-at-issuance", zone=False, epoch=1)
+        self.issue(unrelated)
+        self.assertEqual(
+            self.runtime.lease_status(unrelated.lease_id).state, LeaseState.ACTIVE
+        )
+
+        old = lease("lease-replacement-old", zone=True, epoch=2)
+        self.issue(old)
+        restriction = event("event-replacement-restriction", epoch=3)
+        self.runtime.assess_event(restriction)
+        pending = self.runtime.lease_status(old.lease_id)
+        self.runtime.complete_revalidation(
+            old.lease_id,
+            restriction.event_id,
+            RevalidationOutcome.RESTRICTION_CONFIRMED,
+            actor="revalidator",
+            idempotency_key="revalidate:replacement-old",
+            expected_fencing_epoch=pending.fencing_epoch,
+            datahub_readback_verified=True,
+        )
+        self.runtime.assess_event(event("event-after-suspension", epoch=4))
+        stale_replacement = lease(
+            "lease-stale-replacement",
+            zone=True,
+            epoch=3,
+            replacement_for=old.lease_id,
+        )
+        with self.assertRaisesRegex(BoundaryDenied, "accepted relevant event"):
+            self.issue(stale_replacement, verified=True)
+
+        current_replacement = lease(
+            "lease-current-replacement",
+            zone=True,
+            epoch=4,
+            replacement_for=old.lease_id,
+        )
+        self.issue(current_replacement, verified=True)
+        self.assertEqual(
+            self.runtime.lease_status(current_replacement.lease_id).state,
+            LeaseState.ACTIVE,
+        )
 
     def test_transition_idempotency_requires_exact_retry_and_single_audit(self) -> None:
         suspended = lease("lease-idempotent-suspend", zone=True)
@@ -634,6 +717,60 @@ class CapabilityRuntimeTest(unittest.TestCase):
         self.assertIsNotNone(impact)
         self.assertTrue(impact.stale)
         self.assertFalse(impact.publishable)
+
+    def test_result_staleness_idempotency_rejects_changed_content(self) -> None:
+        value = lease("lease-result-impact-idempotency", zone=True)
+        self.issue(value)
+        issued = self.runtime.lease_status(value.lease_id)
+        post = self.runtime.enforce_boundary(
+            value.lease_id,
+            Boundary.POST_EXECUTION,
+            expected_lease_hash=value.lease_hash,
+            approval_hash=value.approval_hashes[0],
+            expected_fencing_epoch=issued.fencing_epoch,
+            expected_policy_epoch=issued.policy_epoch,
+        )
+        result = hashed(
+            ResultCandidate,
+            result_id="result-impact-idempotency",
+            lease_id=value.lease_id,
+            output_hash=digest("sealed aggregates"),
+            plan_approval_hash=value.approval_hashes[0],
+            created_at=NOW + timedelta(seconds=1),
+        )
+        self.runtime.register_result(result, post)
+        change = event("event-result-impact-idempotency", epoch=2)
+        self.runtime.assess_event(change)
+        prior = self.runtime.result_impact(result.result_id)
+        self.assertIsNotNone(prior)
+
+        exact = self.runtime.mark_result_stale(
+            result.result_id,
+            change.event_id,
+            reason=prior.reason,
+            idempotency_key="result-impact:semantic-retry",
+        )
+        self.assertEqual(exact, prior)
+        with self.assertRaisesRegex(IdempotencyConflict, "changed content"):
+            self.runtime.mark_result_stale(
+                result.result_id,
+                change.event_id,
+                reason="contradictory reason",
+                idempotency_key="result-impact:changed-reason",
+            )
+        with self.assertRaisesRegex(IdempotencyConflict, "changed content"):
+            self.runtime.mark_result_stale(
+                "different-result",
+                change.event_id,
+                reason=prior.reason,
+                idempotency_key=prior.idempotency_key,
+            )
+        with sqlite3.connect(self.db) as connection:
+            count = connection.execute(
+                "SELECT COUNT(*) FROM result_impacts WHERE result_id = ?",
+                (result.result_id,),
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
 
     def test_verified_replacement_supersedes_without_reviving_old_lease(self) -> None:
         old = lease("lease-old", zone=True)

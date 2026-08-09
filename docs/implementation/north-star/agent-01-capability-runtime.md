@@ -15,13 +15,13 @@
 | DEMO-05 | Enter pending on event acceptance, fail closed at affected boundaries, suspend only the zone lease, preserve fallback | PASS | `CapabilityRuntime.assess_event`; `complete_revalidation`; `enforce_boundary` | `test_selective_pending_then_suspension_keeps_unrelated_capability_active`; `test_pending_blocks_only_event_intersecting_boundaries` |
 | DEMO-10 | Activate only a separately verified replacement and terminally supersede the old lease | PASS | `issue_lease`; `complete_revalidation`; `supersede_lease` | `test_verified_replacement_supersedes_without_reviving_old_lease`; `test_datahub_outage_cannot_complete_revalidation_or_activate_replacement` |
 | NS-01 | Control an immutable lease rather than a client | PASS | `CapabilityLease`; per-lease transition keys | Selective-suspension test keeps the same client attribution and unrelated lease active |
-| NS-02 | Bind every required scope/evidence/time/client field and seal results to the approval actually checked | PASS | `LeaseScope`; `CapabilityLease`; `BoundaryGrant.approval_hash`; canonical `approval_context_hash` | `test_expiry_tampered_hashes_and_stale_approvals_fail_closed`; `test_result_candidate_binds_checked_plan_approval` |
+| NS-02 | Bind every required scope/evidence/time/client field and seal results to the approval actually checked | PASS | `LeaseScope`; `CapabilityLease`; `BoundaryGrant.approval_hash`; canonical `approval_context_hash`; relevant-event issuance check | `test_expiry_tampered_hashes_and_stale_approvals_fail_closed`; `test_result_candidate_binds_checked_plan_approval`; `test_lease_issuance_checks_newer_accepted_relevant_events` |
 | NS-03 | Leave irrelevant changes and unrelated tools active | PASS | exact intersection in `_build_assessment` | `test_selective_pending_then_suspension_keeps_unrelated_capability_active` |
 | NS-04 | Put ambiguous exact intersections pending and block only affected boundaries | PASS | `ChangeEvent.affected_boundaries`; `PENDING_REVALIDATION` | `test_pending_blocks_only_event_intersecting_boundaries` |
 | NS-05 | Suspend repairable restriction; revoke exact hard denial | PASS | `complete_revalidation`; `ChangeEffect.hard_denial` | selective-suspension and `test_hard_denial_effects_revoke_exact_lease` |
-| NS-06 | Never revive an old lease, reuse stale approval, or seal a result under an unchecked approval | PASS | terminal transition graph; replacement-only issuance; grant/lease/candidate approval equality | `test_verified_replacement_supersedes_without_reviving_old_lease`; stale-approval and result-approval tests |
-| NS-07 | Require lease epoch and fence at every boundary and stop both named races | PASS | required `expected_fencing_epoch`/`expected_policy_epoch`; `BoundaryGrant`; `enforce_boundary`; `register_result` | both boundary-race tests, including omission and current-epoch bypass attempts |
-| NS-12 | Preserve exact-idempotent, append-only, fully reconstructed state across restart and concurrency | PASS | SQLite WAL/transactions/unique fences; complete transition/audit-chain validation | `test_transition_idempotency_requires_exact_retry_and_single_audit`; missing-predecessor, duplicate/out-of-order, concurrency, restart, and tamper tests |
+| NS-06 | Never revive an old lease, reuse stale approval, or seal a result under an unchecked approval | PASS | terminal transition graph; exact relevant-event issuance fence; replacement-only issuance; grant/lease/candidate approval equality | `test_verified_replacement_supersedes_without_reviving_old_lease`; `test_lease_issuance_checks_newer_accepted_relevant_events`; stale-approval and result-approval tests |
+| NS-07 | Require lease epoch and fence at every boundary and stop both named races | PASS | issuance check against accepted relevant epochs; required `expected_fencing_epoch`/`expected_policy_epoch`; `BoundaryGrant`; `enforce_boundary`; `register_result` | `test_lease_issuance_checks_newer_accepted_relevant_events`; both boundary-race tests, including omission and current-epoch bypass attempts |
+| NS-12 | Preserve exact-idempotent, append-only, fully reconstructed state across restart and concurrency | PASS | serialized shared-connection reads/writes; SQLite WAL/transactions/unique fences; exact result-impact retries; complete transition/audit-chain validation | `test_same_instance_read_waits_for_issue_commit`; `test_result_staleness_idempotency_rejects_changed_content`; transition-idempotency, missing-predecessor, duplicate/out-of-order, concurrency, restart, and tamper tests |
 | NS-14 | Accept only the exact protected truth-label vocabulary | PASS | `TruthLabel`; `ChangeEvent.__post_init__` | `test_truth_labels_use_only_the_north_star_vocabulary` |
 
 ## IMPLEMENTED BEHAVIOR
@@ -39,6 +39,14 @@ Focused rework cycle 1 binds the approval checked at `POST_EXECUTION` into `Boun
 | Transition reconstruction | Deleting fencing epoch 0 still returned `PENDING_REVALIDATION` after restart | `test_restart_rejects_missing_transition_predecessor` |
 | Truth vocabulary | Canonically hashed `CURRENT_TRAFFIC` event constructed successfully | `test_truth_labels_use_only_the_north_star_vocabulary` |
 
+Focused rework cycle 2 serializes every public operation on the runtime's shared SQLite connection, fences lease issuance against already accepted newer exact-scope events, and makes result-staleness retries exact and immutable.
+
+| Rework blocker | Reproduced on `0d1bd29d4f212a6a539d3602d3860de39ab8fa93` | Fixed evidence |
+|---|---|---|
+| Same-instance partial reads | A read between lease insertion and its initial transition raised `Lease has no initial transition` | `test_same_instance_read_waits_for_issue_commit` |
+| Stale issuance behind an accepted event | A matching epoch-1 lease became `ACTIVE` after an epoch-2 event was accepted | `test_lease_issuance_checks_newer_accepted_relevant_events` |
+| Result-impact idempotency | A contradictory reason with a new key silently returned the earlier impact | `test_result_staleness_idempotency_rejects_changed_content` |
+
 Public interfaces are `CapabilityRuntime.issue_lease`, `lease_status`, `assess_event`, `enforce_boundary`, `complete_revalidation`, `suspend_scope`, `supersede_lease`, `register_result`, `mark_result_stale`, `result_impact`, `transitions`, and `audit_trail`, plus the frozen types exported by `reglineage.runtime`.
 
 Client identity is recorded only as attribution metadata. The runtime does not claim authentication. Event labels are caller-supplied `OBSERVED`, `INFERRED`, `HISTORICAL`, `LIVE_REPLAYED`, `INJECTED`, or `LEGACY_SYNTHETIC` evidence labels; this package does not poll and makes no CDC or current-traffic claim.
@@ -47,9 +55,9 @@ Client identity is recorded only as attribution metadata. The runtime does not c
 
 | Command or test | Observed result | Evidence artifact |
 |---|---|---|
-| `uv run --locked python -m unittest tests.unit.test_capabilities tests.unit.test_capability_enforcement tests.unit.test_capability_attestation tests.unit.test_canonical tests.unit.test_source_gateway tests.unit.test_analytics_phase2a tests.unit.test_analytics_phase2b tests.unit.test_analytics_phase2c tests.unit.test_workflow_phase1b tests.unit.test_agent_phase3a` | PASS, 141 tests, pre-work locked baseline | Existing named test modules |
-| `uv run --locked python -m unittest tests.capability.test_capability_runtime -v` | PASS, 16 tests | `tests/capability/test_capability_runtime.py` |
-| `uv run --locked python -m unittest discover -s tests/capability -v` | PASS, 30 tests | `tests/capability/**` |
+| `uv run --locked python -m unittest tests.unit.test_capabilities tests.unit.test_capability_enforcement tests.unit.test_capability_attestation tests.unit.test_canonical tests.unit.test_source_gateway tests.unit.test_analytics_phase2a tests.unit.test_analytics_phase2b tests.unit.test_analytics_phase2c tests.unit.test_workflow_phase1b tests.unit.test_agent_phase3a` | PASS, 141 tests, cycle-2 locked-baseline rerun | Existing named test modules |
+| `uv run --locked python -m unittest tests.capability.test_capability_runtime -v` | PASS, 19 tests | `tests/capability/test_capability_runtime.py` |
+| `uv run --locked python -m unittest discover -s tests/capability -v` | PASS, 33 tests | `tests/capability/**` |
 | `git diff --cached --check && git diff --check` | PASS, no whitespace errors | Git output reproduced at handoff |
 | Ownership audit against `bc1a8bfdfcc5046e1e0429c1a6f260d31cbde877` | PASS, all 15 paths are inside the Agent 1 allowlist | `git diff --name-status` reproduced at handoff |
 
@@ -63,7 +71,7 @@ The implementation imports the existing canonical serializer/hash and does not m
 - `datahub_readback_verified=True` is an integration assertion, not an internal DataHub call. Agent 5 must derive it exclusively from successful existing strict publication and fresh readback. Tests prove false/outage cannot activate a replacement.
 - Event assessment scans leases linearly. This is deliberate for the deadline slice; add indexed scope tables only if measured portfolio latency requires them.
 - Out-of-order suppression assumes a later epoch in one event stream is a complete governance snapshot covering earlier epochs. Agent 3 must preserve and document that stream contract.
-- SQLite provides process-safe transactional fencing for the terminal slice; this is not a claim of distributed consensus.
+- SQLite provides process-safe transactional fencing for the terminal slice. Operations on one runtime instance's shared connection are intentionally serialized; this is not a claim of distributed consensus.
 
 ## NORTH-STAR TENSIONS
 
@@ -71,7 +79,7 @@ None.
 
 ## HANDOFF INTERFACES
 
-- **Agent 2:** construct immutable `LeaseScope`, `CapabilityLease`, and `ResultCandidate` records for versioned registered NYC Taxi tools; own the fixed deterministic borough repair recipe and inactive physical candidate within `src/reglineage/replay/**`. Supply canonical policy, permission, metadata, lineage, approval, source-watermark, and output hashes; do not place rows in runtime records.
+- **Agent 2:** construct immutable `LeaseScope`, `CapabilityLease`, and `ResultCandidate` records for versioned registered NYC Taxi tools; own the fixed deterministic borough repair recipe and inactive physical candidate within `src/reglineage/replay/**`. Supply canonical policy, permission, metadata, lineage, approval, source-watermark, and output hashes at the latest accepted relevant policy epoch; do not place rows in runtime records.
 - **Agent 3:** construct `ChangeEvent` with a stable stream ID, strictly monotonic complete-snapshot epoch, exact affected datasets/fields/operations/tools/lineage/boundaries, and `TruthLabel`; own polling, demo mutation, ContextPatch, and publication/readback representation within `src/reglineage/monitoring/**`. Semantic retries are idempotent.
 - **Agent 4:** implement the isolated client-neutral MCP server/protocol in `src/reglineage/mcp_runtime/**` and the portable `skills/reglineage-runtime/**` package/examples. Consume runtime status/request interfaces without adding approval authority or implementing repair/publication internals.
 - **Agent 5 integration requests:** inject one `CapabilityRuntime` into shared composition; wire Agent 2 replay/repair, Agent 3 DataHub/ContextPatch, and Agent 4 MCP interfaces; call `enforce_boundary` with required epochs before source open, after execution, before result release, before database commit, and before DataHub publication; carry the prior grant's epochs; call `register_result` only with the current post-execution grant; derive `datahub_readback_verified` from strict fresh readback; expose no client approval method.

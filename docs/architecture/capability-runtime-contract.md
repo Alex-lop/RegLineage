@@ -63,7 +63,7 @@ close() -> None
 ## Invariants and semantics
 
 1. A client is never suspended. Only the exact immutable lease changes state.
-2. Issuance validates the canonical lease hash and the approval-context hash covering tool/version, purpose, jurisdiction, scope, policy, permission, metadata, lineage, watermark, and policy epoch.
+2. Issuance validates the canonical lease hash and the approval-context hash covering tool/version, purpose, jurisdiction, scope, policy, permission, metadata, lineage, watermark, and policy epoch. It also rejects a new or replacement lease when any already accepted, exactly intersecting event has a newer policy epoch; newer events for unrelated scopes do not block issuance.
 3. An event is relevant only when the dataset and tool intersect and every non-empty field, operation, and lineage selector also intersects. Irrelevant events append an assessment and do not transition the lease.
 4. An accepted relevant event transitions only matching `ACTIVE` leases to `PENDING_REVALIDATION`, increments their fencing epoch, advances their policy epoch monotonically, and marks their existing results stale/non-publishable. Already-pending matching leases receive another append-only fencing transition with the union of blocked boundaries.
 5. Pending leases fail closed only at the event's affected boundaries. Other boundaries remain available only for that same scoped lease; unrelated leases remain `ACTIVE`.
@@ -71,15 +71,16 @@ close() -> None
 7. A lease never returns to `ACTIVE`. Safe revalidation or repair requires a separately issued replacement lease. The predecessor becomes `SUPERSEDED` only after the replacement is verified and active.
 8. A replacement lease cannot be issued without the caller attesting successful DataHub publication and fresh readback. This flag is an integration boundary; Agent 5 must supply it only from the existing strict verified-readback path. An outage or failed readback leaves the old lease pending/suspended and creates no replacement.
 9. Boundary enforcement requires and checks the persisted canonical lease, bound approval hash, current state, expiry, expected policy epoch, and expected fencing epoch at every call. Source-open uses the issued status epochs; every later boundary carries the prior check's epochs. Omitting either input is a call error. Any intervening relevant event changes state/fence and stops affected egress even if a caller tries to substitute current epochs.
-10. A `ResultCandidate` can be stored only with a matching current `POST_EXECUTION` grant and its `plan_approval_hash` must equal the exact lease-bound approval recorded in that grant. Historical candidate rows never change; `ResultImpact` records staleness separately.
+10. A `ResultCandidate` can be stored only with a matching current `POST_EXECUTION` grant and its `plan_approval_hash` must equal the exact lease-bound approval recorded in that grant. Historical candidate rows never change; `ResultImpact` records staleness separately. An exact result-impact retry may return the immutable prior record, including under a new key; a changed reason or key reuse for another result/event fails.
 11. All transitions, result impacts, and audit evidence append. Exact transition retries return the existing record without duplicate audit evidence; changed lease, event, outcome, target, reason, replacement, boundaries, or policy content under one key fails. State is reconstructed only after validating the complete ordered transition fence, state, policy-epoch, and hash-link chain after restart.
 12. Out-of-order events at or below a stream's accepted monotonic epoch are stored and labeled `OUT_OF_ORDER_ALREADY_COVERED_BY_STREAM_WATERMARK`; they do not regress state. This assumes each source stream's later epoch is a complete snapshot of earlier governance state. Agent 3 must preserve that source contract.
 
 ## SQLite storage semantics
 
 - SQLite runs in WAL mode with foreign keys, a 30-second busy timeout, and `BEGIN IMMEDIATE` write transactions.
+- The runtime's re-entrant lock serializes every operation on its shared SQLite connection, including public reads and close, so a same-instance reader observes either pre-transaction or committed state, never a writer's partial transaction. Separate runtime instances retain SQLite's transaction/fence behavior.
 - `(lease_id, fencing_epoch)` is unique, so concurrent writers cannot both win the same state transition.
-- Transition and result-impact idempotency keys are unique. Exact transition retries return the existing immutable record without another audit entry; changed material reuse fails.
+- Transition and result-impact idempotency keys are unique. Exact transition and semantic result-impact retries return the existing immutable record without another row or audit entry; changed material reuse fails.
 - Event IDs, event hashes, and semantic event keys are unique. Exact or semantically duplicate delivery returns the already committed assessments without another transition.
 - Lease, event, assessment, result, transition, impact, and audit payloads are canonical JSON. Loading rebuilds typed records and revalidates their hashes.
 - `CapabilityTransition.previous_transition_hash` and `AuditEvidence.previous_audit_hash` form per-subject chains. Status and read APIs validate every transition's canonical hash, contiguous fence, prior state, monotonic policy epoch, and predecessor hash before trusting the latest state.

@@ -317,7 +317,8 @@ class CapabilityRuntime:
         self._conn.executescript(_SCHEMA)
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -353,6 +354,16 @@ class CapabilityRuntime:
                 if prior.lease_hash != lease.lease_hash:
                     raise IdempotencyConflict("Lease identity reused with changed content")
                 return self._status(conn, lease.lease_id)
+            newer_events = conn.execute(
+                "SELECT payload_json FROM change_events WHERE policy_epoch > ? ORDER BY policy_epoch",
+                (lease.policy_epoch,),
+            ).fetchall()
+            for row in newer_events:
+                accepted_event = _event(row["payload_json"])
+                if self._build_assessment(lease, accepted_event, False).relevant:
+                    raise BoundaryDenied(
+                        "Lease policy epoch is stale for an accepted relevant event"
+                    )
             if lease.replacement_for:
                 previous = self._status(conn, lease.replacement_for)
                 if previous.state not in {
@@ -393,7 +404,8 @@ class CapabilityRuntime:
             return self._status(conn, lease.lease_id)
 
     def lease_status(self, lease_id: str) -> LeaseStatus:
-        return self._status(self._conn, lease_id)
+        with self._lock:
+            return self._status(self._conn, lease_id)
 
     def assess_event(
         self, event: ChangeEvent, *, actor: str = "change-monitor"
@@ -843,27 +855,30 @@ class CapabilityRuntime:
             )
 
     def result_impact(self, result_id: str) -> ResultImpact | None:
-        row = self._conn.execute(
-            "SELECT payload_json FROM result_impacts WHERE result_id = ? ORDER BY rowid DESC LIMIT 1",
-            (result_id,),
-        ).fetchone()
-        return None if row is None else _result_impact(row["payload_json"])
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT payload_json FROM result_impacts WHERE result_id = ? ORDER BY rowid DESC LIMIT 1",
+                (result_id,),
+            ).fetchone()
+            return None if row is None else _result_impact(row["payload_json"])
 
     def audit_trail(self, subject_id: str) -> tuple[AuditEvidence, ...]:
-        rows = self._conn.execute(
-            "SELECT payload_json FROM runtime_audit WHERE subject_id = ? ORDER BY rowid",
-            (subject_id,),
-        ).fetchall()
-        trail = tuple(_audit(row["payload_json"]) for row in rows)
-        previous = None
-        for item in trail:
-            if item.previous_audit_hash != previous:
-                raise RuntimeContractError("Audit hash chain is broken")
-            previous = item.audit_hash
-        return trail
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT payload_json FROM runtime_audit WHERE subject_id = ? ORDER BY rowid",
+                (subject_id,),
+            ).fetchall()
+            trail = tuple(_audit(row["payload_json"]) for row in rows)
+            previous = None
+            for item in trail:
+                if item.previous_audit_hash != previous:
+                    raise RuntimeContractError("Audit hash chain is broken")
+                previous = item.audit_hash
+            return trail
 
     def transitions(self, lease_id: str) -> tuple[CapabilityTransition, ...]:
-        return self._validated_transitions(self._conn, lease_id)
+        with self._lock:
+            return self._validated_transitions(self._conn, lease_id)
 
     @staticmethod
     def _validated_transitions(
@@ -1084,13 +1099,30 @@ class CapabilityRuntime:
         now: datetime,
     ) -> ResultImpact:
         row = conn.execute(
-            "SELECT payload_json FROM result_impacts WHERE idempotency_key = ? OR (result_id = ? AND event_id = ?)",
-            (idempotency_key, result_id, event_id),
+            "SELECT payload_json FROM result_impacts WHERE idempotency_key = ?",
+            (idempotency_key,),
         ).fetchone()
         if row:
             prior = _result_impact(row["payload_json"])
-            if prior.result_id != result_id or prior.event_id != event_id:
-                raise IdempotencyConflict("Result-impact idempotency key reused")
+            if (
+                prior.result_id != result_id
+                or prior.event_id != event_id
+                or prior.reason != reason
+            ):
+                raise IdempotencyConflict(
+                    "Result-impact idempotency key reused with changed content"
+                )
+            return prior
+        row = conn.execute(
+            "SELECT payload_json FROM result_impacts WHERE result_id = ? AND event_id = ?",
+            (result_id, event_id),
+        ).fetchone()
+        if row:
+            prior = _result_impact(row["payload_json"])
+            if prior.reason != reason:
+                raise IdempotencyConflict(
+                    "Result-impact retry reused immutable identity with changed content"
+                )
             return prior
         if not conn.execute(
             "SELECT 1 FROM result_candidates WHERE result_id = ?", (result_id,)
