@@ -527,7 +527,7 @@ def prepare_patch(
         validated_at=NOW,
     )
     service.record_repair_validation(evidence)
-    repair_approval = service.approve_repair(
+    repair_approval = service.approve_repair_validation(
         evidence.evidence_hash,
         reviewer="repair-reviewer",
         rationale="Fixed recipe and candidate evidence reviewed",

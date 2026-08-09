@@ -26,7 +26,7 @@ from .models import (
     PollDisposition,
     PollObservation,
     PublicationReceipt,
-    RepairApproval,
+    RepairValidationApproval,
     RepairValidationEvidence,
     RestorationReceipt,
     hashed,
@@ -220,8 +220,8 @@ def _repair_evidence(value: dict[str, object]) -> RepairValidationEvidence:
     )
 
 
-def _repair_approval(value: dict[str, object]) -> RepairApproval:
-    return RepairApproval(
+def _repair_approval(value: dict[str, object]) -> RepairValidationApproval:
+    return RepairValidationApproval(
         approval_id=str(value["approval_id"]),
         event_id=str(value["event_id"]),
         repair_validation_hash=str(value["repair_validation_hash"]),
@@ -526,7 +526,7 @@ class MonitoringStore:
                 raise KeyError(evidence_hash)
             return _repair_evidence(json.loads(row["payload_json"]))
 
-    def save_repair_approval(self, approval: RepairApproval) -> None:
+    def save_repair_approval(self, approval: RepairValidationApproval) -> None:
         with self._transaction() as conn:
             row = conn.execute(
                 "SELECT payload_json FROM repair_approvals WHERE approval_id = ?",
@@ -546,7 +546,7 @@ class MonitoringStore:
                 ),
             )
 
-    def repair_approval(self, approval_hash: str) -> RepairApproval:
+    def repair_approval(self, approval_hash: str) -> RepairValidationApproval:
         with self._lock:
             row = self._conn.execute("SELECT payload_json FROM repair_approvals WHERE approval_hash = ?", (approval_hash,)).fetchone()
             if row is None:
