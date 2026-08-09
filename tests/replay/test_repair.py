@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import fields
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -26,8 +27,11 @@ from reglineage.replay import (
 )
 from reglineage.replay.models import hashed as replay_hashed
 from reglineage.replay.registry import (
+    BOROUGH_TOOL_ID,
     GOVERNED_BOROUGH_VIEW,
     PERSISTED_BOROUGH_RELATION,
+    ZONE_OUTPUT_URN,
+    ZONE_SCOPE,
 )
 from reglineage.runtime import (
     Boundary,
@@ -193,6 +197,55 @@ class BoroughRepairTest(unittest.TestCase):
             self.proposal.replacement_scope.scope_hash,
             borough_candidate_manifest().lease_scope.scope_hash,
         )
+
+    def test_proposal_accepts_only_the_active_zone_event_operation_scope(self) -> None:
+        values = {
+            field.name: getattr(self.event, field.name)
+            for field in fields(self.event)
+            if field.name != "event_hash"
+        }
+
+        def event(**changes):
+            return runtime_hashed(ChangeEvent, **(values | changes))
+
+        agent3_event = event(
+            event_id="agent3-zone-restriction",
+            stream_id="datahub-poll:nyc-taxi-replay:PULocationID",
+            source="datahub-complete-snapshot-poll",
+            affected_operations=("COUNT", "FILTER", "GROUP", "READ", "SUM"),
+            affected_lineage_urns=tuple(
+                sorted(
+                    (
+                        *ZONE_SCOPE.lineage_urns,
+                        f"urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage.nyc_taxi.replay_and_aggregate,PROD),{self.event.affected_tools[0]})",
+                        ZONE_OUTPUT_URN,
+                    )
+                )
+            ),
+        )
+        proposal = propose_borough_repair(
+            agent3_event,
+            source_snapshot_hashes=self.snapshots,
+            proposed_at=NOW,
+        )
+        self.assertEqual(proposal.event_id, agent3_event.event_id)
+
+        rejected = (
+            event(affected_datasets=("urn:unrelated",)),
+            event(affected_datasets=(*self.event.affected_datasets, "urn:unrelated")),
+            event(affected_operations=(*agent3_event.affected_operations, "DELETE")),
+            event(affected_operations=("COUNT", "FILTER", "READ", "SUM")),
+            event(affected_tools=(*self.event.affected_tools, BOROUGH_TOOL_ID)),
+            event(affected_lineage_urns=("urn:unrelated",)),
+        )
+        for invalid in rejected:
+            with self.subTest(event=invalid.event_hash):
+                with self.assertRaisesRegex(RepairError, "allowlisted"):
+                    propose_borough_repair(
+                        invalid,
+                        source_snapshot_hashes=self.snapshots,
+                        proposed_at=NOW,
+                    )
 
     def test_exact_approval_and_database_grant_are_required(self) -> None:
         wrong = replay_hashed(
