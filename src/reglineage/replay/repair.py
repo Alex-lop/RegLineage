@@ -27,6 +27,7 @@ from reglineage.replay.registry import (
     MINIMUM_COHORT_SIZE,
     PERSISTED_BOROUGH_RELATION,
     TRIPS_REPLAY_URN,
+    ZONE_SCOPE,
     ZONE_TOOL_ID,
     borough_candidate_manifest,
 )
@@ -165,8 +166,13 @@ def propose_borough_repair(
         event.effect != ChangeEffect.REPAIRABLE_RESTRICTION
         or event.affected_datasets != (TRIPS_REPLAY_URN,)
         or event.affected_fields != (f"{TRIPS_REPLAY_URN}#PULocationID",)
-        or event.affected_operations != ("GROUP",)
+        or "GROUP" not in event.affected_operations
+        or not set(event.affected_operations) <= set(ZONE_SCOPE.operations)
         or event.affected_tools != (ZONE_TOOL_ID,)
+        or (
+            event.affected_lineage_urns
+            and not set(ZONE_SCOPE.lineage_urns) <= set(event.affected_lineage_urns)
+        )
     ):
         raise RepairError("Event does not match the allowlisted borough repair")
     if len(source_snapshot_hashes) != 3 or any(
