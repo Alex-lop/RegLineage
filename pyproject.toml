@@ -11,6 +11,7 @@ dependencies = [
   "acryl-datahub==1.5.0.6",
   "duckdb==1.3.2",
   "fastapi>=0.116,<1",
+  "mcp==2.0.0",
   "pypdf==6.14.2",
   "uvicorn>=0.35,<1",
 ]

@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from reglineage.canonical import canonical_data
@@ -17,6 +18,41 @@ from reglineage.workflow.store import WorkflowStore
 
 def _print(value: object) -> None:
     print(json.dumps(canonical_data(value), indent=2, ensure_ascii=False))
+
+
+def _confirm(action: str, bound_id: str) -> None:
+    """Require a person at a terminal for privileged runtime transitions."""
+    if (
+        not bound_id
+        or len(bound_id) > 512
+        or any(
+            not (character.isascii() and (character.isalnum() or character in "._:-"))
+            for character in bound_id
+        )
+    ):
+        raise PermissionError("Confirmation binding contains unsafe text")
+    phrase = f"{action} {bound_id}"
+    if not sys.stdin.isatty():
+        raise PermissionError(f"{action} requires an interactive TTY confirmation")
+    if input(f'Submitted identity labels are not authenticated. Type "{phrase}" to continue: ') != phrase:
+        raise PermissionError("Confirmation phrase did not match the bound record")
+
+
+def _require_taxi_stage(settings: Settings) -> Path:
+    if settings.taxi_stage_path is None or not settings.taxi_stage_path.is_file():
+        raise RuntimeError("REGLINEAGE_TAXI_STAGE_PATH must name a provisioned cache stage")
+    return settings.taxi_stage_path
+
+
+def _require_live_loopback_write(settings: Settings, action: str) -> None:
+    if not (
+        settings.live_datahub
+        and settings.loopback_gms
+        and settings.live_demo_mutations_enabled
+    ):
+        raise RuntimeError(
+            f"{action} requires live loopback DataHub and explicit demo-mutation enablement"
+        )
 
 
 def _build_service(args: argparse.Namespace) -> WorkflowService:
@@ -153,7 +189,84 @@ def main(argv: list[str] | None = None) -> int:
     show_audit = sub.add_parser("show-audit", help="Show append-only audit trail")
     show_audit.add_argument("analysis_id")
 
+    sub.add_parser("mcp", help="Run the governed RegLineage STDIO MCP server")
+    replay = sub.add_parser("taxi-replay", help="Control checksum-verified NYC Taxi replay")
+    replay.add_argument("action", choices=("start", "status", "pause", "resume", "reset"))
+    replay.add_argument("--batch-size", type=int, default=500_000)
+    watcher = sub.add_parser("taxi-watcher", help="Poll or inspect durable governance events")
+    watcher.add_argument("action", choices=("poll", "events"))
+    approve_taxi = sub.add_parser("taxi-approve", help="Separate human approval boundary")
+    approve_taxi.add_argument("request_id")
+    approve_taxi.add_argument("--reviewer", required=True)
+    approve_taxi.add_argument("--rationale", required=True)
+    restore = sub.add_parser("taxi-restore", help="Restore exact injected governance aspects")
+    restore.add_argument("mutation_id")
+    restore.add_argument("--actor", required=True)
+    rehearsal = sub.add_parser("taxi-rehearse", help="Run the deterministic 22-step terminal rehearsal")
+    rehearsal.add_argument("--cache-dir", required=True)
+    rehearsal.add_argument("--work-dir", required=True)
+    rehearsal.add_argument("--evidence", required=True)
+
     args = parser.parse_args(argv)
+    if args.command == "mcp":
+        from reglineage.composition import run_mcp_stdio
+
+        run_mcp_stdio()
+        return 0
+    if args.command == "taxi-rehearse":
+        from reglineage.rehearsal import run_rehearsal
+
+        _print(
+            run_rehearsal(
+                cache_dir=args.cache_dir,
+                work_dir=args.work_dir,
+                evidence_path=args.evidence,
+            )
+        )
+        return 0
+    if args.command in {"taxi-replay", "taxi-watcher", "taxi-approve", "taxi-restore"}:
+        from reglineage.composition import TaxiSlice
+
+        settings = Settings.from_env()
+        service = TaxiSlice(settings.taxi_root, stage_path=_require_taxi_stage(settings))
+        try:
+            if args.command == "taxi-replay":
+                method = getattr(service.replay, args.action)
+                value = (
+                    method(batch_size=args.batch_size)
+                    if args.action in {"start", "resume"}
+                    else method()
+                )
+                _print(value)
+            elif args.command == "taxi-watcher":
+                _print(
+                    service.poller.poll_and_assess(service.runtime)
+                    if args.action == "poll"
+                    else service.monitoring.pending_events()
+                )
+            elif args.command == "taxi-approve":
+                _confirm("APPROVE", args.request_id)
+                _print(
+                    service.approve_request(
+                        args.request_id,
+                        reviewer=args.reviewer,
+                        rationale=args.rationale,
+                        now=datetime.now(timezone.utc),
+                    )
+                )
+            else:
+                _confirm("RESTORE GOVERNANCE", args.mutation_id)
+                if settings.live_datahub:
+                    _require_live_loopback_write(settings, "Governance restoration")
+                _print(
+                    service.mutator.emergency_restore(
+                        args.mutation_id,
+                        actor=args.actor,
+                    )
+                )
+        finally:
+            service.close()
+        return 0
     if args.command == "serve":
         import uvicorn
 

@@ -25,6 +25,11 @@ from reglineage.analytics.models import (
 # Shapes that are raw identifiers whichever field produced them.
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[A-Za-z]{2,}")
 _IDENTITY_TOKEN = re.compile(r"hmac-sha256:[0-9a-f]{64}")
+_SSN = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
+_PHONE = re.compile(
+    r"(?<!\w)(?:\+?1[ .-]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})"
+    r"[ .-]\d{3}[ .-]\d{4}(?!\w)"
+)
 
 # Governance vocabulary may name a denied field without carrying its value.
 _GOVERNANCE_TOKENS: frozenset[str] = frozenset(
@@ -148,8 +153,8 @@ def _screen_scalar(value: Any, boundary: EgressBoundary, path: str) -> None:
         text = "" if value is None or isinstance(value, bool) else str(value)
     if not text:
         return
-    if _EMAIL.search(text):
-        raise EgressViolation(RAW_IDENTIFIER, path, "a raw email address was assembled")
+    if _EMAIL.search(text) or _SSN.search(text) or _PHONE.search(text):
+        raise EgressViolation(RAW_IDENTIFIER, path, "a direct identifier was assembled")
     if _IDENTITY_TOKEN.search(text):
         raise EgressViolation(
             IDENTITY_TOKEN, path, "a pseudonymous join key was assembled"

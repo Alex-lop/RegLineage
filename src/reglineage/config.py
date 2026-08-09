@@ -20,6 +20,9 @@ class Settings:
     datahub_mode: str = "synthetic"
     duckdb_path: Path | None = None
     live_demo_mutations_enabled: bool = False
+    taxi_root: Path = Path("var/taxi-runtime")
+    taxi_cache_dir: Path | None = None
+    taxi_stage_path: Path | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -39,6 +42,17 @@ class Settings:
                 "REGLINEAGE_LIVE_DEMO_MUTATIONS_ENABLED", "false"
             ).lower()
             == "true",
+            taxi_root=Path(os.getenv("REGLINEAGE_TAXI_ROOT", "var/taxi-runtime")),
+            taxi_cache_dir=(
+                Path(value)
+                if (value := os.getenv("REGLINEAGE_TAXI_CACHE_DIR"))
+                else None
+            ),
+            taxi_stage_path=(
+                Path(value)
+                if (value := os.getenv("REGLINEAGE_TAXI_STAGE_PATH"))
+                else None
+            ),
         )
 
     @property
