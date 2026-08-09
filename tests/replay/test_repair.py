@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +11,8 @@ import duckdb
 from reglineage.canonical import canonical_sha256
 from reglineage.replay import (
     PublicationReadbackEvidence,
+    REPAIR_RECIPE_ID,
+    REPAIR_RECIPE_VERSION,
     RepairApprovalEvidence,
     RepairError,
     TaxiReplay,
@@ -22,13 +25,19 @@ from reglineage.replay import (
     zone_tool_manifest,
 )
 from reglineage.replay.models import hashed as replay_hashed
-from reglineage.replay.registry import GOVERNED_BOROUGH_VIEW, PERSISTED_BOROUGH_RELATION
+from reglineage.replay.registry import (
+    GOVERNED_BOROUGH_VIEW,
+    PERSISTED_BOROUGH_RELATION,
+)
 from reglineage.runtime import (
     Boundary,
     BoundaryGrant,
     CapabilityRuntime,
+    ChangeEvent,
     LeaseState,
+    LeaseStatus,
     RevalidationOutcome,
+    hashed as runtime_hashed,
 )
 from tests.replay.support import NOW, fixture_cache, lease_for, pickup_zone_event
 
@@ -40,13 +49,12 @@ class BoroughRepairTest(unittest.TestCase):
         _, info = fixture_cache(self.root)
         self.replay = TaxiReplay(self.root / "replay.duckdb", info["stage_path"])
         self.status = self.replay.start(batch_size=100)
+        self.runtime = CapabilityRuntime(self.root / "runtime.sqlite")
         self.event = pickup_zone_event()
+        self.snapshots = self._snapshot()
         self.proposal = propose_borough_repair(
             self.event,
-            source_snapshot_hashes=(
-                self.status.source_sha256,
-                self.status.source_watermark,
-            ),
+            source_snapshot_hashes=self.snapshots,
             proposed_at=NOW,
         )
         self.approval = replay_hashed(
@@ -55,29 +63,63 @@ class BoroughRepairTest(unittest.TestCase):
             proposal_hash=self.proposal.proposal_hash,
             reviewer_id="urn:li:corpuser:repair-reviewer",
             rationale="Approve the exact fixed borough repair",
-            approved_at=NOW,
+            approved_at=NOW + timedelta(seconds=1),
         )
-        self.commit_grant = BoundaryGrant(
+        self.repair_lease, _ = lease_for(
+            borough_candidate_manifest(),
+            self.status.source_watermark,
             lease_id="repair-capability",
-            lease_hash=canonical_sha256("repair-lease"),
-            approval_hash=self.approval.approval_hash,
-            boundary=Boundary.DATABASE_COMMIT,
             policy_epoch=2,
-            fencing_epoch=0,
-            checked_at=NOW,
+            tool_id=REPAIR_RECIPE_ID,
+            tool_version=REPAIR_RECIPE_VERSION,
+            approval_hash=self.approval.approval_hash,
+        )
+        repair_status = self.runtime.issue_lease(
+            self.repair_lease,
+            actor="test",
+            idempotency_key="issue-repair-capability",
+        )
+        self.commit_grant = self.runtime.enforce_boundary(
+            self.repair_lease.lease_id,
+            Boundary.DATABASE_COMMIT,
+            expected_lease_hash=self.repair_lease.lease_hash,
+            approval_hash=self.approval.approval_hash,
+            expected_fencing_epoch=repair_status.fencing_epoch,
+            expected_policy_epoch=repair_status.policy_epoch,
+            now=NOW + timedelta(seconds=2),
         )
 
     def tearDown(self) -> None:
+        self.runtime.close()
         self.tmp.cleanup()
+
+    def _snapshot(self) -> tuple[str, str, str]:
+        connection = duckdb.connect(str(self.replay.db_path), read_only=True)
+        try:
+            row = connection.execute(
+                "SELECT source_sha256, stage_content_hash, source_watermark "
+                "FROM replay_configuration WHERE singleton"
+            ).fetchone()
+        finally:
+            connection.close()
+        return tuple(str(value) for value in row)
+
+    def _create(self):
+        return create_borough_candidate(
+            self.replay.db_path,
+            self.proposal,
+            approval=self.approval,
+            database_commit_grant=self.commit_grant,
+            runtime=self.runtime,
+            repair_lease=self.repair_lease,
+            validated_at=NOW + timedelta(seconds=3),
+        )
 
     def test_proposal_is_pure_fixed_and_hash_bound(self) -> None:
         with patch("duckdb.connect", side_effect=AssertionError("database opened")):
             repeated = propose_borough_repair(
                 self.event,
-                source_snapshot_hashes=(
-                    self.status.source_sha256,
-                    self.status.source_watermark,
-                ),
+                source_snapshot_hashes=self.snapshots,
                 proposed_at=NOW,
             )
         self.assertEqual(repeated, self.proposal)
@@ -102,8 +144,76 @@ class BoroughRepairTest(unittest.TestCase):
                 self.proposal,
                 approval=wrong,
                 database_commit_grant=self.commit_grant,
-                validated_at=NOW,
+                runtime=self.runtime,
+                repair_lease=self.repair_lease,
+                validated_at=NOW + timedelta(seconds=3),
             )
+        early = replay_hashed(
+            RepairApprovalEvidence,
+            approval_id="approval-before-proposal",
+            proposal_hash=self.proposal.proposal_hash,
+            reviewer_id="reviewer",
+            rationale="too early",
+            approved_at=NOW - timedelta(seconds=1),
+        )
+        with self.assertRaises(RepairError):
+            create_borough_candidate(
+                self.replay.db_path,
+                self.proposal,
+                approval=early,
+                database_commit_grant=self.commit_grant,
+                runtime=self.runtime,
+                repair_lease=self.repair_lease,
+                validated_at=NOW + timedelta(seconds=3),
+            )
+        unrelated_grant = BoundaryGrant(
+            lease_id="unrelated",
+            lease_hash=canonical_sha256("unrelated"),
+            approval_hash=self.approval.approval_hash,
+            boundary=Boundary.DATABASE_COMMIT,
+            policy_epoch=2,
+            fencing_epoch=0,
+            checked_at=NOW + timedelta(seconds=2),
+        )
+        with self.assertRaisesRegex(RepairError, "authentic"):
+            create_borough_candidate(
+                self.replay.db_path,
+                self.proposal,
+                approval=self.approval,
+                database_commit_grant=unrelated_grant,
+                runtime=self.runtime,
+                repair_lease=self.repair_lease,
+                validated_at=NOW + timedelta(seconds=3),
+            )
+
+    def test_proposal_rejects_unrelated_event_and_creation_rejects_snapshot_drift(self) -> None:
+        unrelated = runtime_hashed(
+            ChangeEvent,
+            event_id="unrelated",
+            stream_id=self.event.stream_id,
+            source=self.event.source,
+            kind=self.event.kind,
+            effect=self.event.effect,
+            policy_epoch=self.event.policy_epoch,
+            affected_datasets=("urn:unrelated",),
+            affected_fields=("urn:unrelated#PULocationID",),
+            affected_operations=self.event.affected_operations,
+            affected_tools=self.event.affected_tools,
+            affected_lineage_urns=self.event.affected_lineage_urns,
+            affected_boundaries=self.event.affected_boundaries,
+            observed_at=self.event.observed_at,
+            truth_label=self.event.truth_label,
+        )
+        with self.assertRaisesRegex(RepairError, "allowlisted"):
+            propose_borough_repair(
+                unrelated,
+                source_snapshot_hashes=self.snapshots,
+                proposed_at=NOW,
+            )
+        self.replay.reset()
+        self.replay.start(batch_size=7, max_batches=1)
+        with self.assertRaisesRegex(RepairError, "snapshot drifted"):
+            self._create()
         with self.assertRaises(RepairError):
             create_borough_candidate(
                 self.replay.db_path,
@@ -118,17 +228,13 @@ class BoroughRepairTest(unittest.TestCase):
                     fencing_epoch=0,
                     checked_at=NOW,
                 ),
-                validated_at=NOW,
+                runtime=self.runtime,
+                repair_lease=self.repair_lease,
+                validated_at=NOW + timedelta(seconds=3),
             )
 
     def test_physical_candidate_is_validated_and_remains_quarantined(self) -> None:
-        validation = create_borough_candidate(
-            self.replay.db_path,
-            self.proposal,
-            approval=self.approval,
-            database_commit_grant=self.commit_grant,
-            validated_at=NOW,
-        )
+        validation = self._create()
         self.assertEqual(validation.status, "QUARANTINED")
         self.assertEqual(validation.input_row_count, validation.candidate_row_count)
         self.assertEqual(validation.source_metric_total, validation.candidate_metric_total)
@@ -162,7 +268,9 @@ class BoroughRepairTest(unittest.TestCase):
                 self.proposal,
                 approval=self.approval,
                 database_commit_grant=self.commit_grant,
-                validated_at=NOW,
+                runtime=self.runtime,
+                repair_lease=self.repair_lease,
+                validated_at=NOW + timedelta(seconds=3),
             )
 
         self.replay.reset()
@@ -181,7 +289,9 @@ class BoroughRepairTest(unittest.TestCase):
                 self.proposal,
                 approval=self.approval,
                 database_commit_grant=self.commit_grant,
-                validated_at=NOW,
+                runtime=self.runtime,
+                repair_lease=self.repair_lease,
+                validated_at=NOW + timedelta(seconds=3),
             )
 
     def test_null_source_fields_fail_before_candidate_creation(self) -> None:
@@ -200,32 +310,27 @@ class BoroughRepairTest(unittest.TestCase):
                 self.proposal,
                 approval=self.approval,
                 database_commit_grant=self.commit_grant,
-                validated_at=NOW,
+                runtime=self.runtime,
+                repair_lease=self.repair_lease,
+                validated_at=NOW + timedelta(seconds=3),
             )
 
     def test_database_success_cannot_activate_without_readback_and_replacement(self) -> None:
-        validation = create_borough_candidate(
-            self.replay.db_path,
-            self.proposal,
-            approval=self.approval,
-            database_commit_grant=self.commit_grant,
-            validated_at=NOW,
-        )
+        validation = self._create()
         registry = ToolRegistry(self.replay.db_path)
         with self.assertRaises(Exception):
             registry.resolve(*self.proposal.candidate_manifest.key)
 
-        runtime = CapabilityRuntime(self.root / "runtime.sqlite")
         try:
             zone, _ = lease_for(
                 zone_tool_manifest(),
                 self.status.source_watermark,
                 lease_id="zone-old",
             )
-            runtime.issue_lease(zone, actor="test", idempotency_key="issue-old")
-            runtime.assess_event(self.event)
-            pending = runtime.lease_status(zone.lease_id)
-            runtime.complete_revalidation(
+            self.runtime.issue_lease(zone, actor="test", idempotency_key="issue-old")
+            self.runtime.assess_event(self.event)
+            pending = self.runtime.lease_status(zone.lease_id)
+            self.runtime.complete_revalidation(
                 zone.lease_id,
                 self.event.event_id,
                 RevalidationOutcome.RESTRICTION_CONFIRMED,
@@ -235,7 +340,7 @@ class BoroughRepairTest(unittest.TestCase):
                 datahub_readback_verified=True,
                 now=NOW,
             )
-            self.assertEqual(runtime.lease_status(zone.lease_id).state, LeaseState.SUSPENDED)
+            self.assertEqual(self.runtime.lease_status(zone.lease_id).state, LeaseState.SUSPENDED)
             replacement, _ = lease_for(
                 borough_candidate_manifest(),
                 self.status.source_watermark,
@@ -243,29 +348,134 @@ class BoroughRepairTest(unittest.TestCase):
                 policy_epoch=2,
                 replacement_for=zone.lease_id,
             )
-            replacement_status = runtime.issue_lease(
+            replacement_status = self.runtime.issue_lease(
                 replacement,
                 actor="integration",
                 idempotency_key="issue-new",
                 publication_verified=True,
             )
+            publication_grant = self.runtime.enforce_boundary(
+                self.repair_lease.lease_id,
+                Boundary.DATAHUB_PUBLICATION,
+                expected_lease_hash=self.repair_lease.lease_hash,
+                approval_hash=self.approval.approval_hash,
+                expected_fencing_epoch=self.commit_grant.fencing_epoch,
+                expected_policy_epoch=self.commit_grant.policy_epoch,
+                now=NOW + timedelta(seconds=4),
+            )
             publication = replay_hashed(
                 PublicationReadbackEvidence,
                 candidate_manifest_hash=self.proposal.candidate_manifest.manifest_hash,
                 proposal_hash=self.proposal.proposal_hash,
+                validation_hash=validation.validation_hash,
+                publication_grant_hash=canonical_sha256(publication_grant),
                 publication_receipt_hash=canonical_sha256("publication receipt"),
                 fresh_readback_hash=canonical_sha256("fresh DataHub readback"),
-                verified_at=NOW,
+                verified_at=NOW + timedelta(seconds=5),
             )
+            too_early = replay_hashed(
+                PublicationReadbackEvidence,
+                candidate_manifest_hash=self.proposal.candidate_manifest.manifest_hash,
+                proposal_hash=self.proposal.proposal_hash,
+                validation_hash=validation.validation_hash,
+                publication_grant_hash=canonical_sha256(publication_grant),
+                publication_receipt_hash=canonical_sha256("early receipt"),
+                fresh_readback_hash=canonical_sha256("early readback"),
+                verified_at=NOW + timedelta(seconds=2),
+            )
+            with self.assertRaises(RepairError):
+                activate_borough_candidate(
+                    self.replay.db_path,
+                    self.proposal,
+                    validation,
+                    replacement_status=replacement_status,
+                    publication=too_early,
+                    publication_lease=self.repair_lease,
+                    publication_grant=publication_grant,
+                    runtime=self.runtime,
+                )
+            never_issued, _ = lease_for(
+                borough_candidate_manifest(),
+                self.status.source_watermark,
+                lease_id="never-issued",
+                policy_epoch=2,
+                replacement_for=zone.lease_id,
+            )
+            fabricated_status = LeaseStatus(
+                lease=never_issued,
+                state=LeaseState.ACTIVE,
+                policy_epoch=2,
+                fencing_epoch=0,
+                blocked_boundaries=(),
+                last_transition_hash=canonical_sha256("fabricated"),
+            )
+            with self.assertRaisesRegex(RepairError, "authentic"):
+                activate_borough_candidate(
+                    self.replay.db_path,
+                    self.proposal,
+                    validation,
+                    replacement_status=fabricated_status,
+                    publication=publication,
+                    publication_lease=self.repair_lease,
+                    publication_grant=publication_grant,
+                    runtime=self.runtime,
+                )
+            with self.assertRaises(ValueError):
+                PublicationReadbackEvidence(
+                    candidate_manifest_hash=publication.candidate_manifest_hash,
+                    proposal_hash=publication.proposal_hash,
+                    validation_hash=publication.validation_hash,
+                    publication_grant_hash=publication.publication_grant_hash,
+                    publication_receipt_hash=publication.publication_receipt_hash,
+                    fresh_readback_hash=canonical_sha256("tampered"),
+                    verified_at=publication.verified_at,
+                    evidence_hash=publication.evidence_hash,
+                )
+            connection = duckdb.connect(str(self.replay.db_path))
+            try:
+                source_id, borough = connection.execute(
+                    f"SELECT source_record_id, borough FROM {PERSISTED_BOROUGH_RELATION} "
+                    "ORDER BY source_record_id LIMIT 1"
+                ).fetchone()
+                connection.execute(
+                    f"UPDATE {PERSISTED_BOROUGH_RELATION} SET borough = 'Tampered' "
+                    "WHERE source_record_id = ?",
+                    [source_id],
+                )
+            finally:
+                connection.close()
+            with self.assertRaisesRegex(RepairError, "validation evidence"):
+                activate_borough_candidate(
+                    self.replay.db_path,
+                    self.proposal,
+                    validation,
+                    replacement_status=replacement_status,
+                    publication=publication,
+                    publication_lease=self.repair_lease,
+                    publication_grant=publication_grant,
+                    runtime=self.runtime,
+                )
+            connection = duckdb.connect(str(self.replay.db_path))
+            try:
+                connection.execute(
+                    f"UPDATE {PERSISTED_BOROUGH_RELATION} SET borough = ? "
+                    "WHERE source_record_id = ?",
+                    [borough, source_id],
+                )
+            finally:
+                connection.close()
             activate_borough_candidate(
                 self.replay.db_path,
                 self.proposal,
                 validation,
                 replacement_status=replacement_status,
                 publication=publication,
+                publication_lease=self.repair_lease,
+                publication_grant=publication_grant,
+                runtime=self.runtime,
             )
         finally:
-            runtime.close()
+            pass
         self.assertEqual(
             registry.resolve(*self.proposal.candidate_manifest.key).manifest_hash,
             self.proposal.candidate_manifest.manifest_hash,

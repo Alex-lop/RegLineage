@@ -89,6 +89,55 @@ def _validate_schema(
         raise CacheProvisionError(f"Original schema differs: {path.name}")
 
 
+def stage_content_hash(
+    connection: duckdb.DuckDBPyConnection,
+    *,
+    manifest_hash: str,
+    source_sha256: str,
+    zones_sha256: str,
+) -> str:
+    """Hash deterministic in-engine chunks without returning source rows to Python."""
+
+    trips = tuple(
+        str(row[1])
+        for row in connection.execute(
+            """SELECT (replay_sequence - 1) // 10000 AS chunk_id,
+                      sha256(string_agg(to_json(struct_pack(
+                          replay_sequence := replay_sequence,
+                          source_record_id := source_record_id,
+                          pickup_at := pickup_at,
+                          PULocationID := PULocationID,
+                          total_amount := total_amount
+                      )), chr(10) ORDER BY replay_sequence)) AS chunk_hash
+               FROM taxi_trips_stage
+               GROUP BY chunk_id ORDER BY chunk_id"""
+        ).fetchall()
+    )
+    zones = tuple(
+        str(row[1])
+        for row in connection.execute(
+            """SELECT (LocationID - 1) // 10000 AS chunk_id,
+                      sha256(string_agg(to_json(struct_pack(
+                          LocationID := LocationID,
+                          Borough := Borough,
+                          Zone := Zone,
+                          service_zone := service_zone
+                      )), chr(10) ORDER BY LocationID)) AS chunk_hash
+               FROM taxi_zones_stage
+               GROUP BY chunk_id ORDER BY chunk_id"""
+        ).fetchall()
+    )
+    return canonical_sha256(
+        {
+            "manifest_hash": manifest_hash,
+            "source_sha256": source_sha256,
+            "zones_sha256": zones_sha256,
+            "trip_chunk_hashes": trips,
+            "zone_chunk_hashes": zones,
+        }
+    )
+
+
 def _stage(
     target: Path,
     trips_path: Path,
@@ -159,21 +208,11 @@ def _stage(
         zone_count = int(connection.execute("SELECT COUNT(*) FROM taxi_zones_stage").fetchone()[0])
         if row_count < 1 or zone_count < 1:
             raise CacheProvisionError("Staged cache is empty")
-        stage_content_hash = canonical_sha256(
-            {
-                "manifest_hash": canonical_sha256(manifest),
-                "source_sha256": trip_artifact["sha256"],
-                "zones_sha256": zone_artifact["sha256"],
-                "source_row_count": row_count,
-                "zone_row_count": zone_count,
-                "stage_schema": (
-                    ("replay_sequence", "BIGINT"),
-                    ("source_record_id", "BIGINT"),
-                    ("pickup_at", "TIMESTAMP"),
-                    ("PULocationID", "INTEGER"),
-                    ("total_amount", "DECIMAL(18,2)"),
-                ),
-            }
+        content_hash = stage_content_hash(
+            connection,
+            manifest_hash=canonical_sha256(manifest),
+            source_sha256=str(trip_artifact["sha256"]),
+            zones_sha256=str(zone_artifact["sha256"]),
         )
         connection.execute(
             """CREATE TABLE cache_metadata (
@@ -196,7 +235,7 @@ def _stage(
                 manifest["selected_month"],
                 row_count,
                 zone_count,
-                stage_content_hash,
+                content_hash,
             ],
         )
     except Exception:
@@ -209,7 +248,7 @@ def _stage(
         return {
             "source_rows": row_count,
             "zone_rows": zone_count,
-            "stage_content_hash": stage_content_hash,
+            "stage_content_hash": content_hash,
         }
 
 

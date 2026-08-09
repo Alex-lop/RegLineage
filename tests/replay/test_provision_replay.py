@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -128,6 +129,20 @@ class ProvisionAndReplayTest(unittest.TestCase):
         self.assertEqual(restored, original)
         self.assertEqual(rebuilt["stage_content_hash"], info["stage_content_hash"])
 
+    def test_replay_recomputes_and_rejects_tampered_stage_content(self) -> None:
+        _, info = fixture_cache(self.root)
+        stage = Path(str(info["stage_path"]))
+        connection = duckdb.connect(str(stage))
+        try:
+            connection.execute(
+                "UPDATE taxi_trips_stage SET total_amount = 999999 "
+                "WHERE source_record_id = 2712"
+            )
+        finally:
+            connection.close()
+        with self.assertRaisesRegex(ReplayError, "content hash"):
+            TaxiReplay(self.root / "tampered.duckdb", stage)
+
     def test_replay_restart_pause_resume_reset_and_batch_hashes_are_deterministic(self) -> None:
         _, info = fixture_cache(self.root)
         first_path = self.root / "first.duckdb"
@@ -197,6 +212,28 @@ class ProvisionAndReplayTest(unittest.TestCase):
             self.assertFalse(finished.is_set())
         thread.join(timeout=1)
         self.assertTrue(finished.is_set())
+
+    def test_unbounded_start_can_be_paused_between_batches(self) -> None:
+        _, info = fixture_cache(self.root)
+        replay = TaxiReplay(self.root / "interruptible.duckdb", info["stage_path"])
+        batch_committed = threading.Event()
+
+        @contextmanager
+        def delayed_coordination(path, *, write):
+            with coordinated(path, write=write):
+                yield
+            if write and Path(path) == replay.db_path:
+                batch_committed.set()
+                time.sleep(0.02)
+
+        with patch("reglineage.replay.replay.coordinated", delayed_coordination):
+            thread = threading.Thread(target=replay.start, kwargs={"batch_size": 1})
+            thread.start()
+            self.assertTrue(batch_committed.wait(timeout=1))
+            self.assertEqual(replay.pause().state, ReplayState.PAUSED)
+            thread.join(timeout=1)
+        self.assertFalse(thread.is_alive())
+        self.assertLess(replay.status().replayed_row_count, 35)
 
 
 if __name__ == "__main__":

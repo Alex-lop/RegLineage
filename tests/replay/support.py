@@ -47,8 +47,11 @@ def lease_for(
     lease_id: str,
     policy_epoch: int = 1,
     replacement_for: str | None = None,
+    tool_id: str | None = None,
+    tool_version: str | None = None,
+    approval_hash: str | None = None,
 ) -> tuple[CapabilityLease, str]:
-    plan_approval_hash = canonical_sha256(f"plan:{lease_id}")
+    plan_approval_hash = approval_hash or canonical_sha256(f"plan:{lease_id}")
     purpose_hash = canonical_sha256("taxi-revenue-purpose")
     policy_hash = canonical_sha256(f"policy:{policy_epoch}")
     permission_hash = canonical_sha256("permission")
@@ -56,8 +59,8 @@ def lease_for(
     lineage_hashes = (canonical_sha256("lineage"),)
     approval_context_hash = canonical_sha256(
         {
-            "tool_id": tool.tool_id,
-            "tool_version": tool.version,
+            "tool_id": tool_id or tool.tool_id,
+            "tool_version": tool_version or tool.version,
             "purpose_hash": purpose_hash,
             "jurisdiction": "US-NY",
             "scope_hash": tool.lease_scope.scope_hash,
@@ -73,8 +76,8 @@ def lease_for(
         hashed(
             CapabilityLease,
             lease_id=lease_id,
-            tool_id=tool.tool_id,
-            tool_version=tool.version,
+            tool_id=tool_id or tool.tool_id,
+            tool_version=tool_version or tool.version,
             purpose_id="nyc-taxi-revenue",
             purpose_hash=purpose_hash,
             jurisdiction="US-NY",

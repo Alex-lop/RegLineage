@@ -310,6 +310,7 @@ class CandidateValidation:
     suppressed_cohort_count: int
     source_metric_total: str
     candidate_metric_total: str
+    candidate_content_hash: str
     status: str
     validated_at: datetime
     validation_hash: str
@@ -325,13 +326,20 @@ class CandidateValidation:
 class PublicationReadbackEvidence:
     candidate_manifest_hash: str
     proposal_hash: str
+    validation_hash: str
+    publication_grant_hash: str
     publication_receipt_hash: str
     fresh_readback_hash: str
     verified_at: datetime
     evidence_hash: str
 
     def __post_init__(self) -> None:
-        for name in ("publication_receipt_hash", "fresh_readback_hash"):
+        for name in (
+            "validation_hash",
+            "publication_grant_hash",
+            "publication_receipt_hash",
+            "fresh_readback_hash",
+        ):
             if not _SHA256.fullmatch(getattr(self, name)):
                 raise ValueError(f"{name} must be SHA-256")
         _aware(self.verified_at, "verified_at")

@@ -10,6 +10,7 @@ import duckdb
 
 from reglineage.canonical import canonical_json, canonical_sha256
 from reglineage.replay.models import ReplayBatch, ReplayState, ReplayStatus, hashed
+from reglineage.replay.provision import stage_content_hash
 from reglineage.replay.registry import (
     GOVERNED_BOROUGH_VIEW,
     PERSISTED_BOROUGH_RELATION,
@@ -49,9 +50,20 @@ class TaxiReplay:
             try:
                 metadata = source.execute(
                     "SELECT manifest_hash, source_sha256, zones_sha256, "
-                    "stage_content_hash, source_row_count "
+                    "stage_content_hash, source_row_count, zone_row_count "
                     "FROM cache_metadata WHERE singleton"
                 ).fetchone()
+                if metadata is None or metadata[3] != stage_content_hash(
+                    source,
+                    manifest_hash=str(metadata[0]),
+                    source_sha256=str(metadata[1]),
+                    zones_sha256=str(metadata[2]),
+                ):
+                    raise ReplayError("Staged cache content hash differs")
+                if source.execute("SELECT COUNT(*) FROM taxi_trips_stage").fetchone()[0] != metadata[4]:
+                    raise ReplayError("Staged trip count differs")
+                if source.execute("SELECT COUNT(*) FROM taxi_zones_stage").fetchone()[0] != metadata[5]:
+                    raise ReplayError("Staged zone count differs")
                 first_event = source.execute(
                     "SELECT MIN(pickup_at) FROM taxi_trips_stage"
                 ).fetchone()[0]
@@ -164,8 +176,19 @@ class TaxiReplay:
     def resume(self, *, batch_size: int, max_batches: int | None = None) -> ReplayStatus:
         if batch_size < 1 or (max_batches is not None and max_batches < 1):
             raise ValueError("Batch size and max_batches must be positive")
-        if self.status().state not in {ReplayState.PAUSED, ReplayState.RUNNING}:
+        state = self.status().state
+        if state not in {ReplayState.PAUSED, ReplayState.RUNNING}:
             raise ReplayError("Only a paused or interrupted running replay can resume")
+        if state == ReplayState.PAUSED:
+            with coordinated(self.db_path, write=True):
+                connection = duckdb.connect(str(self.db_path))
+                try:
+                    connection.execute(
+                        "UPDATE replay_configuration SET state = 'RUNNING' "
+                        "WHERE singleton AND state = 'PAUSED'"
+                    )
+                finally:
+                    connection.close()
         return self._advance(batch_size=batch_size, max_batches=max_batches)
 
     def reset(self) -> ReplayStatus:
@@ -227,22 +250,31 @@ class TaxiReplay:
         return tuple(result)
 
     def _advance(self, *, batch_size: int, max_batches: int | None) -> ReplayStatus:
-        with coordinated(self.stage_path, write=False), coordinated(self.db_path, write=True):
-            connection = duckdb.connect(str(self.db_path))
-            try:
-                connection.execute(f"ATTACH {_sql_path(self.stage_path)} AS stage (READ_ONLY)")
-                completed = 0
-                while max_batches is None or completed < max_batches:
+        completed = 0
+        while max_batches is None or completed < max_batches:
+            with coordinated(self.stage_path, write=False), coordinated(self.db_path, write=True):
+                connection = duckdb.connect(str(self.db_path))
+                try:
+                    connection.execute(f"ATTACH {_sql_path(self.stage_path)} AS stage (READ_ONLY)")
                     config = connection.execute(
                         "SELECT source_sha256, source_row_count, cursor, speed, "
                         "clock_started_at, source_first_event_at FROM replay_configuration "
                         "WHERE singleton"
                     ).fetchone()
+                    state = ReplayState(
+                        connection.execute(
+                            "SELECT state FROM replay_configuration WHERE singleton"
+                        ).fetchone()[0]
+                    )
+                    if state == ReplayState.PAUSED:
+                        connection.execute("DETACH stage")
+                        break
                     cursor, total = int(config[2]), int(config[1])
                     if cursor >= total:
                         connection.execute(
                             "UPDATE replay_configuration SET state = 'COMPLETE' WHERE singleton"
                         )
+                        connection.execute("DETACH stage")
                         break
                     first_sequence = cursor + 1
                     last_sequence = min(total, cursor + batch_size)
@@ -323,9 +355,9 @@ class TaxiReplay:
                         connection.execute("ROLLBACK")
                         raise
                     completed += 1
+                    connection.execute("DETACH stage")
                     if last_sequence == total:
                         break
-                connection.execute("DETACH stage")
-            finally:
-                connection.close()
+                finally:
+                    connection.close()
         return self.status()

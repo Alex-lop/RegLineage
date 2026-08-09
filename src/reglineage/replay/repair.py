@@ -24,17 +24,21 @@ from reglineage.replay.registry import (
     GOVERNED_BOROUGH_VIEW,
     MINIMUM_COHORT_SIZE,
     PERSISTED_BOROUGH_RELATION,
+    TRIPS_REPLAY_URN,
     ZONE_TOOL_ID,
     borough_candidate_manifest,
 )
-from reglineage.replay.store import coordinated
+from reglineage.replay.store import coordinated, require_authentic_grant
 from reglineage.runtime import (
     Boundary,
     BoundaryGrant,
+    CapabilityLease,
+    CapabilityRuntime,
     ChangeEffect,
     ChangeEvent,
     LeaseState,
     LeaseStatus,
+    RuntimeContractError,
 )
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -89,6 +93,56 @@ class RepairError(RuntimeError):
     pass
 
 
+def _chunked_relation_hash(connection: duckdb.DuckDBPyConnection, sql: str) -> str:
+    chunks = tuple(str(row[1]) for row in connection.execute(sql).fetchall())
+    return canonical_sha256(chunks)
+
+
+def _candidate_content_hash(connection: duckdb.DuckDBPyConnection) -> str:
+    return _chunked_relation_hash(
+        connection,
+        f"""WITH ordered AS (
+                SELECT ROW_NUMBER() OVER (
+                           ORDER BY source_record_id, pickup_at, borough, total_amount
+                       ) AS content_sequence,
+                       source_record_id, pickup_at, borough, total_amount
+                FROM {PERSISTED_BOROUGH_RELATION}
+            )
+            SELECT (content_sequence - 1) // 10000 AS chunk_id,
+                   sha256(string_agg(to_json(struct_pack(
+                       source_record_id := source_record_id,
+                       pickup_at := pickup_at,
+                       borough := borough,
+                       total_amount := total_amount
+                   )), chr(10) ORDER BY content_sequence)) AS chunk_hash
+            FROM ordered GROUP BY chunk_id ORDER BY chunk_id""",
+    )
+
+
+def _governed_content_hash(
+    connection: duckdb.DuckDBPyConnection, relation: str
+) -> str:
+    if relation not in {GOVERNED_BOROUGH_VIEW, PERSISTED_BOROUGH_RELATION}:
+        raise RepairError("Unexpected governed relation")
+    return _chunked_relation_hash(
+        connection,
+        f"""WITH ordered AS (
+                SELECT ROW_NUMBER() OVER (
+                           ORDER BY pickup_at, borough, total_amount
+                       ) AS content_sequence,
+                       pickup_at, borough, total_amount
+                FROM {relation}
+            )
+            SELECT (content_sequence - 1) // 10000 AS chunk_id,
+                   sha256(string_agg(to_json(struct_pack(
+                       pickup_at := pickup_at,
+                       borough := borough,
+                       total_amount := total_amount
+                   )), chr(10) ORDER BY content_sequence)) AS chunk_hash
+            FROM ordered GROUP BY chunk_id ORDER BY chunk_id""",
+    )
+
+
 def propose_borough_repair(
     event: ChangeEvent,
     *,
@@ -99,14 +153,18 @@ def propose_borough_repair(
 
     if (
         event.effect != ChangeEffect.REPAIRABLE_RESTRICTION
-        or ZONE_TOOL_ID not in event.affected_tools
-        or not any(field.endswith("#PULocationID") for field in event.affected_fields)
+        or event.affected_datasets != (TRIPS_REPLAY_URN,)
+        or event.affected_fields != (f"{TRIPS_REPLAY_URN}#PULocationID",)
+        or event.affected_operations != ("GROUP",)
+        or event.affected_tools != (ZONE_TOOL_ID,)
     ):
         raise RepairError("Event does not match the allowlisted borough repair")
-    if not source_snapshot_hashes or any(
+    if len(source_snapshot_hashes) != 3 or any(
         not _SHA256.fullmatch(value) for value in source_snapshot_hashes
     ):
-        raise RepairError("Repair proposal requires exact source snapshot hashes")
+        raise RepairError(
+            "Repair proposal requires source, stage-content, and watermark hashes"
+        )
     candidate = borough_candidate_manifest()
     ddl_hash = canonical_sha256(REVIEWED_DDL)
     return hashed(
@@ -140,6 +198,7 @@ def _validation_from_json(payload: str) -> CandidateValidation:
         suppressed_cohort_count=int(value["suppressed_cohort_count"]),
         source_metric_total=value["source_metric_total"],
         candidate_metric_total=value["candidate_metric_total"],
+        candidate_content_hash=value["candidate_content_hash"],
         status=value["status"],
         validated_at=datetime.fromisoformat(value["validated_at"].replace("Z", "+00:00")),
         validation_hash=value["validation_hash"],
@@ -152,18 +211,24 @@ def create_borough_candidate(
     *,
     approval: RepairApprovalEvidence,
     database_commit_grant: BoundaryGrant,
+    runtime: CapabilityRuntime,
+    repair_lease: CapabilityLease,
     validated_at: datetime,
 ) -> CandidateValidation:
     """Create a physical table after repair approval; leave it quarantined."""
 
     if proposal.ddl != REVIEWED_DDL or proposal.ddl_hash != canonical_sha256(REVIEWED_DDL):
         raise RepairError("Repair proposal is not the reviewed fixed DDL")
-    if approval.proposal_hash != proposal.proposal_hash:
+    if (
+        approval.proposal_hash != proposal.proposal_hash
+        or approval.approved_at < proposal.proposed_at
+    ):
         raise RepairError("Human repair approval is for another proposal")
     if (
         database_commit_grant.boundary != Boundary.DATABASE_COMMIT
         or database_commit_grant.approval_hash != approval.approval_hash
         or database_commit_grant.checked_at < approval.approved_at
+        or validated_at < database_commit_grant.checked_at
     ):
         raise RepairError(
             "Candidate creation requires the exact approved repair and a fresh "
@@ -171,10 +236,33 @@ def create_borough_candidate(
         )
     if proposal.candidate_manifest != borough_candidate_manifest():
         raise RepairError("Candidate manifest differs from the registered repair")
+    if (
+        repair_lease.tool_id != REPAIR_RECIPE_ID
+        or repair_lease.tool_version != REPAIR_RECIPE_VERSION
+        or repair_lease.scope.scope_hash != proposal.replacement_scope.scope_hash
+        or repair_lease.source_watermark != proposal.source_snapshot_hashes[2]
+    ):
+        raise RepairError("Database grant lease is not bound to the exact repair")
+    try:
+        require_authentic_grant(
+            runtime,
+            database_commit_grant,
+            repair_lease,
+            boundary=Boundary.DATABASE_COMMIT,
+            approval_hash=approval.approval_hash,
+        )
+    except ValueError as exc:
+        raise RepairError("Database-commit grant is not authentic and current") from exc
     target = Path(db_path)
     with coordinated(target, write=True):
         connection = duckdb.connect(str(target))
         try:
+            snapshot = connection.execute(
+                "SELECT source_sha256, stage_content_hash, source_watermark "
+                "FROM replay_configuration WHERE singleton"
+            ).fetchone()
+            if snapshot is None or tuple(str(value) for value in snapshot) != proposal.source_snapshot_hashes:
+                raise RepairError("Replay source snapshot drifted after proposal")
             existing = connection.execute(
                 "SELECT payload_json FROM repair_candidates WHERE proposal_hash = ?",
                 [proposal.proposal_hash],
@@ -260,9 +348,22 @@ def create_borough_candidate(
                     suppressed_cohort_count=int(cohorts[1]),
                     source_metric_total=f"{counts[3]:.2f}",
                     candidate_metric_total=f"{candidate[3]:.2f}",
+                    candidate_content_hash=_candidate_content_hash(connection),
                     status="QUARANTINED",
                     validated_at=validated_at,
                 )
+                try:
+                    require_authentic_grant(
+                        runtime,
+                        database_commit_grant,
+                        repair_lease,
+                        boundary=Boundary.DATABASE_COMMIT,
+                        approval_hash=approval.approval_hash,
+                    )
+                except ValueError as exc:
+                    raise RepairError(
+                        "Database-commit grant became stale during validation"
+                    ) from exc
                 connection.execute(
                     "INSERT INTO repair_candidates VALUES (?, ?, ?, 'QUARANTINED', ?)",
                     [
@@ -288,6 +389,9 @@ def activate_borough_candidate(
     *,
     replacement_status: LeaseStatus,
     publication: PublicationReadbackEvidence,
+    publication_lease: CapabilityLease,
+    publication_grant: BoundaryGrant,
+    runtime: CapabilityRuntime,
 ) -> None:
     """Persist availability only after verified publication and an active replacement lease."""
 
@@ -299,6 +403,10 @@ def activate_borough_candidate(
         or validation.candidate_manifest_hash != candidate.manifest_hash
         or publication.candidate_manifest_hash != candidate.manifest_hash
         or publication.proposal_hash != proposal.proposal_hash
+        or publication.validation_hash != validation.validation_hash
+        or publication.publication_grant_hash != canonical_sha256(publication_grant)
+        or publication.verified_at < validation.validated_at
+        or publication.verified_at < publication_grant.checked_at
     ):
         raise RepairError("Activation evidence is not bound to this quarantined candidate")
     if (
@@ -308,19 +416,60 @@ def activate_borough_candidate(
         or lease.tool_version != BOROUGH_VERSION
         or lease.scope.scope_hash != candidate.lease_scope.scope_hash
         or lease.source_watermark == ""
+        or lease.source_watermark != proposal.source_snapshot_hashes[2]
     ):
         raise RepairError("An exact active replacement lease is required")
+    try:
+        if runtime.lease_status(lease.lease_id) != replacement_status:
+            raise RepairError("Replacement lease status is not current runtime state")
+        require_authentic_grant(
+            runtime,
+            publication_grant,
+            publication_lease,
+            boundary=Boundary.DATAHUB_PUBLICATION,
+            approval_hash=publication_grant.approval_hash,
+        )
+    except (KeyError, RuntimeContractError, ValueError) as exc:
+        raise RepairError("Publication or replacement evidence is not authentic") from exc
+    if (
+        publication_lease.tool_id != REPAIR_RECIPE_ID
+        or publication_lease.tool_version != REPAIR_RECIPE_VERSION
+        or publication_lease.scope.scope_hash != proposal.replacement_scope.scope_hash
+        or publication_lease.source_watermark != proposal.source_snapshot_hashes[2]
+    ):
+        raise RepairError("Publication grant lease is not bound to the exact repair")
     target = Path(db_path)
     with coordinated(target, write=True):
         connection = duckdb.connect(str(target))
         try:
             stored = connection.execute(
-                "SELECT validation_hash, status FROM repair_candidates "
+                "SELECT validation_hash, status, payload_json FROM repair_candidates "
                 "WHERE proposal_hash = ?",
                 [proposal.proposal_hash],
             ).fetchone()
-            if stored != (validation.validation_hash, "QUARANTINED"):
+            if (
+                stored is None
+                or stored[:2] != (validation.validation_hash, "QUARANTINED")
+                or _validation_from_json(stored[2]) != validation
+                or _candidate_content_hash(connection) != validation.candidate_content_hash
+                or _governed_content_hash(connection, GOVERNED_BOROUGH_VIEW)
+                != _governed_content_hash(connection, PERSISTED_BOROUGH_RELATION)
+            ):
                 raise RepairError("Persisted candidate validation evidence differs")
+            try:
+                if runtime.lease_status(lease.lease_id) != replacement_status:
+                    raise RepairError("Replacement lease changed before activation")
+                require_authentic_grant(
+                    runtime,
+                    publication_grant,
+                    publication_lease,
+                    boundary=Boundary.DATAHUB_PUBLICATION,
+                    approval_hash=publication_grant.approval_hash,
+                )
+            except (KeyError, RuntimeContractError, ValueError) as exc:
+                raise RepairError(
+                    "Publication or replacement evidence became stale"
+                ) from exc
             existing = connection.execute(
                 "SELECT proposal_hash, validation_hash, replacement_lease_id, "
                 "publication_evidence_hash FROM registered_tool_activations "

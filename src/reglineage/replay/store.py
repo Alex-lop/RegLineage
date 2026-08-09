@@ -11,6 +11,16 @@ from typing import Iterator
 
 import duckdb
 
+from reglineage.canonical import canonical_sha256
+from reglineage.runtime import (
+    Boundary,
+    BoundaryGrant,
+    CapabilityLease,
+    CapabilityRuntime,
+    LeaseState,
+    RuntimeContractError,
+)
+
 _LOCKS: dict[str, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
 
@@ -108,3 +118,45 @@ CREATE TABLE IF NOT EXISTS registered_tool_activations (
 
 def initialize(connection: duckdb.DuckDBPyConnection) -> None:
     connection.execute(SCHEMA)
+
+
+def require_authentic_grant(
+    runtime: CapabilityRuntime,
+    grant: BoundaryGrant,
+    lease: CapabilityLease,
+    *,
+    boundary: Boundary,
+    approval_hash: str,
+) -> None:
+    """Reject caller-constructed or stale grants using runtime state and audit."""
+
+    try:
+        status = runtime.lease_status(lease.lease_id)
+        audit = runtime.audit_trail(lease.lease_id)
+    except (KeyError, RuntimeContractError) as exc:
+        raise ValueError(f"Unknown {boundary.value} boundary lease") from exc
+    if (
+        status.lease != lease
+        or not (
+            status.state == LeaseState.ACTIVE
+            or (
+                status.state == LeaseState.PENDING_REVALIDATION
+                and boundary not in status.blocked_boundaries
+            )
+        )
+        or grant.lease_id != lease.lease_id
+        or grant.lease_hash != lease.lease_hash
+        or grant.boundary != boundary
+        or grant.approval_hash != approval_hash
+        or approval_hash not in lease.approval_hashes
+        or grant.policy_epoch != status.policy_epoch
+        or grant.fencing_epoch != status.fencing_epoch
+    ):
+        raise ValueError(f"Invalid or stale {boundary.value} boundary grant")
+    grant_hash = canonical_sha256(grant)
+    if not any(
+        evidence.action == f"BOUNDARY_{boundary.value}"
+        and evidence.output_hash == grant_hash
+        for evidence in audit
+    ):
+        raise ValueError(f"Unauthenticated {boundary.value} boundary grant")

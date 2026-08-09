@@ -24,9 +24,16 @@ from reglineage.replay import (
     overall_tool_manifest,
     zone_tool_manifest,
 )
+from reglineage.canonical import canonical_json
 from reglineage.replay.models import hashed as replay_hashed
 from reglineage.replay.registry import compile_registered
-from reglineage.runtime import Boundary, BoundaryDenied, CapabilityRuntime, LeaseState
+from reglineage.runtime import (
+    Boundary,
+    BoundaryDenied,
+    BoundaryGrant,
+    CapabilityRuntime,
+    LeaseState,
+)
 from tests.replay.support import NOW, WINDOW, fixture_cache, lease_for, pickup_zone_event
 
 
@@ -37,8 +44,8 @@ class RegisteredToolsTest(unittest.TestCase):
         _, info = fixture_cache(self.root)
         self.replay = TaxiReplay(self.root / "replay.duckdb", info["stage_path"])
         self.replay_status = self.replay.start(batch_size=100)
-        self.executor = RegisteredToolExecutor(self.replay.db_path)
         self.runtime = CapabilityRuntime(self.root / "runtime.sqlite")
+        self.executor = RegisteredToolExecutor(self.replay.db_path, self.runtime)
 
     def tearDown(self) -> None:
         self.runtime.close()
@@ -169,6 +176,29 @@ class RegisteredToolsTest(unittest.TestCase):
                 result_approval=wrong,
                 result_release_grant=release_grant,
             )
+        connection = duckdb.connect(str(self.replay.db_path))
+        try:
+            connection.execute(
+                "UPDATE quarantined_results SET output_json = ? WHERE result_id = ?",
+                [canonical_json(({"direct_identifier": "SECRET"},)), result.result_id],
+            )
+        finally:
+            connection.close()
+        with self.assertRaisesRegex(RegisteredExecutionError, "content hash"):
+            self.executor.release(
+                result,
+                lease=lease,
+                result_approval=approval,
+                result_release_grant=release_grant,
+            )
+        connection = duckdb.connect(str(self.replay.db_path))
+        try:
+            connection.execute(
+                "UPDATE quarantined_results SET output_json = ? WHERE result_id = ?",
+                [canonical_json(tuple(rows)), result.result_id],
+            )
+        finally:
+            connection.close()
         released = self.executor.release(
             result,
             lease=lease,
@@ -178,6 +208,149 @@ class RegisteredToolsTest(unittest.TestCase):
         self.assertEqual(released.result_approval_hash, approval.approval_hash)
         self.assertNotIn("236", repr(released.output))
 
+    def test_forged_preexecution_and_stale_release_grants_fail_closed(self) -> None:
+        lease, plan_hash, source_grant = self._issue_and_open(
+            zone_tool_manifest(), "temporal-zone"
+        )
+        forged = BoundaryGrant(
+            lease_id=lease.lease_id,
+            lease_hash=lease.lease_hash,
+            approval_hash=plan_hash,
+            boundary=Boundary.SOURCE_OPEN,
+            policy_epoch=source_grant.policy_epoch,
+            fencing_epoch=source_grant.fencing_epoch,
+            checked_at=NOW + timedelta(microseconds=1),
+        )
+        with self.assertRaisesRegex(RegisteredExecutionError, "Invalid SOURCE_OPEN"):
+            self.executor.execute(
+                execution_id="forged-source",
+                tool_id=ZONE_TOOL_ID,
+                version=ZONE_VERSION,
+                parameters=WINDOW,
+                lease=lease,
+                plan_approval_hash=plan_hash,
+                source_grant=forged,
+                created_at=NOW,
+            )
+        pre_post = self.runtime.enforce_boundary(
+            lease.lease_id,
+            Boundary.POST_EXECUTION,
+            expected_lease_hash=lease.lease_hash,
+            approval_hash=plan_hash,
+            expected_fencing_epoch=source_grant.fencing_epoch,
+            expected_policy_epoch=source_grant.policy_epoch,
+            now=NOW,
+        )
+        pending = self.executor.execute(
+            execution_id="temporal-execution",
+            tool_id=ZONE_TOOL_ID,
+            version=ZONE_VERSION,
+            parameters=WINDOW,
+            lease=lease,
+            plan_approval_hash=plan_hash,
+            source_grant=source_grant,
+            created_at=NOW + timedelta(seconds=1),
+        )
+        with self.assertRaisesRegex(RegisteredExecutionError, "predates"):
+            self.executor.seal(
+                pending,
+                result_id="temporal-result",
+                lease=lease,
+                post_execution_grant=pre_post,
+                created_at=NOW + timedelta(seconds=2),
+            )
+        post = self.runtime.enforce_boundary(
+            lease.lease_id,
+            Boundary.POST_EXECUTION,
+            expected_lease_hash=lease.lease_hash,
+            approval_hash=plan_hash,
+            expected_fencing_epoch=source_grant.fencing_epoch,
+            expected_policy_epoch=source_grant.policy_epoch,
+            now=NOW + timedelta(seconds=2),
+        )
+        result = self.executor.seal(
+            pending,
+            result_id="temporal-result",
+            lease=lease,
+            post_execution_grant=post,
+            created_at=NOW + timedelta(seconds=2),
+        )
+        self.runtime.register_result(result, post)
+        early_approval = replay_hashed(
+            ResultApprovalEvidence,
+            approval_id="early-result-approval",
+            result_id=result.result_id,
+            result_hash=result.result_hash,
+            reviewer_id="reviewer",
+            rationale="too early",
+            approved_at=NOW + timedelta(seconds=1),
+        )
+        release_grant = self.runtime.enforce_boundary(
+            lease.lease_id,
+            Boundary.RESULT_RELEASE,
+            expected_lease_hash=lease.lease_hash,
+            approval_hash=plan_hash,
+            expected_fencing_epoch=post.fencing_epoch,
+            expected_policy_epoch=post.policy_epoch,
+            now=NOW + timedelta(seconds=4),
+        )
+        with self.assertRaises(RegisteredExecutionError):
+            self.executor.release(
+                result,
+                lease=lease,
+                result_approval=early_approval,
+                result_release_grant=release_grant,
+            )
+        approval = replay_hashed(
+            ResultApprovalEvidence,
+            approval_id="current-result-approval",
+            result_id=result.result_id,
+            result_hash=result.result_hash,
+            reviewer_id="reviewer",
+            rationale="current",
+            approved_at=NOW + timedelta(seconds=3),
+        )
+        self.runtime.assess_event(pickup_zone_event(event_id="release-race"))
+        with self.assertRaisesRegex(RegisteredExecutionError, "Invalid RESULT_RELEASE"):
+            self.executor.release(
+                result,
+                lease=lease,
+                result_approval=approval,
+                result_release_grant=release_grant,
+            )
+
+    def test_execution_rejects_a_lease_for_an_old_replay_watermark(self) -> None:
+        self.replay.reset()
+        partial = self.replay.start(batch_size=7, max_batches=1)
+        lease, plan_hash = lease_for(
+            zone_tool_manifest(), partial.source_watermark, lease_id="stale-watermark"
+        )
+        issued = self.runtime.issue_lease(
+            lease, actor="test", idempotency_key="issue:stale-watermark"
+        )
+        source_grant = self.runtime.enforce_boundary(
+            lease.lease_id,
+            Boundary.SOURCE_OPEN,
+            expected_lease_hash=lease.lease_hash,
+            approval_hash=plan_hash,
+            expected_fencing_epoch=issued.fencing_epoch,
+            expected_policy_epoch=issued.policy_epoch,
+            now=NOW,
+        )
+        self.assertEqual(lease.source_watermark, partial.source_watermark)
+        self.replay.resume(batch_size=100)
+        with self.assertRaisesRegex(RegisteredExecutionError, "watermark"):
+            self.executor.execute(
+                execution_id="stale-watermark",
+                tool_id=ZONE_TOOL_ID,
+                version=ZONE_VERSION,
+                parameters=WINDOW,
+                lease=lease,
+                plan_approval_hash=plan_hash,
+                source_grant=source_grant,
+                created_at=NOW,
+            )
+
     def test_event_after_computation_blocks_sealing_but_overall_fallback_executes(self) -> None:
         zone_lease, zone_plan, zone_grant = self._issue_and_open(
             zone_tool_manifest(), "zone-lease"
@@ -185,7 +358,7 @@ class RegisteredToolsTest(unittest.TestCase):
         overall_lease, overall_plan, overall_grant = self._issue_and_open(
             overall_tool_manifest(), "overall-lease"
         )
-        pending = self.executor.execute(
+        self.executor.execute(
             execution_id="zone-race",
             tool_id=ZONE_TOOL_ID,
             version=ZONE_VERSION,
