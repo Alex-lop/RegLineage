@@ -432,6 +432,13 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                 datahub_server=os.getenv("DATAHUB_GMS_URL", "http://127.0.0.1:8080"),
                 datahub_token=os.getenv("DATAHUB_GMS_TOKEN"),
             )
+            captured = []
+            publish = service.datahub.publish_context_patch
+
+            def capture(manifest):
+                captured.append(manifest)
+                return publish(manifest)
+
             try:
                 service.replay.start(batch_size=500_000)
                 service.poller.poll()
@@ -459,16 +466,29 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                     lease_id="lease:zone:live-datahub",
                     now=now + timedelta(seconds=3),
                 )
-                _, _, publication, replacement = service.repair(
-                    lease,
-                    actor="live-repair-reviewer",
-                    now=now + timedelta(seconds=10),
-                )
+                with patch.object(service.datahub, "publish_context_patch", side_effect=capture):
+                    _, _, publication, replacement = service.repair(
+                        lease,
+                        actor="live-repair-reviewer",
+                        now=now + timedelta(seconds=10),
+                    )
                 self.assertTrue(service.datahub.verify_publication_evidence(publication))
                 self.assertEqual(
                     service.runtime.lease_status(replacement.lease_id).state,
                     LeaseState.ACTIVE,
                 )
+                from datahub.sdk import DataHubClient
+
+                client = DataHubClient(
+                    server=os.getenv("DATAHUB_GMS_URL", "http://127.0.0.1:8080"),
+                    token=os.getenv("DATAHUB_GMS_TOKEN"),
+                )
+                document = client.entities.get(captured[0].documents[-1].document_urn)
+                document.set_text("corrupt body with unchanged hash properties")
+                client.entities.update(document)
+                self.assertFalse(service.datahub.verify_publication_evidence(publication))
+                service.datahub.publish_context_patch(captured[0])
+                self.assertTrue(service.datahub.verify_publication_evidence(publication))
             finally:
                 try:
                     service.mutator.emergency_restore(
