@@ -39,7 +39,7 @@ from .models import (
     PublicationManifest,
     PublicationReceipt,
     RegisteredToolDependency,
-    RepairApproval,
+    RepairValidationApproval,
     RepairValidationEvidence,
     RestorationReceipt,
     hashed,
@@ -461,7 +461,7 @@ class ContextPatchService:
     def record_repair_validation(self, evidence: RepairValidationEvidence) -> None:
         self.store.save_repair_evidence(evidence)
 
-    def approve_repair(
+    def approve_repair_validation(
         self,
         evidence_hash: str,
         *,
@@ -469,12 +469,12 @@ class ContextPatchService:
         rationale: str,
         approved_at: datetime,
         expires_at: datetime,
-    ) -> RepairApproval:
+    ) -> RepairValidationApproval:
         evidence = self.store.repair_evidence(evidence_hash)
         if reviewer == evidence.validator_attribution:
             raise PatchAuthorizationError("Repair validator cannot approve the repair")
         approval = hashed(
-            RepairApproval,
+            RepairValidationApproval,
             approval_id=f"repair-approval:{evidence_hash[:24]}",
             event_id=evidence.event_id,
             repair_validation_hash=evidence.evidence_hash,
@@ -499,7 +499,7 @@ class ContextPatchService:
         if approval.event_id != patch.event_id or evidence.evidence_hash not in patch.evidence_hashes:
             raise PatchAuthorizationError("ContextPatch is not bound to the approved repair")
         if not approval.approved_at <= now < approval.expires_at:
-            raise PatchAuthorizationError("Repair approval is missing or stale")
+            raise PatchAuthorizationError("Repair validation approval is missing or stale")
         self.store.save_patch(patch, actor=actor, idempotency_key=idempotency_key, now=now)
 
     def validate_patch(self, patch_hash: str, *, actor: str, now: datetime) -> None:

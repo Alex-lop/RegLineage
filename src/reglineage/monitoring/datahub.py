@@ -16,7 +16,7 @@ from .models import (
     JobMembership,
     PublicationManifest,
     RegisteredToolDependency,
-    RepairApproval,
+    RepairValidationApproval,
     RepairValidationEvidence,
     hashed,
 )
@@ -290,16 +290,16 @@ def _document(
 def build_publication_manifest(
     patch: ContextPatch,
     evidence: RepairValidationEvidence,
-    repair_approval: RepairApproval,
+    repair_approval: RepairValidationApproval,
 ) -> PublicationManifest:
     """Build the exact graph and Context Documents a human authorizes."""
 
     if evidence.evidence_hash not in patch.evidence_hashes:
         raise ValueError("ContextPatch does not bind the repair-validation evidence")
     if repair_approval.approval_hash != patch.repair_approval_hash:
-        raise ValueError("ContextPatch does not bind the repair approval")
+        raise ValueError("ContextPatch does not bind the repair validation approval")
     if repair_approval.repair_validation_hash != evidence.evidence_hash:
-        raise ValueError("Repair approval does not bind this validation evidence")
+        raise ValueError("Repair validation approval does not bind this validation evidence")
 
     entities = (
         _entity(TAXI_RAW_URN, "DATASET", "NYC Taxi historical raw"),

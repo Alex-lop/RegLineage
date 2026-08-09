@@ -264,7 +264,7 @@ class RepairValidationEvidence:
 
 
 @dataclass(frozen=True, slots=True)
-class RepairApproval:
+class RepairValidationApproval:
     approval_id: str
     event_id: str
     repair_validation_hash: str
@@ -279,7 +279,7 @@ class RepairApproval:
         _aware(self.approved_at, "approved_at")
         _aware(self.expires_at, "expires_at")
         if self.expires_at <= self.approved_at:
-            raise ValueError("Repair approval expiry must follow approval")
+            raise ValueError("Repair validation approval expiry must follow approval")
         _validate_hash(self, "approval_hash")
 
 
