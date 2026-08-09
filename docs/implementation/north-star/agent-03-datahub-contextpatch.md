@@ -1,8 +1,9 @@
 # Agent 3 — DataHub and ContextPatch
 
-- North-Star contract commit: `69737275382cdf0352958d208c94636dcb53a634`
-- Dependency commit: `69737275382cdf0352958d208c94636dcb53a634`
+- North-Star contract commit: `f59a1359611122ef8e8fe85a4177a5bb8cd57dc3`
+- Dependency commit: `f59a1359611122ef8e8fe85a4177a5bb8cd57dc3`
 - Protected North-Star blob: `672d24306b1ab8e6d3bdee7c972f591ca7776094`
+- Dependency refresh: merged the accepted Agent 1 head with no public API delta.
 - Status: PASS
 - Alignment: ALIGNED
 
@@ -67,12 +68,12 @@ Agent 3 defines the Flow as `urn:li:dataFlow:(duckdb,reglineage.nyc_taxi.replay_
 | Command or test | Observed result | Evidence artifact |
 |---|---|---|
 | `uv run --locked python -m unittest discover -s tests/monitoring -v` | 26/26 PASS | `tests/monitoring/test_monitoring.py` |
-| `uv run --locked python -m unittest discover -s tests/capability -v` | 33/33 PASS | Existing capability suite |
+| `uv run --locked python -m unittest discover -s tests/capability -v` | 35/35 PASS | Existing capability suite |
 | `uv run --locked python -m unittest -v tests.unit.test_analytics_phase2c tests.unit.test_datahub_admin_mutation tests.unit.test_lineage_schema_hardening tests.unit.test_describe_publish tests.unit.test_source_gateway tests.unit.test_policy_contract tests.integration.test_phase2c_datahub tests.integration.test_datahub_integration tests.integration.test_agent_datahub_contract` | 51 total: 44 PASS, 7 live-configuration skips | Existing locked DataHub gateway/publisher/readback/policy suite |
 | `uv run --locked python -m unittest tests.unit.test_capabilities tests.unit.test_capability_enforcement tests.unit.test_capability_attestation tests.unit.test_canonical tests.unit.test_source_gateway tests.unit.test_analytics_phase2a tests.unit.test_analytics_phase2b tests.unit.test_analytics_phase2c tests.unit.test_workflow_phase1b tests.unit.test_agent_phase3a` | 141/141 PASS | Existing locked governance baseline |
 | `uv run --locked python -m compileall -q src/reglineage/monitoring` | PASS | New package import/bytecode compilation; generated caches excluded from Git |
 | `git diff --check` and ownership audit | PASS | Final dependency-to-HEAD file list |
-| `git diff --exit-code 69737275382cdf0352958d208c94636dcb53a634 -- docs/NORTH_STAR.md`; `git rev-parse HEAD:docs/NORTH_STAR.md` | PASS; blob `672d24306b1ab8e6d3bdee7c972f591ca7776094` | Protected contract proof |
+| `git diff --exit-code f59a1359611122ef8e8fe85a4177a5bb8cd57dc3 -- docs/NORTH_STAR.md`; `git rev-parse HEAD:docs/NORTH_STAR.md` | PASS; blob `672d24306b1ab8e6d3bdee7c972f591ca7776094` | Protected contract proof |
 
 The monitoring suite explicitly exercises invalid initial and inconsistent later complete snapshots; rejection of a later snapshot missing non-enforcing `ownership` without replacing the valid baseline; semantic snapshot identity and injection CAS across an equivalent fresh read time; distinct content-addressed observations for repeated measured polls; unused-field changes; relevant restrictions; ownership-only changes; missing evidence; duplicate and out-of-order events; watcher restart; policy conflict; exact observation binding despite an unrelated pending event; observation before restoration; idempotent emergency restoration; durable pre-mutation recovery after a post-CAS store failure; failure before observation; rejection of changed immutable evidence identities; atomic publication approval; separation of all reviewer roles; recovery from a verified receipt after an activation crash and approval expiry; rejection of failed and mismatched patch evaluations; the Agent 2 `INTEGER` field contract; partial publication failure; readback mismatch; ContextPatch rejection and expiry; missing and stale publication approval; rejection of foreign repair-evidence bindings; downstream lineage impact; verified activation; second-client discovery; and supersession.
 
