@@ -17,7 +17,7 @@ Existing shared modules, dependency files, CLI files, configuration, composition
 - Report: `docs/implementation/north-star/agent-01-capability-runtime.md`
 - One-time skeleton ownership: the other seven reports under `docs/implementation/north-star/`
 
-## Agent 2 — real data replay and registered tools
+## Agent 2 — real data, registered tools, and fixed repair candidate
 
 - New source root: `src/reglineage/replay/**`
 - New test root: `tests/replay/**`
@@ -25,9 +25,10 @@ Existing shared modules, dependency files, CLI files, configuration, composition
 - New example root: `examples/nyc_taxi/**`
 - Skill/example root: `skills/reglineage-nyc-taxi/**`
 - Report: `docs/implementation/north-star/agent-02-real-data-and-tools.md`
-- Integration requests to Agent 5: exact CLI/configuration/composition exports needed to start replay or expose registered tools.
+- Owns the fixed deterministic borough-aggregation repair recipe and creation/validation of its inactive physical candidate inside these roots.
+- Integration requests to Agent 5: exact CLI/configuration/composition exports needed to start replay, expose registered tools, or invoke the reviewed repair/candidate boundary.
 
-## Agent 3 — DataHub change polling and event production
+## Agent 3 — DataHub polling, impact, ContextPatch, and publication representation
 
 - New source root: `src/reglineage/monitoring/**`
 - New test root: `tests/monitoring/**`
@@ -35,22 +36,24 @@ Existing shared modules, dependency files, CLI files, configuration, composition
 - New example root: `examples/governance_events/**`
 - Skill/example root: none; DataHub MCP/Skill remains read-oriented and is not duplicated.
 - Report: `docs/implementation/north-star/agent-03-datahub-contextpatch.md`
-- Integration requests to Agent 5: exact DataHub adapter, configuration, and runtime-composition calls needed for polling.
+- Owns the external demo mutation utility/fixture behavior, deterministic impact event production, ContextPatch representation, and DataHub publication/readback representation inside these roots.
+- Integration requests to Agent 5: exact existing DataHub adapter, configuration, publisher, and runtime-composition calls needed for polling and verified publication.
 
-## Agent 4 — deterministic repair and verified ContextPatch publication
+## Agent 4 — isolated client-neutral MCP terminal protocol
 
-- New source root: `src/reglineage/repair/**`
-- New test root: `tests/repair/**`
-- New fixture root: `tests/fixtures/repairs/**`
-- New example root: `examples/repairs/**`
-- Skill/example root: `skills/reglineage-repair/**`
+- New source root: `src/reglineage/mcp_runtime/**`
+- New test root: `tests/mcp_runtime/**`
+- New fixture root: `tests/fixtures/mcp_runtime/**`
+- New example root: `examples/mcp_runtime/**`
+- Skill/example root: `skills/reglineage-runtime/**`
 - Report: `docs/implementation/north-star/agent-04-mcp-terminal.md`
-- Integration requests to Agent 5: exact database/DataHub adapter, CLI/configuration, approval-boundary, and composition calls required for candidate validation and verified activation.
+- Owns the isolated client-neutral MCP server and protocol plus the portable runtime Skill/examples. It may request approval and inspect state but never approve.
+- Integration requests to Agent 5: exact composition, CLI/configuration, and dependency patches needed to expose the isolated server without editing shared files.
 
-## Agent 5 — shared integration and MCP
+## Agent 5 — shared integration and vertical-slice composition
 
 - Owns edits to existing shared source, dependency, CLI, configuration, composition, and shared test modules.
-- Owns new integration roots selected after reviewing Agents 2–4 handoffs.
+- Wires the accepted Agent 2 replay/repair, Agent 3 DataHub/ContextPatch, Agent 4 MCP protocol, and Agent 1 runtime interfaces. It does not reimplement those specialist packages.
 - Report: `docs/implementation/north-star/agent-05-integrated-vertical-slice.md`
 - May create `docs/implementation/NORTH_STAR_STATUS.md` after specialist commits are merged.
 

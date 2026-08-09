@@ -9,8 +9,7 @@
 
 | ID | Obligation | Status | Implementation path | Evidence |
 |---|---|---|---|---|
-| DEMO-01 | Claude-facing governed discovery | NOT_STARTED | PENDING | PENDING |
-| DEMO-02–DEMO-10 | Compose the accepted specialist interfaces into the terminal/MCP loop | NOT_STARTED | PENDING | PENDING |
+| DEMO-01–DEMO-10 | Compose the accepted Agent 1 runtime, Agent 2 replay/repair, Agent 3 DataHub/ContextPatch, and Agent 4 MCP interfaces into the vertical slice without reimplementing them | NOT_STARTED | PENDING | PENDING |
 | NS-07 | Wire every required lease and policy-epoch boundary check | NOT_STARTED | PENDING | PENDING |
 | NS-13 | Make DataHub context portable across fresh client processes | NOT_STARTED | PENDING | PENDING |
 | NS-15 | Preserve all working foundations and locked tests | NOT_STARTED | PENDING | PENDING |

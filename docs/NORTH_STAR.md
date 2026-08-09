@@ -87,10 +87,10 @@ The terminal/MCP vertical slice and the judge-facing proof are the priority for 
 | Agent | Evidence report | Responsibility |
 |---|---|---|
 | 1 | [Capability runtime contract](implementation/north-star/agent-01-capability-runtime.md) | North-Star bootstrap; immutable leases, impact, state transitions, fencing, boundary checks, SQLite replay |
-| 2 | [Real data and tools](implementation/north-star/agent-02-real-data-and-tools.md) | Checksum-verified NYC Taxi replay and registered tools |
-| 3 | [DataHub and ContextPatch](implementation/north-star/agent-03-datahub-contextpatch.md) | DataHub polling, deterministic events, and ContextPatch publication evidence |
-| 4 | [MCP terminal](implementation/north-star/agent-04-mcp-terminal.md) | Fixed repair workflow and terminal/MCP specialist surface |
-| 5 | [Integrated vertical slice](implementation/north-star/agent-05-integrated-vertical-slice.md) | Shared composition, configuration, CLI, MCP integration, end-to-end wiring |
+| 2 | [Real data and tools](implementation/north-star/agent-02-real-data-and-tools.md) | Checksum-verified NYC Taxi replay, registered tools, fixed repair recipe, and inactive physical candidate |
+| 3 | [DataHub and ContextPatch](implementation/north-star/agent-03-datahub-contextpatch.md) | DataHub polling, deterministic impact, demo mutation, ContextPatch, and publication representation |
+| 4 | [MCP terminal](implementation/north-star/agent-04-mcp-terminal.md) | Isolated client-neutral MCP server/protocol plus portable Skill and examples |
+| 5 | [Integrated vertical slice](implementation/north-star/agent-05-integrated-vertical-slice.md) | Shared composition, configuration, CLI, dependencies, and end-to-end wiring |
 | 6 | [Benchmark and claims](implementation/north-star/agent-06-benchmark-and-claims.md) | Reproducible judge loop, durable proof, benchmark, and claim audit |
 | 7 | [Approval console](implementation/north-star/agent-07-approval-console.md) | Optional secondary approval/evidence console |
 | 8 | [Release verdict](implementation/north-star/agent-08-release-verdict.md) | Independent final verification and truthful release decision |

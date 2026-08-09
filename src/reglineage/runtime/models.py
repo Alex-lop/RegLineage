@@ -76,6 +76,15 @@ class ChangeKind(StrEnum):
     QUALITY = "QUALITY"
 
 
+class TruthLabel(StrEnum):
+    OBSERVED = "OBSERVED"
+    INFERRED = "INFERRED"
+    HISTORICAL = "HISTORICAL"
+    LIVE_REPLAYED = "LIVE_REPLAYED"
+    INJECTED = "INJECTED"
+    LEGACY_SYNTHETIC = "LEGACY_SYNTHETIC"
+
+
 class ChangeEffect(StrEnum):
     AMBIGUOUS = "AMBIGUOUS"
     REPAIRABLE_RESTRICTION = "REPAIRABLE_RESTRICTION"
@@ -220,13 +229,17 @@ class ChangeEvent:
     affected_lineage_urns: tuple[str, ...]
     affected_boundaries: tuple[Boundary, ...]
     observed_at: datetime
-    truth_label: str
+    truth_label: TruthLabel
     event_hash: str
 
     def __post_init__(self) -> None:
-        for name in ("event_id", "stream_id", "source", "truth_label"):
+        for name in ("event_id", "stream_id", "source"):
             if not str(getattr(self, name)).strip():
                 raise ValueError(f"{name} is required")
+        try:
+            TruthLabel(self.truth_label)
+        except ValueError as exc:
+            raise ValueError("truth_label is outside the North-Star vocabulary") from exc
         if self.policy_epoch < 1:
             raise ValueError("Event policy_epoch must be positive")
         _nonempty(self.affected_datasets, "affected_datasets")
@@ -354,6 +367,7 @@ class LeaseStatus:
 class BoundaryGrant:
     lease_id: str
     lease_hash: str
+    approval_hash: str
     boundary: Boundary
     policy_epoch: int
     fencing_epoch: int

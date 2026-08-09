@@ -16,6 +16,7 @@ from reglineage.runtime.models import (
     ResultCandidate,
     ResultImpact,
     RevalidationOutcome,
+    TruthLabel,
     hashed,
 )
 from reglineage.runtime.store import (
@@ -47,5 +48,6 @@ __all__ = [
     "ResultImpact",
     "RevalidationOutcome",
     "RuntimeContractError",
+    "TruthLabel",
     "hashed",
 ]

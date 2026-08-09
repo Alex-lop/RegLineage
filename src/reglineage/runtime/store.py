@@ -28,6 +28,7 @@ from reglineage.runtime.models import (
     ResultCandidate,
     ResultImpact,
     RevalidationOutcome,
+    TruthLabel,
     hashed,
 )
 
@@ -213,7 +214,7 @@ def _event(payload: str) -> ChangeEvent:
         affected_lineage_urns=tuple(value["affected_lineage_urns"]),
         affected_boundaries=tuple(Boundary(item) for item in value["affected_boundaries"]),
         observed_at=_time(value["observed_at"]),
-        truth_label=value["truth_label"],
+        truth_label=TruthLabel(value["truth_label"]),
         event_hash=value["event_hash"],
     )
 
@@ -532,14 +533,16 @@ class CapabilityRuntime:
         clock = now or datetime.now(timezone.utc)
         with self._transaction() as conn:
             status = self._status(conn, lease_id)
-            if status.state != LeaseState.PENDING_REVALIDATION:
-                existing = conn.execute(
-                    "SELECT payload_json FROM capability_transitions WHERE idempotency_key = ?",
-                    (idempotency_key,),
-                ).fetchone()
-                if existing:
-                    return _transition(existing["payload_json"])
-                raise ConcurrencyConflict("Lease is no longer pending revalidation")
+            prior_row = conn.execute(
+                "SELECT payload_json FROM capability_transitions WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
+            if prior_row:
+                prior = _transition(prior_row["payload_json"])
+                if prior.lease_id != lease_id or prior.event_id != event_id:
+                    raise IdempotencyConflict(
+                        "Transition idempotency key reused with changed content"
+                    )
             assessment_row = conn.execute(
                 "SELECT payload_json FROM impact_assessments WHERE event_id = ? AND lease_id = ?",
                 (event_id, lease_id),
@@ -555,17 +558,32 @@ class CapabilityRuntime:
                 or outcome == RevalidationOutcome.HARD_DENIAL_CONFIRMED
             ) else LeaseState.SUSPENDED
             if outcome == RevalidationOutcome.SAFE_REPLACEMENT_VERIFIED:
+                target = LeaseState.SUPERSEDED
+            reason = f"Revalidation completed: {outcome.value}"
+            prior = self._idempotent_transition(
+                conn,
+                lease_id=lease_id,
+                target=target,
+                reason=reason,
+                event_id=event_id,
+                replacement_lease_id=replacement_lease_id,
+                blocked_boundaries=tuple(Boundary),
+                policy_epoch=status.policy_epoch,
+                idempotency_key=idempotency_key,
+            )
+            if prior:
+                return prior
+            if outcome == RevalidationOutcome.SAFE_REPLACEMENT_VERIFIED:
                 if not replacement_lease_id:
                     raise RuntimeContractError("Safe replacement outcome requires a replacement lease")
                 replacement = self._status(conn, replacement_lease_id)
                 if replacement.lease.replacement_for != lease_id or replacement.state != LeaseState.ACTIVE:
                     raise RuntimeContractError("Replacement lease is not active and bound to the old lease")
-                target = LeaseState.SUPERSEDED
             transition = self._append_transition(
                 conn,
                 lease_id=lease_id,
                 target=target,
-                reason=f"Revalidation completed: {outcome.value}",
+                reason=reason,
                 event_id=event_id,
                 replacement_lease_id=replacement_lease_id,
                 blocked_boundaries=tuple(Boundary),
@@ -600,6 +618,19 @@ class CapabilityRuntime:
         clock = now or datetime.now(timezone.utc)
         with self._transaction() as conn:
             status = self._status(conn, lease_id)
+            prior = self._idempotent_transition(
+                conn,
+                lease_id=lease_id,
+                target=LeaseState.SUSPENDED,
+                reason=reason,
+                event_id=None,
+                replacement_lease_id=None,
+                blocked_boundaries=tuple(Boundary),
+                policy_epoch=status.policy_epoch,
+                idempotency_key=idempotency_key,
+            )
+            if prior:
+                return prior
             transition = self._append_transition(
                 conn,
                 lease_id=lease_id,
@@ -642,6 +673,19 @@ class CapabilityRuntime:
         clock = now or datetime.now(timezone.utc)
         with self._transaction() as conn:
             status = self._status(conn, lease_id)
+            prior = self._idempotent_transition(
+                conn,
+                lease_id=lease_id,
+                target=LeaseState.SUPERSEDED,
+                reason="Verified replacement lease activated",
+                event_id=None,
+                replacement_lease_id=replacement_lease_id,
+                blocked_boundaries=tuple(Boundary),
+                policy_epoch=status.policy_epoch,
+                idempotency_key=idempotency_key,
+            )
+            if prior:
+                return prior
             replacement = self._status(conn, replacement_lease_id)
             if replacement.lease.replacement_for != lease_id or replacement.state != LeaseState.ACTIVE:
                 raise RuntimeContractError("Replacement is not an active successor")
@@ -678,8 +722,8 @@ class CapabilityRuntime:
         *,
         expected_lease_hash: str,
         approval_hash: str,
-        expected_fencing_epoch: int | None = None,
-        expected_policy_epoch: int | None = None,
+        expected_fencing_epoch: int,
+        expected_policy_epoch: int,
         now: datetime | None = None,
     ) -> BoundaryGrant:
         clock = now or datetime.now(timezone.utc)
@@ -710,18 +754,19 @@ class CapabilityRuntime:
                 raise BoundaryDenied("Lease hash mismatch")
             if approval_hash not in status.lease.approval_hashes:
                 raise BoundaryDenied("Approval is stale or not bound to this lease")
-            if expected_fencing_epoch is not None and expected_fencing_epoch != status.fencing_epoch:
-                raise BoundaryDenied("Lease fencing epoch changed during the operation")
-            if expected_policy_epoch is not None and expected_policy_epoch != status.policy_epoch:
-                raise BoundaryDenied("Monotonic policy epoch changed")
             if status.state != LeaseState.ACTIVE and not (
                 status.state == LeaseState.PENDING_REVALIDATION
                 and boundary not in status.blocked_boundaries
             ):
                 raise BoundaryDenied(f"{boundary.value} denied while lease is {status.state.value}")
+            if expected_fencing_epoch != status.fencing_epoch:
+                raise BoundaryDenied("Lease fencing epoch changed during the operation")
+            if expected_policy_epoch != status.policy_epoch:
+                raise BoundaryDenied("Monotonic policy epoch changed")
             grant = BoundaryGrant(
                 lease_id=lease_id,
                 lease_hash=status.lease.lease_hash,
+                approval_hash=approval_hash,
                 boundary=boundary,
                 policy_epoch=status.policy_epoch,
                 fencing_epoch=status.fencing_epoch,
@@ -742,6 +787,8 @@ class CapabilityRuntime:
     def register_result(self, result: ResultCandidate, grant: BoundaryGrant) -> None:
         if result.lease_id != grant.lease_id or grant.boundary != Boundary.POST_EXECUTION:
             raise BoundaryDenied("Result sealing requires a matching post-execution grant")
+        if result.plan_approval_hash != grant.approval_hash:
+            raise BoundaryDenied("Result candidate plan approval was not checked at the boundary")
         with self._transaction() as conn:
             status = self._status(conn, result.lease_id)
             if (
@@ -751,6 +798,8 @@ class CapabilityRuntime:
                 or status.lease.lease_hash != grant.lease_hash
             ):
                 raise BoundaryDenied("Lease changed before result candidate was sealed")
+            if grant.approval_hash not in status.lease.approval_hashes:
+                raise BoundaryDenied("Boundary grant approval is not bound to the lease")
             existing = conn.execute(
                 "SELECT payload_json FROM result_candidates WHERE result_id = ?",
                 (result.result_id,),
@@ -814,16 +863,35 @@ class CapabilityRuntime:
         return trail
 
     def transitions(self, lease_id: str) -> tuple[CapabilityTransition, ...]:
-        rows = self._conn.execute(
+        return self._validated_transitions(self._conn, lease_id)
+
+    @staticmethod
+    def _validated_transitions(
+        conn: sqlite3.Connection, lease_id: str
+    ) -> tuple[CapabilityTransition, ...]:
+        rows = conn.execute(
             "SELECT payload_json FROM capability_transitions WHERE lease_id = ? ORDER BY fencing_epoch",
             (lease_id,),
         ).fetchall()
         transitions = tuple(_transition(row["payload_json"]) for row in rows)
-        previous = None
-        for item in transitions:
-            if item.previous_transition_hash != previous:
+        previous: CapabilityTransition | None = None
+        for expected_fence, item in enumerate(transitions):
+            if item.lease_id != lease_id or item.fencing_epoch != expected_fence:
+                raise RuntimeContractError("Transition fencing chain is incomplete")
+            if item.from_state != (None if previous is None else previous.to_state):
+                raise RuntimeContractError("Transition state chain is broken")
+            if item.previous_transition_hash != (
+                None if previous is None else previous.transition_hash
+            ):
                 raise RuntimeContractError("Transition hash chain is broken")
-            previous = item.transition_hash
+            if previous is not None:
+                if item.to_state not in _ALLOWED[previous.to_state]:
+                    raise RuntimeContractError("Transition state chain is invalid")
+                if item.policy_epoch < previous.policy_epoch:
+                    raise RuntimeContractError("Transition policy epoch regressed")
+            elif item.to_state != LeaseState.ACTIVE:
+                raise RuntimeContractError("Lease transition chain does not begin ACTIVE")
+            previous = item
         return transitions
 
     def _status(self, conn: sqlite3.Connection, lease_id: str) -> LeaseStatus:
@@ -833,13 +901,12 @@ class CapabilityRuntime:
         if not lease_row:
             raise KeyError(lease_id)
         lease = _lease(lease_row["payload_json"])
-        row = conn.execute(
-            "SELECT payload_json FROM capability_transitions WHERE lease_id = ? ORDER BY fencing_epoch DESC LIMIT 1",
-            (lease_id,),
-        ).fetchone()
-        if not row:
+        transitions = self._validated_transitions(conn, lease_id)
+        if not transitions:
             raise RuntimeContractError("Lease has no initial transition")
-        transition = _transition(row["payload_json"])
+        if transitions[0].policy_epoch != lease.policy_epoch:
+            raise RuntimeContractError("Initial transition policy epoch does not match lease")
+        transition = transitions[-1]
         return LeaseStatus(
             lease=lease,
             state=transition.to_state,
@@ -865,14 +932,18 @@ class CapabilityRuntime:
         expected_state: LeaseState | None,
         expected_fencing_epoch: int | None,
     ) -> CapabilityTransition:
-        prior_idempotent = conn.execute(
-            "SELECT payload_json FROM capability_transitions WHERE idempotency_key = ?",
-            (idempotency_key,),
-        ).fetchone()
-        if prior_idempotent:
-            prior = _transition(prior_idempotent["payload_json"])
-            if prior.lease_id != lease_id or prior.to_state != target:
-                raise IdempotencyConflict("Transition idempotency key reused with changed content")
+        prior = self._idempotent_transition(
+            conn,
+            lease_id=lease_id,
+            target=target,
+            reason=reason,
+            event_id=event_id,
+            replacement_lease_id=replacement_lease_id,
+            blocked_boundaries=blocked_boundaries,
+            policy_epoch=policy_epoch,
+            idempotency_key=idempotency_key,
+        )
+        if prior:
             return prior
         row = conn.execute(
             "SELECT payload_json FROM capability_transitions WHERE lease_id = ? ORDER BY fencing_epoch DESC LIMIT 1",
@@ -918,6 +989,38 @@ class CapabilityRuntime:
             ),
         )
         return transition
+
+    @staticmethod
+    def _idempotent_transition(
+        conn: sqlite3.Connection,
+        *,
+        lease_id: str,
+        target: LeaseState,
+        reason: str,
+        event_id: str | None,
+        replacement_lease_id: str | None,
+        blocked_boundaries: tuple[Boundary, ...],
+        policy_epoch: int,
+        idempotency_key: str,
+    ) -> CapabilityTransition | None:
+        row = conn.execute(
+            "SELECT payload_json FROM capability_transitions WHERE idempotency_key = ?",
+            (idempotency_key,),
+        ).fetchone()
+        if row:
+            prior = _transition(row["payload_json"])
+            if (
+                prior.lease_id != lease_id
+                or prior.to_state != target
+                or prior.reason != reason
+                or prior.event_id != event_id
+                or prior.replacement_lease_id != replacement_lease_id
+                or prior.blocked_boundaries != blocked_boundaries
+                or prior.policy_epoch != policy_epoch
+            ):
+                raise IdempotencyConflict("Transition idempotency key reused with changed content")
+            return prior
+        return None
 
     @staticmethod
     def _build_assessment(

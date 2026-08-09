@@ -24,6 +24,7 @@ from reglineage.runtime import (
     LeaseState,
     ResultCandidate,
     RevalidationOutcome,
+    RuntimeContractError,
     hashed,
 )
 
@@ -117,6 +118,7 @@ def event(
         Boundary.DATABASE_COMMIT,
         Boundary.DATAHUB_PUBLICATION,
     ),
+    truth_label: str = "INJECTED",
 ) -> ChangeEvent:
     return hashed(
         ChangeEvent,
@@ -133,7 +135,7 @@ def event(
         affected_lineage_urns=(lineage,),
         affected_boundaries=boundaries,
         observed_at=NOW + timedelta(minutes=epoch),
-        truth_label="INJECTED",
+        truth_label=truth_label,
     )
 
 
@@ -188,11 +190,14 @@ class CapabilityRuntimeTest(unittest.TestCase):
             now=NOW + timedelta(minutes=3),
         )
         self.assertEqual(self.runtime.lease_status(zone.lease_id).state, LeaseState.SUSPENDED)
+        overall_status = self.runtime.lease_status(overall.lease_id)
         self.runtime.enforce_boundary(
             overall.lease_id,
             Boundary.RESULT_RELEASE,
             expected_lease_hash=overall.lease_hash,
             approval_hash=overall.approval_hashes[0],
+            expected_fencing_epoch=overall_status.fencing_epoch,
+            expected_policy_epoch=overall_status.policy_epoch,
             now=NOW + timedelta(minutes=4),
         )
 
@@ -206,18 +211,23 @@ class CapabilityRuntimeTest(unittest.TestCase):
                 boundaries=(Boundary.SOURCE_OPEN, Boundary.RESULT_RELEASE),
             )
         )
+        pending = self.runtime.lease_status(value.lease_id)
         with self.assertRaisesRegex(BoundaryDenied, "PENDING_REVALIDATION"):
             self.runtime.enforce_boundary(
                 value.lease_id,
                 Boundary.SOURCE_OPEN,
                 expected_lease_hash=value.lease_hash,
                 approval_hash=value.approval_hashes[0],
+                expected_fencing_epoch=pending.fencing_epoch,
+                expected_policy_epoch=pending.policy_epoch,
             )
         allowed = self.runtime.enforce_boundary(
             value.lease_id,
             Boundary.DATABASE_COMMIT,
             expected_lease_hash=value.lease_hash,
             approval_hash=value.approval_hashes[0],
+            expected_fencing_epoch=pending.fencing_epoch,
+            expected_policy_epoch=pending.policy_epoch,
         )
         self.assertEqual(allowed.boundary, Boundary.DATABASE_COMMIT)
 
@@ -255,24 +265,30 @@ class CapabilityRuntimeTest(unittest.TestCase):
             expires_at=NOW - timedelta(hours=1),
         )
         self.issue(expired)
+        expired_status = self.runtime.lease_status(expired.lease_id)
         with self.assertRaisesRegex(BoundaryDenied, "EXPIRED"):
             self.runtime.enforce_boundary(
                 expired.lease_id,
                 Boundary.SOURCE_OPEN,
                 expected_lease_hash=expired.lease_hash,
                 approval_hash=expired.approval_hashes[0],
+                expected_fencing_epoch=expired_status.fencing_epoch,
+                expected_policy_epoch=expired_status.policy_epoch,
                 now=NOW,
             )
         self.assertEqual(self.runtime.lease_status(expired.lease_id).state, LeaseState.EXPIRED)
 
         current = lease("lease-current", zone=True)
         self.issue(current)
+        current_status = self.runtime.lease_status(current.lease_id)
         with self.assertRaisesRegex(BoundaryDenied, "Lease hash mismatch"):
             self.runtime.enforce_boundary(
                 current.lease_id,
                 Boundary.SOURCE_OPEN,
                 expected_lease_hash="f" * 64,
                 approval_hash=current.approval_hashes[0],
+                expected_fencing_epoch=current_status.fencing_epoch,
+                expected_policy_epoch=current_status.policy_epoch,
             )
         with self.assertRaisesRegex(BoundaryDenied, "Approval is stale"):
             self.runtime.enforce_boundary(
@@ -280,6 +296,8 @@ class CapabilityRuntimeTest(unittest.TestCase):
                 Boundary.SOURCE_OPEN,
                 expected_lease_hash=current.lease_hash,
                 approval_hash=digest("old approval"),
+                expected_fencing_epoch=current_status.fencing_epoch,
+                expected_policy_epoch=current_status.policy_epoch,
             )
         with self.assertRaisesRegex(ValueError, "lease_hash"):
             replace(current, client_id="tampered")
@@ -307,6 +325,27 @@ class CapabilityRuntimeTest(unittest.TestCase):
         self.runtime = CapabilityRuntime(self.db)
         with self.assertRaisesRegex(ValueError, "lease_hash"):
             self.runtime.lease_status(value.lease_id)
+
+    def test_restart_rejects_missing_transition_predecessor(self) -> None:
+        value = lease("lease-missing-transition", zone=True)
+        self.issue(value)
+        self.runtime.assess_event(event("event-missing-transition", epoch=2))
+        self.runtime.close()
+        connection = sqlite3.connect(self.db)
+        connection.execute(
+            "DELETE FROM capability_transitions WHERE lease_id = ? AND fencing_epoch = 0",
+            (value.lease_id,),
+        )
+        connection.commit()
+        connection.close()
+        self.runtime = CapabilityRuntime(self.db)
+        with self.assertRaisesRegex(RuntimeContractError, "incomplete"):
+            self.runtime.lease_status(value.lease_id)
+
+    def test_truth_labels_use_only_the_north_star_vocabulary(self) -> None:
+        self.assertEqual(event("truth-valid", epoch=2).truth_label, "INJECTED")
+        with self.assertRaisesRegex(ValueError, "North-Star vocabulary"):
+            event("truth-invalid", epoch=2, truth_label="CURRENT_TRAFFIC")
 
     def test_duplicate_and_out_of_order_events_are_deterministic(self) -> None:
         value = lease("lease-events", zone=True)
@@ -363,6 +402,97 @@ class CapabilityRuntimeTest(unittest.TestCase):
         self.assertCountEqual(outcomes, ("won", "fenced"))
         self.assertEqual(self.runtime.lease_status(value.lease_id).state, LeaseState.SUSPENDED)
 
+    def test_transition_idempotency_requires_exact_retry_and_single_audit(self) -> None:
+        suspended = lease("lease-idempotent-suspend", zone=True)
+        self.issue(suspended)
+        issued = self.runtime.lease_status(suspended.lease_id)
+        first = self.runtime.suspend_scope(
+            suspended.lease_id,
+            reason="confirmed restriction",
+            actor="operator",
+            idempotency_key="suspend:exact",
+            expected_fencing_epoch=issued.fencing_epoch,
+        )
+        audit_count = len(self.runtime.audit_trail(suspended.lease_id))
+        exact = self.runtime.suspend_scope(
+            suspended.lease_id,
+            reason="confirmed restriction",
+            actor="retrying-operator",
+            idempotency_key="suspend:exact",
+            expected_fencing_epoch=issued.fencing_epoch,
+        )
+        self.assertEqual(exact, first)
+        self.assertEqual(len(self.runtime.audit_trail(suspended.lease_id)), audit_count)
+        with self.assertRaisesRegex(IdempotencyConflict, "changed content"):
+            self.runtime.suspend_scope(
+                suspended.lease_id,
+                reason="changed restriction",
+                actor="operator",
+                idempotency_key="suspend:exact",
+                expected_fencing_epoch=issued.fencing_epoch,
+            )
+        self.assertEqual(len(self.runtime.audit_trail(suspended.lease_id)), audit_count)
+
+        revalidated = lease("lease-idempotent-revalidation", zone=True)
+        self.issue(revalidated)
+        change = event("event-idempotent-revalidation", epoch=2)
+        self.runtime.assess_event(change)
+        pending = self.runtime.lease_status(revalidated.lease_id)
+        completed = self.runtime.complete_revalidation(
+            revalidated.lease_id,
+            change.event_id,
+            RevalidationOutcome.RESTRICTION_CONFIRMED,
+            actor="revalidator",
+            idempotency_key="revalidation:exact",
+            expected_fencing_epoch=pending.fencing_epoch,
+            datahub_readback_verified=True,
+        )
+        audit_count = len(self.runtime.audit_trail(revalidated.lease_id))
+        exact = self.runtime.complete_revalidation(
+            revalidated.lease_id,
+            change.event_id,
+            RevalidationOutcome.RESTRICTION_CONFIRMED,
+            actor="retrying-revalidator",
+            idempotency_key="revalidation:exact",
+            expected_fencing_epoch=pending.fencing_epoch,
+            datahub_readback_verified=True,
+        )
+        self.assertEqual(exact, completed)
+        self.assertEqual(len(self.runtime.audit_trail(revalidated.lease_id)), audit_count)
+        with self.assertRaisesRegex(IdempotencyConflict, "changed content"):
+            self.runtime.complete_revalidation(
+                revalidated.lease_id,
+                change.event_id,
+                RevalidationOutcome.HARD_DENIAL_CONFIRMED,
+                actor="revalidator",
+                idempotency_key="revalidation:exact",
+                expected_fencing_epoch=pending.fencing_epoch,
+                datahub_readback_verified=True,
+            )
+        with self.assertRaisesRegex(IdempotencyConflict, "changed content"):
+            self.runtime.complete_revalidation(
+                revalidated.lease_id,
+                change.event_id,
+                RevalidationOutcome.SAFE_REPLACEMENT_VERIFIED,
+                actor="revalidator",
+                idempotency_key="revalidation:exact",
+                expected_fencing_epoch=pending.fencing_epoch,
+                datahub_readback_verified=True,
+            )
+        changed_event = event("event-idempotent-revalidation-changed", epoch=3)
+        self.runtime.assess_event(changed_event)
+        with self.assertRaisesRegex(IdempotencyConflict, "changed content"):
+            self.runtime.complete_revalidation(
+                revalidated.lease_id,
+                changed_event.event_id,
+                RevalidationOutcome.RESTRICTION_CONFIRMED,
+                actor="revalidator",
+                idempotency_key="revalidation:exact",
+                expected_fencing_epoch=pending.fencing_epoch,
+                datahub_readback_verified=True,
+            )
+        self.assertEqual(len(self.runtime.audit_trail(revalidated.lease_id)), audit_count)
+
     def test_restart_reconstructs_state_transition_and_audit_chains(self) -> None:
         value = lease("lease-restart", zone=True)
         self.issue(value)
@@ -407,15 +537,25 @@ class CapabilityRuntimeTest(unittest.TestCase):
     def test_event_during_execution_prevents_result_sealing_and_egress(self) -> None:
         value = lease("lease-race-execution", zone=True)
         self.issue(value)
+        issued = self.runtime.lease_status(value.lease_id)
         source_grant = self.runtime.enforce_boundary(
             value.lease_id,
             Boundary.SOURCE_OPEN,
             expected_lease_hash=value.lease_hash,
             approval_hash=value.approval_hashes[0],
+            expected_fencing_epoch=issued.fencing_epoch,
+            expected_policy_epoch=issued.policy_epoch,
             now=NOW + timedelta(seconds=1),
         )
+        with self.assertRaises(TypeError):
+            self.runtime.enforce_boundary(
+                value.lease_id,
+                Boundary.POST_EXECUTION,
+                expected_lease_hash=value.lease_hash,
+                approval_hash=value.approval_hashes[0],
+            )
         self.runtime.assess_event(event("event-during-execution", epoch=2))
-        with self.assertRaisesRegex(BoundaryDenied, "fencing epoch changed"):
+        with self.assertRaisesRegex(BoundaryDenied, "PENDING_REVALIDATION"):
             self.runtime.enforce_boundary(
                 value.lease_id,
                 Boundary.POST_EXECUTION,
@@ -424,15 +564,51 @@ class CapabilityRuntimeTest(unittest.TestCase):
                 expected_fencing_epoch=source_grant.fencing_epoch,
                 expected_policy_epoch=source_grant.policy_epoch,
             )
+        current = self.runtime.lease_status(value.lease_id)
+        with self.assertRaisesRegex(BoundaryDenied, "PENDING_REVALIDATION"):
+            self.runtime.enforce_boundary(
+                value.lease_id,
+                Boundary.POST_EXECUTION,
+                expected_lease_hash=value.lease_hash,
+                approval_hash=value.approval_hashes[0],
+                expected_fencing_epoch=current.fencing_epoch,
+                expected_policy_epoch=current.policy_epoch,
+            )
 
-    def test_event_between_computation_and_publication_stales_and_blocks_result(self) -> None:
-        value = lease("lease-race-publication", zone=True)
+    def test_result_candidate_binds_checked_plan_approval(self) -> None:
+        value = lease("lease-result-approval", zone=True)
         self.issue(value)
+        issued = self.runtime.lease_status(value.lease_id)
         post = self.runtime.enforce_boundary(
             value.lease_id,
             Boundary.POST_EXECUTION,
             expected_lease_hash=value.lease_hash,
             approval_hash=value.approval_hashes[0],
+            expected_fencing_epoch=issued.fencing_epoch,
+            expected_policy_epoch=issued.policy_epoch,
+        )
+        wrong = hashed(
+            ResultCandidate,
+            result_id="result-wrong-plan-approval",
+            lease_id=value.lease_id,
+            output_hash=digest("sealed output"),
+            plan_approval_hash=digest("not-an-approved-plan"),
+            created_at=NOW + timedelta(seconds=1),
+        )
+        with self.assertRaisesRegex(BoundaryDenied, "plan approval was not checked"):
+            self.runtime.register_result(wrong, post)
+
+    def test_event_between_computation_and_publication_stales_and_blocks_result(self) -> None:
+        value = lease("lease-race-publication", zone=True)
+        self.issue(value)
+        issued = self.runtime.lease_status(value.lease_id)
+        post = self.runtime.enforce_boundary(
+            value.lease_id,
+            Boundary.POST_EXECUTION,
+            expected_lease_hash=value.lease_hash,
+            approval_hash=value.approval_hashes[0],
+            expected_fencing_epoch=issued.fencing_epoch,
+            expected_policy_epoch=issued.policy_epoch,
             now=NOW + timedelta(seconds=1),
         )
         result = hashed(
@@ -445,7 +621,7 @@ class CapabilityRuntimeTest(unittest.TestCase):
         )
         self.runtime.register_result(result, post)
         self.runtime.assess_event(event("event-before-publication", epoch=2))
-        with self.assertRaisesRegex(BoundaryDenied, "fencing epoch changed"):
+        with self.assertRaisesRegex(BoundaryDenied, "PENDING_REVALIDATION"):
             self.runtime.enforce_boundary(
                 value.lease_id,
                 Boundary.DATAHUB_PUBLICATION,
@@ -480,13 +656,16 @@ class CapabilityRuntimeTest(unittest.TestCase):
         self.assertEqual(self.runtime.lease_status(old.lease_id).state, LeaseState.SUPERSEDED)
         self.assertEqual(self.runtime.lease_status(replacement.lease_id).state, LeaseState.ACTIVE)
         self.issue(old)
-        self.assertEqual(self.runtime.lease_status(old.lease_id).state, LeaseState.SUPERSEDED)
+        old_status = self.runtime.lease_status(old.lease_id)
+        self.assertEqual(old_status.state, LeaseState.SUPERSEDED)
         with self.assertRaisesRegex(BoundaryDenied, "SUPERSEDED"):
             self.runtime.enforce_boundary(
                 old.lease_id,
                 Boundary.SOURCE_OPEN,
                 expected_lease_hash=old.lease_hash,
                 approval_hash=old.approval_hashes[0],
+                expected_fencing_epoch=old_status.fencing_epoch,
+                expected_policy_epoch=old_status.policy_epoch,
             )
 
 

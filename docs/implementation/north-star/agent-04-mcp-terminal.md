@@ -9,13 +9,13 @@
 
 | ID | Obligation | Status | Implementation path | Evidence |
 |---|---|---|---|---|
-| DEMO-06 | Propose one fixed hash-bound borough-aggregation repair | NOT_STARTED | `src/reglineage/repair/**` | PENDING |
-| DEMO-07 | Require exact separate human repair approval | NOT_STARTED | `src/reglineage/repair/**` | PENDING |
-| DEMO-08 | Create and validate an inactive physical candidate view | NOT_STARTED | `src/reglineage/repair/**` | PENDING |
-| DEMO-09 | Publish and freshly verify graph, decision, lineage, and ContextPatch | NOT_STARTED | `src/reglineage/repair/**` | PENDING |
-| NS-09 | Prevent client self-approval | NOT_STARTED | `src/reglineage/repair/**` | PENDING |
-| NS-11 | Never activate replacement before verified DataHub readback | NOT_STARTED | `src/reglineage/repair/**` | PENDING |
-| NS-12 | Keep repair evidence append-only, idempotent, and reconstructable | NOT_STARTED | `src/reglineage/repair/**` | PENDING |
+| DEMO-01 | Expose governed DataHub context and registered analyses through an isolated client-neutral MCP server/protocol | NOT_STARTED | `src/reglineage/mcp_runtime/**` | PENDING |
+| DEMO-07 | Expose exact repair approval requests/status while keeping approval outside the MCP client | NOT_STARTED | `src/reglineage/mcp_runtime/**` | PENDING |
+| DEMO-10 | Let fresh Claude/Codex processes discover and use the verified replacement through the same protocol | NOT_STARTED | `src/reglineage/mcp_runtime/**`; `skills/reglineage-runtime/**`; `examples/mcp_runtime/**` | PENDING |
+| NS-08 | Expose only versioned registered tools and reviewed recipes, never arbitrary SQL | NOT_STARTED | `src/reglineage/mcp_runtime/**` | PENDING |
+| NS-09 | Prevent MCP/client self-approval across every approval and mutation boundary | NOT_STARTED | `src/reglineage/mcp_runtime/**` | PENDING |
+| NS-10 | Keep raw rows, identifiers, suppressed values, secrets, and overrides out of MCP results | NOT_STARTED | `src/reglineage/mcp_runtime/**` | PENDING |
+| NS-13 | Preserve identical approved context and decision hashes across fresh client processes | NOT_STARTED | `src/reglineage/mcp_runtime/**` | PENDING |
 
 ## IMPLEMENTED BEHAVIOR
 
@@ -29,7 +29,7 @@ Not started. Record scope actually delivered, implementation paths and public in
 
 ## PRESERVED FOUNDATIONS
 
-Record preservation of existing approvals, snapshots, publication, readback, and regulatory workflows.
+Record preservation of existing approvals, source/publication boundaries, DataHub discovery, and regulatory workflows.
 
 ## LIMITATIONS AND UNRESOLVED RISKS
 
@@ -41,6 +41,6 @@ None.
 
 ## HANDOFF INTERFACES
 
-Record exact runtime replacement interface and integration patches requested from Agent 5.
+Record exact MCP methods, protocol schemas, portable Skill/examples, and shared composition/dependency patches requested from Agent 5.
 
 Final alignment verdict: **NOT_REVIEWED**.
