@@ -68,6 +68,26 @@ def create_server(backend: TerminalBackend) -> Server:
                 "payload": {},
             }
             failed = True
+        except Exception:
+            payload = {
+                "state": "BLOCKED",
+                "reason": "SAFE_RUNTIME_FAILURE",
+                "affected_capability": {},
+                "exact_scope": {},
+                "unaffected_alternatives": [],
+                "repair_proposal_id": None,
+                "evidence_hashes": {},
+                "datahub_urns": [],
+                "valid_next_actions": ["inspect_system_status"],
+                "evidence": [
+                    {
+                        "label": "OBSERVED",
+                        "statement": "The MCP boundary failed closed without exposing internal details.",
+                    }
+                ],
+                "payload": {},
+            }
+            failed = True
         return types.CallToolResult(
             content=[types.TextContent(text=json.dumps(payload, sort_keys=True))],
             structuredContent=payload,

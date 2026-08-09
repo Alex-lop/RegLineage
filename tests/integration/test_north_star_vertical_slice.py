@@ -38,7 +38,7 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             self.assertFalse(evidence["network_used"])
             self.assertIsNotNone(evidence["restoration"])
             self.assertEqual(evidence["steps"][16]["old_state"], "SUPERSEDED")
-            self.assertEqual(evidence["steps"][17]["truth_label"], "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST")
+            self.assertEqual(evidence["steps"][17]["evidence_mode"], "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST")
 
     def test_outer_finally_restores_after_failure(self) -> None:
         with TemporaryDirectory() as temporary:

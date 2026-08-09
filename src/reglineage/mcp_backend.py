@@ -5,8 +5,9 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
+from reglineage.canonical import canonical_sha256
 from reglineage.composition import TaxiSlice
 from reglineage.integration import AnalysisPlan, HumanApproval
 from reglineage.mcp_runtime import EvidenceStatement, GovernedResponse, ToolDenied
@@ -90,20 +91,112 @@ class ComposedTerminalBackend:
             payload=payload,
         )
 
+    @staticmethod
+    def _stored_response(payload: Mapping[str, object]) -> GovernedResponse:
+        return GovernedResponse(
+            state=str(payload["state"]),
+            reason=str(payload["reason"]),
+            affected_capability=payload["affected_capability"],  # type: ignore[arg-type]
+            exact_scope=payload["exact_scope"],  # type: ignore[arg-type]
+            unaffected_alternatives=tuple(payload["unaffected_alternatives"]),  # type: ignore[arg-type]
+            repair_proposal_id=payload["repair_proposal_id"],  # type: ignore[arg-type]
+            evidence_hashes=payload["evidence_hashes"],  # type: ignore[arg-type]
+            datahub_urns=tuple(payload["datahub_urns"]),  # type: ignore[arg-type]
+            valid_next_actions=tuple(payload["valid_next_actions"]),  # type: ignore[arg-type]
+            evidence=tuple(
+                EvidenceStatement(TruthLabel(item["label"]), str(item["statement"]))
+                for item in payload["evidence"]  # type: ignore[union-attr]
+            ),
+            payload=payload["payload"],  # type: ignore[arg-type]
+        )
+
+    def _idempotent(
+        self,
+        operation: str,
+        arguments: Mapping[str, object],
+        action: Callable[[], GovernedResponse],
+    ) -> GovernedResponse:
+        key = str(arguments["idempotency_key"])
+        record_id = f"mcp:{key}"
+        request_fingerprint = canonical_sha256(
+            {"operation": operation, "arguments": arguments}
+        )
+        try:
+            prior = self.service.records.load("mcp_idempotency", record_id)
+        except KeyError:
+            response = action()
+            body = {
+                "idempotency_id": record_id,
+                "request_fingerprint": request_fingerprint,
+                "response": response.as_dict(),
+            }
+            self.service.records.save(
+                "mcp_idempotency",
+                {**body, "record_hash": canonical_sha256(body)},
+                actor="mcp-client",
+                created_at=datetime.now(timezone.utc),
+            )
+            return response
+        if prior["request_fingerprint"] != request_fingerprint:
+            raise ToolDenied("IDEMPOTENCY_KEY_REUSED")
+        return self._stored_response(prior["response"])  # type: ignore[arg-type]
+
+    def _load(self, kind: str, record_id: object, reason: str) -> dict[str, object]:
+        try:
+            return self.service.records.load(kind, str(record_id))
+        except KeyError as exc:
+            raise ToolDenied(reason) from exc
+
+    def _lease(self, lease_id: object):
+        try:
+            return self.service.runtime.lease_status(str(lease_id))
+        except KeyError as exc:
+            raise ToolDenied("LEASE_NOT_FOUND") from exc
+
+    def _event(self, event_id: object):
+        try:
+            return self.service.monitoring.event(str(event_id))
+        except KeyError as exc:
+            raise ToolDenied("EVENT_NOT_FOUND") from exc
+
+    @staticmethod
+    def _event_binds_lease(event, lease) -> bool:
+        scope = lease.scope
+        return (
+            bool(set(scope.datasets) & set(event.affected_datasets))
+            and (not event.affected_tools or lease.tool_id in event.affected_tools)
+            and (not event.affected_fields or bool(set(scope.fields) & set(event.affected_fields)))
+            and (
+                not event.affected_operations
+                or bool(set(scope.operations) & set(event.affected_operations))
+            )
+            and (
+                not event.affected_lineage_urns
+                or bool(set(scope.lineage_urns) & set(event.affected_lineage_urns))
+            )
+        )
+
     def system_status(self, arguments: Mapping[str, object]) -> GovernedResponse:
         status = self.service.replay.status()
         return self._response(
             state=status.state.value,
-            reason="CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST",
+            reason="FRESH_RUNTIME_STATUS",
             payload={
                 "replayed_row_count": status.replayed_row_count,
                 "source_watermark": status.source_watermark,
                 "truth_label": "LIVE_REPLAYED",
+                "evidence_mode": "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST",
             },
             next_actions=("list_registered_analyses",),
         )
 
     def discover_governed_context(self, arguments: Mapping[str, object]) -> GovernedResponse:
+        raw = str(arguments["registered_analysis_id"])
+        try:
+            tool_id, version = raw.rsplit("@", 1)
+            self.service.registry.resolve(tool_id, version)
+        except (KeyError, ValueError) as exc:
+            raise ToolDenied("UNREGISTERED_ANALYSIS") from exc
         snapshot = self.service.datahub.read_governance_snapshot(PULOCATION_TARGET)
         return self._response(
             state="AVAILABLE",
@@ -141,13 +234,32 @@ class ComposedTerminalBackend:
             tool_id, version = raw.rsplit("@", 1)
         except ValueError as exc:
             raise ToolDenied("UNREGISTERED_ANALYSIS") from exc
-        plan = self.service.create_plan(
-            tool_id,
-            version,
-            client_id=str(arguments["client_id"]),
-            client_kind=str(arguments["client_kind"]),
-            now=datetime.now(timezone.utc),
+        status = self.service.replay.status()
+        if status.source_watermark is None:
+            raise ToolDenied("REPLAY_NOT_READY")
+        plan_id = (
+            f"plan:{arguments['client_id']}:{tool_id}:{version}:"
+            f"{status.source_watermark[:16]}"
         )
+        try:
+            existing = _plan(self.service.records.load("analysis_plan", plan_id))
+        except KeyError:
+            existing = None
+        if existing is not None:
+            if existing.client_kind != arguments["client_kind"]:
+                raise ToolDenied("ANALYSIS_ID_CONFLICT")
+            plan = existing
+        else:
+            try:
+                plan = self.service.create_plan(
+                    tool_id,
+                    version,
+                    client_id=str(arguments["client_id"]),
+                    client_kind=str(arguments["client_kind"]),
+                    now=datetime.now(timezone.utc),
+                )
+            except KeyError as exc:
+                raise ToolDenied("UNREGISTERED_ANALYSIS") from exc
         return self._response(
             state="AWAITING_PLAN_APPROVAL",
             reason="EXACT_PLAN_CREATED",
@@ -157,20 +269,37 @@ class ComposedTerminalBackend:
         )
 
     def request_plan_approval(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        plan = _plan(self.service.records.load("analysis_plan", str(arguments["analysis_id"])))
-        if plan.plan_hash != arguments["plan_hash"]:
-            raise ToolDenied("PLAN_HASH_MISMATCH")
-        request = self.service.request_plan_approval(plan, now=datetime.now(timezone.utc))
-        return self._response(
-            state="AWAITING_HUMAN_APPROVAL",
-            reason="MCP_CANNOT_APPROVE",
-            payload={"approval_request_id": request.request_id},
-            hashes={"request_hash": request.request_hash, "plan_hash": plan.plan_hash},
-            next_actions=("human_cli_approve_plan",),
-        )
+        def request() -> GovernedResponse:
+            plan = _plan(self._load("analysis_plan", arguments["analysis_id"], "ANALYSIS_NOT_FOUND"))
+            if plan.plan_hash != arguments["plan_hash"]:
+                raise ToolDenied("PLAN_HASH_MISMATCH")
+            approval_request = self.service.request_plan_approval(
+                plan, now=datetime.now(timezone.utc)
+            )
+            return self._response(
+                state="AWAITING_HUMAN_APPROVAL",
+                reason="MCP_CANNOT_APPROVE",
+                payload={"approval_request_id": approval_request.request_id},
+                hashes={
+                    "request_hash": approval_request.request_hash,
+                    "plan_hash": plan.plan_hash,
+                },
+                next_actions=("human_cli_approve_plan",),
+            )
+
+        return self._idempotent("request_plan_approval", arguments, request)
 
     def plan_approval_status(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        request = self.service.records.load("approval_request", str(arguments["approval_request_id"]))
+        request = self._load(
+            "approval_request", arguments["approval_request_id"], "APPROVAL_REQUEST_NOT_FOUND"
+        )
+        if request["approval_kind"] != "plan":
+            raise ToolDenied("FOREIGN_APPROVAL_REQUEST")
+        plan = self._load(
+            "analysis_plan", request["subject_id"], "APPROVAL_SUBJECT_NOT_FOUND"
+        )
+        if request["subject_hash"] != plan["plan_hash"]:
+            raise ToolDenied("FOREIGN_APPROVAL_REQUEST")
         try:
             approval = self.service.records.approval(str(request["subject_id"]), "plan")
         except KeyError:
@@ -183,7 +312,7 @@ class ComposedTerminalBackend:
         )
 
     def analysis_status(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        plan = self.service.records.load("analysis_plan", str(arguments["analysis_id"]))
+        plan = self._load("analysis_plan", arguments["analysis_id"], "ANALYSIS_NOT_FOUND")
         return self._response(
             state="REGISTERED_PLAN",
             reason="DURABLE_PLAN_RECORD",
@@ -192,7 +321,7 @@ class ComposedTerminalBackend:
         )
 
     def capability_status(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        status = self.service.runtime.lease_status(str(arguments["lease_id"]))
+        status = self._lease(arguments["lease_id"])
         alternatives = ()
         if status.state != LeaseState.ACTIVE:
             alternatives = ({"tool_id": OVERALL_TOOL_ID, "version": "v1", "state": "ACTIVE"},)
@@ -206,33 +335,51 @@ class ComposedTerminalBackend:
         )
 
     def execute_registered_analysis(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        plan = _plan(self.service.records.load("analysis_plan", str(arguments["analysis_id"])))
-        approval = self.service.records.approval(plan.plan_id, "plan")
-        lease_id = str(arguments["lease_id"])
-        try:
-            lease = self.service.runtime.lease_status(lease_id).lease
-        except KeyError:
-            lease = self.service.issue_plan_lease(
-                plan, approval, lease_id=lease_id, now=datetime.now(timezone.utc)
+        def execute() -> GovernedResponse:
+            plan = _plan(
+                self._load("analysis_plan", arguments["analysis_id"], "ANALYSIS_NOT_FOUND")
             )
-        result = self.service.execute_and_seal(
-            plan,
-            approval,
-            lease,
-            execution_id=f"execution:{arguments['idempotency_key']}",
-            result_id=f"result:{arguments['idempotency_key']}",
-            now=datetime.now(timezone.utc),
-        )
-        return self._response(
-            state="SEALED_AWAITING_RESULT_APPROVAL",
-            reason="AGGREGATE_NOT_RELEASED",
-            payload={"result_id": result.result_id},
-            hashes={"result_hash": result.result_hash, "output_hash": result.output_hash},
-            next_actions=("request_result_approval",),
-        )
+            try:
+                approval = self.service.records.approval(plan.plan_id, "plan")
+            except KeyError as exc:
+                raise ToolDenied("EXACT_HUMAN_PLAN_APPROVAL_REQUIRED") from exc
+            lease_id = str(arguments["lease_id"])
+            try:
+                lease = self.service.runtime.lease_status(lease_id).lease
+            except KeyError:
+                lease = self.service.issue_plan_lease(
+                    plan, approval, lease_id=lease_id, now=datetime.now(timezone.utc)
+                )
+            if (
+                lease.tool_id != plan.tool_id
+                or lease.tool_version != plan.tool_version
+                or lease.client_id != plan.client_id
+                or approval.approval_hash not in lease.approval_hashes
+                or lease.source_watermark != plan.source_watermark
+            ):
+                raise ToolDenied("FOREIGN_LEASE")
+            result = self.service.execute_and_seal(
+                plan,
+                approval,
+                lease,
+                execution_id=f"execution:{arguments['idempotency_key']}",
+                result_id=f"result:{arguments['idempotency_key']}",
+                now=datetime.now(timezone.utc),
+            )
+            return self._response(
+                state="SEALED_AWAITING_RESULT_APPROVAL",
+                reason="AGGREGATE_NOT_RELEASED",
+                payload={"result_id": result.result_id},
+                hashes={"result_hash": result.result_hash, "output_hash": result.output_hash},
+                next_actions=("request_result_approval",),
+            )
+
+        return self._idempotent("execute_registered_analysis", arguments, execute)
 
     def result_candidate_status(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        result = self.service.records.load("result_candidate", str(arguments["result_id"]))
+        result = self._load(
+            "result_candidate", arguments["result_id"], "RESULT_CANDIDATE_NOT_FOUND"
+        )
         return self._response(
             state="SEALED",
             reason="RESULT_VALUES_QUARANTINED",
@@ -242,23 +389,42 @@ class ComposedTerminalBackend:
         )
 
     def request_result_approval(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        result = _result(self.service.records.load("result_candidate", str(arguments["result_id"])))
-        if result.result_hash != arguments["result_hash"]:
-            raise ToolDenied("RESULT_HASH_MISMATCH")
-        lease = self.service.runtime.lease_status(result.lease_id).lease
-        request = self.service.request_result_approval(
-            result, client_id=lease.client_id, now=datetime.now(timezone.utc)
-        )
-        return self._response(
-            state="AWAITING_HUMAN_APPROVAL",
-            reason="MCP_CANNOT_APPROVE",
-            payload={"approval_request_id": request.request_id},
-            hashes={"request_hash": request.request_hash, "result_hash": result.result_hash},
-            next_actions=("human_cli_approve_result",),
-        )
+        def request() -> GovernedResponse:
+            result = _result(
+                self._load(
+                    "result_candidate", arguments["result_id"], "RESULT_CANDIDATE_NOT_FOUND"
+                )
+            )
+            if result.result_hash != arguments["result_hash"]:
+                raise ToolDenied("RESULT_HASH_MISMATCH")
+            lease = self._lease(result.lease_id).lease
+            approval_request = self.service.request_result_approval(
+                result, client_id=lease.client_id, now=datetime.now(timezone.utc)
+            )
+            return self._response(
+                state="AWAITING_HUMAN_APPROVAL",
+                reason="MCP_CANNOT_APPROVE",
+                payload={"approval_request_id": approval_request.request_id},
+                hashes={
+                    "request_hash": approval_request.request_hash,
+                    "result_hash": result.result_hash,
+                },
+                next_actions=("human_cli_approve_result",),
+            )
+
+        return self._idempotent("request_result_approval", arguments, request)
 
     def result_approval_status(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        request = self.service.records.load("approval_request", str(arguments["approval_request_id"]))
+        request = self._load(
+            "approval_request", arguments["approval_request_id"], "APPROVAL_REQUEST_NOT_FOUND"
+        )
+        if request["approval_kind"] != "result":
+            raise ToolDenied("FOREIGN_APPROVAL_REQUEST")
+        result = self._load(
+            "result_candidate", request["subject_id"], "APPROVAL_SUBJECT_NOT_FOUND"
+        )
+        if request["subject_hash"] != result["result_hash"]:
+            raise ToolDenied("FOREIGN_APPROVAL_REQUEST")
         try:
             approval = self.service.records.approval(str(request["subject_id"]), "result")
         except KeyError:
@@ -271,29 +437,46 @@ class ComposedTerminalBackend:
         )
 
     def release_approved_result(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        result = _result(self.service.records.load("result_candidate", str(arguments["result_id"])))
-        result_approval = self.service.records.approval(result.result_id, "result")
-        plan_approval = next(
-            HumanApproval(
-                approval_id=str(item["approval_id"]),
-                approval_kind=str(item["approval_kind"]),
-                subject_id=str(item["subject_id"]),
-                subject_hash=str(item["subject_hash"]),
-                reviewer_attribution=str(item["reviewer_attribution"]),
-                client_id=str(item["client_id"]),
-                rationale=str(item["rationale"]),
-                approved_at=datetime.fromisoformat(str(item["approved_at"])),
-                channel=str(item["channel"]),
-                approval_hash=str(item["approval_hash"]),
-            )
-            for item in self.service.records.list("human_approval")
-            if item["approval_hash"] == result.plan_approval_hash
+        result = _result(
+            self._load("result_candidate", arguments["result_id"], "RESULT_CANDIDATE_NOT_FOUND")
         )
+        request = self._load(
+            "approval_request", arguments["approval_request_id"], "APPROVAL_REQUEST_NOT_FOUND"
+        )
+        if (
+            request["approval_kind"] != "result"
+            or request["subject_id"] != result.result_id
+            or request["subject_hash"] != result.result_hash
+        ):
+            raise ToolDenied("FOREIGN_APPROVAL_REQUEST")
+        try:
+            result_approval = self.service.records.approval(result.result_id, "result")
+        except KeyError as exc:
+            raise ToolDenied("EXACT_HUMAN_RESULT_APPROVAL_REQUIRED") from exc
+        try:
+            plan_approval = next(
+                HumanApproval(
+                    approval_id=str(item["approval_id"]),
+                    approval_kind=str(item["approval_kind"]),
+                    subject_id=str(item["subject_id"]),
+                    subject_hash=str(item["subject_hash"]),
+                    reviewer_attribution=str(item["reviewer_attribution"]),
+                    client_id=str(item["client_id"]),
+                    rationale=str(item["rationale"]),
+                    approved_at=datetime.fromisoformat(str(item["approved_at"])),
+                    channel=str(item["channel"]),
+                    approval_hash=str(item["approval_hash"]),
+                )
+                for item in self.service.records.list("human_approval")
+                if item["approval_hash"] == result.plan_approval_hash
+            )
+        except StopIteration as exc:
+            raise ToolDenied("PLAN_APPROVAL_NOT_FOUND") from exc
         released = self.service.release_result(
             result,
             result_approval,
             plan_approval,
-            self.service.runtime.lease_status(result.lease_id).lease,
+            self._lease(result.lease_id).lease,
             now=datetime.now(timezone.utc),
         )
         return self._response(
@@ -305,6 +488,9 @@ class ComposedTerminalBackend:
 
     def list_change_events(self, arguments: Mapping[str, object]) -> GovernedResponse:
         events = self.service.monitoring.pending_events()
+        if "lease_id" in arguments:
+            lease = self._lease(arguments["lease_id"]).lease
+            events = tuple(item for item in events if self._event_binds_lease(item, lease))
         return self._response(
             state="AVAILABLE",
             reason="DURABLE_POLLING_EVENTS",
@@ -312,10 +498,32 @@ class ComposedTerminalBackend:
         )
 
     def propose_safe_repair(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        proposals = self.service.records.list("repair_proposal")
+        event = self._event(arguments["event_id"])
+        lease = self._lease(arguments["lease_id"]).lease
+        if not self._event_binds_lease(event, lease):
+            raise ToolDenied("FOREIGN_EVENT_LEASE")
+        proposals = tuple(
+            item
+            for item in self.service.records.list("repair_proposal")
+            if item["event_id"] == event.event_id and item["event_hash"] == event.event_hash
+        )
         if not proposals:
             raise ToolDenied("REPAIR_NOT_PROPOSED")
         item = proposals[-1]
+        binding = {
+            "repair_binding_id": str(item["proposal_id"]),
+            "event_ref": event.event_id,
+            "lease_ref": lease.lease_id,
+        }
+        try:
+            self.service.records.save(
+                "mcp_repair_binding",
+                {**binding, "binding_hash": canonical_sha256(binding)},
+                actor="mcp-client",
+                created_at=datetime.now(timezone.utc),
+            )
+        except ValueError as exc:
+            raise ToolDenied("FOREIGN_REPAIR_SCOPE") from exc
         return self._response(
             state="AWAITING_REPAIR_APPROVAL",
             reason="FIXED_REVIEWED_RECIPE_ONLY",
@@ -326,22 +534,56 @@ class ComposedTerminalBackend:
         )
 
     def request_repair_approval(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        request = self.service.records.request_approval(
-            "repair",
-            str(arguments["repair_proposal_id"]),
-            str(arguments["proposal_hash"]),
-            client_id="mcp-client",
-            now=datetime.now(timezone.utc),
-        )
-        return self._response(
-            state="AWAITING_HUMAN_APPROVAL",
-            reason="MCP_CANNOT_APPROVE",
-            payload={"approval_request_id": request.request_id},
-            hashes={"request_hash": request.request_hash},
-        )
+        def request() -> GovernedResponse:
+            proposal = self._load(
+                "repair_proposal", arguments["repair_proposal_id"], "REPAIR_NOT_FOUND"
+            )
+            self._load(
+                "mcp_repair_binding",
+                arguments["repair_proposal_id"],
+                "REPAIR_SCOPE_NOT_BOUND",
+            )
+            if proposal["proposal_hash"] != arguments["proposal_hash"]:
+                raise ToolDenied("PROPOSAL_HASH_MISMATCH")
+            request_id = f"repair-request:{arguments['repair_proposal_id']}"
+            try:
+                approval_request = self.service.records.load("approval_request", request_id)
+            except KeyError:
+                created = self.service.records.request_approval(
+                    "repair",
+                    str(arguments["repair_proposal_id"]),
+                    str(arguments["proposal_hash"]),
+                    client_id="mcp-client",
+                    now=datetime.now(timezone.utc),
+                )
+                approval_request = {
+                    "request_id": created.request_id,
+                    "request_hash": created.request_hash,
+                }
+            if (
+                approval_request.get("approval_kind", "repair") != "repair"
+                or approval_request.get("subject_id", arguments["repair_proposal_id"])
+                != arguments["repair_proposal_id"]
+                or approval_request.get("subject_hash", arguments["proposal_hash"])
+                != arguments["proposal_hash"]
+            ):
+                raise ToolDenied("FOREIGN_REPAIR_APPROVAL")
+            return self._response(
+                state="AWAITING_HUMAN_APPROVAL",
+                reason="MCP_CANNOT_APPROVE",
+                payload={"approval_request_id": approval_request["request_id"]},
+                hashes={"request_hash": str(approval_request["request_hash"])},
+            )
+
+        return self._idempotent("request_repair_approval", arguments, request)
 
     def repair_status(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        proposal = self.service.records.load("repair_proposal", str(arguments["repair_proposal_id"]))
+        proposal = self._load(
+            "repair_proposal", arguments["repair_proposal_id"], "REPAIR_NOT_FOUND"
+        )
+        self._load(
+            "mcp_repair_binding", arguments["repair_proposal_id"], "REPAIR_SCOPE_NOT_BOUND"
+        )
         return self._response(
             state="PROPOSED",
             reason="FIXED_REPAIR_EVIDENCE",
@@ -349,33 +591,89 @@ class ComposedTerminalBackend:
         )
 
     def submit_context_patch(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        return self._response(
-            state="AWAITING_REVIEW",
-            reason="HASH_ONLY_SUBMISSION_NO_GENERIC_MUTATION",
-            hashes={"context_patch_hash": str(arguments["context_patch_hash"])},
-            next_actions=("request_publication_approval",),
-        )
+        def submit() -> GovernedResponse:
+            try:
+                patch = self.service.monitoring.patch(str(arguments["context_patch_hash"]))
+            except KeyError as exc:
+                raise ToolDenied("CONTEXTPATCH_NOT_FOUND") from exc
+            if patch.patch_id != arguments["context_patch_id"]:
+                raise ToolDenied("FOREIGN_CONTEXTPATCH")
+            mapping = {
+                "context_patch_id": patch.patch_id,
+                "context_patch_hash": patch.patch_hash,
+            }
+            try:
+                self.service.records.save(
+                    "mcp_context_patch",
+                    {**mapping, "mapping_hash": canonical_sha256(mapping)},
+                    actor="mcp-client",
+                    created_at=datetime.now(timezone.utc),
+                )
+            except ValueError as exc:
+                raise ToolDenied("FOREIGN_CONTEXTPATCH") from exc
+            state = self.service.monitoring.patch_status(patch.patch_hash).value
+            return self._response(
+                state=state,
+                reason="HASH_ONLY_SUBMISSION_NO_GENERIC_MUTATION",
+                hashes={"context_patch_hash": patch.patch_hash},
+                next_actions=("request_publication_approval",)
+                if state == "AWAITING_REVIEW"
+                else (),
+            )
+
+        return self._idempotent("submit_context_patch", arguments, submit)
 
     def patch_status(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        return self._response(state="DURABLE", reason="CONTEXTPATCH_STATUS_AVAILABLE")
+        mapping = self._load(
+            "mcp_context_patch", arguments["context_patch_id"], "CONTEXTPATCH_NOT_FOUND"
+        )
+        try:
+            patch = self.service.monitoring.patch(str(mapping["context_patch_hash"]))
+        except KeyError as exc:
+            raise ToolDenied("CONTEXTPATCH_NOT_FOUND") from exc
+        if patch.patch_id != arguments["context_patch_id"]:
+            raise ToolDenied("FOREIGN_CONTEXTPATCH")
+        return self._response(
+            state=self.service.monitoring.patch_status(patch.patch_hash).value,
+            reason="CONTEXTPATCH_STATUS_AVAILABLE",
+            hashes={"context_patch_hash": patch.patch_hash},
+        )
 
     def request_publication_approval(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        request = self.service.records.request_approval(
-            "publication",
-            str(arguments["publication_id"]),
-            str(arguments["publication_hash"]),
-            client_id="mcp-client",
-            now=datetime.now(timezone.utc),
-        )
-        return self._response(
-            state="AWAITING_HUMAN_APPROVAL",
-            reason="MCP_CANNOT_APPROVE_OR_PUBLISH",
-            payload={"approval_request_id": request.request_id},
-            hashes={"request_hash": request.request_hash},
-        )
+        def request() -> GovernedResponse:
+            approval_request = self._load(
+                "approval_request",
+                f"publication-request:{arguments['publication_id']}",
+                "PUBLICATION_NOT_FOUND",
+            )
+            if (
+                approval_request["approval_kind"] != "publication"
+                or approval_request["subject_id"] != arguments["publication_id"]
+                or approval_request["subject_hash"] != arguments["publication_hash"]
+            ):
+                raise ToolDenied("FOREIGN_PUBLICATION")
+            return self._response(
+                state="AWAITING_HUMAN_APPROVAL",
+                reason="MCP_CANNOT_APPROVE_OR_PUBLISH",
+                payload={"approval_request_id": approval_request["request_id"]},
+                hashes={"request_hash": str(approval_request["request_hash"])},
+            )
+
+        return self._idempotent("request_publication_approval", arguments, request)
 
     def publication_verification(self, arguments: Mapping[str, object]) -> GovernedResponse:
+        try:
+            readback = self.service.datahub.read_context_patch(str(arguments["publication_id"]))
+        except KeyError as exc:
+            raise ToolDenied("PUBLICATION_NOT_FOUND") from exc
+        if readback["manifest_id"] != arguments["publication_id"]:
+            raise ToolDenied("FOREIGN_PUBLICATION")
         return self._response(
-            state="VERIFIED_OR_NOT_FOUND",
-            reason="FRESH_DATAHUB_READ_REQUIRED",
+            state="VERIFIED",
+            reason="FRESH_DATAHUB_READ_VERIFIED",
+            hashes={
+                "manifest_hash": str(readback["manifest_hash"]),
+                "context_patch_hash": str(readback["patch_hash"]),
+                "repair_validation_hash": str(readback["repair_validation_hash"]),
+            },
         )
