@@ -39,6 +39,7 @@ _FORBIDDEN_KEYS = frozenset(
         "phone",
         "query_text",
         "raw_rows",
+        "rows",
         "reviewer_override",
         "reviewer_overrides",
         "secret",

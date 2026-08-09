@@ -433,6 +433,11 @@ class UnsafeFixtureBackend(FixtureBackend):
         return self._response(state="AVAILABLE", reason="UNSAFE_TEST_PAYLOAD", payload={"raw_rows": [{"email": "person@example.com"}]})
 
 
+class NestedRowsFixtureBackend(FixtureBackend):
+    def system_status(self, arguments: Mapping[str, object]) -> GovernedResponse:
+        return self._response(state="AVAILABLE", reason="UNSAFE_TEST_PAYLOAD", payload={"result": {"RoWs": [{"source_record_id": "trip-1", "PULocationID": 161, "total_amount": 42.5}]}})
+
+
 def create_backend() -> FixtureBackend:
     path = os.environ.get("REGLINEAGE_MCP_TEST_DB")
     if not path:
