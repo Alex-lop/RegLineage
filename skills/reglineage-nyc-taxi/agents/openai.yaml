@@ -1,0 +1,4 @@
+interface:
+  display_name: "RegLineage NYC Taxi"
+  short_description: "Run governed NYC Taxi replay tools"
+  default_prompt: "Use $reglineage-nyc-taxi to discover and request a governed NYC Taxi analysis."
