@@ -1,0 +1,38 @@
+{
+  "truth_label": "OBSERVED",
+  "observation_boundary": "InMemoryMonitoringDataHub fixture",
+  "claim_limit": "Fixture-backed publication representation; not a live DataHub observation.",
+  "patch_id": "contextpatch:nyc-taxi-borough-v2",
+  "patch_hash": "820040cb50a90c145e1310a412ef909e2c11665c51799c1f2448131bcb0bd036",
+  "repair_validation_hash": "1486acb498e735c5218168a0b25e2850a1016a86d594fb66b0db73aa1ae27316",
+  "repair_approval_hash": "d705a1fc44a3dfcf2bf5a990bc84ba7db7a26391cc621b814d8960a099a6e8b2",
+  "publication_manifest_hash": "847e13d1ccc0227396291ad0e5507e4d8c8a26e5f61855cdbdb87326db196ac9",
+  "publication_approval_hash": "ada35b0879367724c73dfa0c159f7f21ef62807989ac76910d59e8e47be210eb",
+  "verified_readback": true,
+  "readback_fingerprint": "6e43f93cb4a988ca335072252009e933a025b5b36757f827d70c986893ecb7d3",
+  "entity_urns": [
+    "urn:li:dataset:(urn:li:dataPlatform:external,nyc_tlc.yellow_tripdata_2024_01,PROD)",
+    "urn:li:dataset:(urn:li:dataPlatform:external,nyc_tlc.taxi_zone_lookup,PROD)",
+    "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage.nyc_taxi.replayed_yellow_trips,PROD)",
+    "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage.nyc_taxi.pickup_zone_revenue_v1,PROD)",
+    "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage.nyc_taxi.overall_revenue_v1,PROD)",
+    "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage.nyc_taxi.pickup_borough_candidate_v2,PROD)",
+    "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage.nyc_taxi.pickup_borough_revenue_v2,PROD)",
+    "urn:li:dataFlow:(duckdb,reglineage.nyc_taxi.replay_and_aggregate,PROD)",
+    "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage.nyc_taxi.replay_and_aggregate,PROD),replay_historical_rows)",
+    "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage.nyc_taxi.replay_and_aggregate,PROD),taxi_revenue_by_pickup_zone_v1)",
+    "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage.nyc_taxi.replay_and_aggregate,PROD),taxi_revenue_overall_v1)",
+    "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage.nyc_taxi.replay_and_aggregate,PROD),materialize_pickup_borough_candidate_v2)",
+    "urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage.nyc_taxi.replay_and_aggregate,PROD),taxi_revenue_by_pickup_borough_v2)"
+  ],
+  "context_document_kinds": [
+    "DATA_USE_POLICY",
+    "REGULATORY_EVIDENCE",
+    "DECISION",
+    "REPAIR",
+    "CONTEXT_PATCH"
+  ],
+  "dataset_lineage_edge_count": 11,
+  "fine_grained_lineage_count": 20,
+  "changes_instruction_files": false
+}

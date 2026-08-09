@@ -1,0 +1,27 @@
+{
+  "target": {
+    "dataset_urn": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage.nyc_taxi.replayed_yellow_trips,PROD)",
+    "field_path": "PULocationID",
+    "stream_id": "datahub-poll:nyc-taxi-replay:PULocationID"
+  },
+  "baseline": {
+    "source_version": 1,
+    "truth_label": "OBSERVED",
+    "allowed_processing_modes": ["ALLOW_RAW"],
+    "aspects": {
+      "schemaMetadata": {"fieldPath": "PULocationID", "nativeDataType": "INTEGER"},
+      "ownership": {"owners": ["urn:li:corpuser:reglineage_probe_data_owner"]},
+      "datasetProfile": {"nullProportion": 0.0, "qualityStatus": "PASS"},
+      "classification": {"tags": ["urn:li:tag:reglineage_probe_location_identifier"]},
+      "domains": {"domains": ["urn:li:domain:reglineage_probe_nyc_taxi"]},
+      "policyProperties": {"allowed_processing_modes": ["ALLOW_RAW"], "purposes": ["taxi_revenue_analysis"]},
+      "lineage": {"downstream_urns": ["urn:li:dataJob:(urn:li:dataFlow:(duckdb,reglineage.nyc_taxi.replay_and_aggregate,PROD),taxi_revenue_by_pickup_zone_v1)", "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage.nyc_taxi.pickup_zone_revenue_v1,PROD)"]}
+    }
+  },
+  "injected": {
+    "source_version": 2,
+    "truth_label": "INJECTED",
+    "allowed_processing_modes": ["ALLOW_TRANSFORMED: borough_only"],
+    "policyProperties": {"allowed_processing_modes": ["ALLOW_TRANSFORMED: borough_only"], "purposes": ["taxi_revenue_analysis"]}
+  }
+}
