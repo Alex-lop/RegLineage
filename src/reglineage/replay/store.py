@@ -111,8 +111,14 @@ CREATE TABLE IF NOT EXISTS registered_tool_activations (
     validation_hash VARCHAR NOT NULL,
     replacement_lease_id VARCHAR NOT NULL,
     publication_evidence_hash VARCHAR UNIQUE NOT NULL,
-    activated_at VARCHAR NOT NULL
+    activated_at VARCHAR NOT NULL,
+    activation_hash VARCHAR NOT NULL,
+    payload_json VARCHAR NOT NULL
 );
+ALTER TABLE registered_tool_activations
+    ADD COLUMN IF NOT EXISTS activation_hash VARCHAR;
+ALTER TABLE registered_tool_activations
+    ADD COLUMN IF NOT EXISTS payload_json VARCHAR;
 """
 
 

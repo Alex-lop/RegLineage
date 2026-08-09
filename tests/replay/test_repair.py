@@ -50,6 +50,7 @@ class BoroughRepairTest(unittest.TestCase):
         self.replay = TaxiReplay(self.root / "replay.duckdb", info["stage_path"])
         self.status = self.replay.start(batch_size=100)
         self.runtime = CapabilityRuntime(self.root / "runtime.sqlite")
+        self.verified_publications: set[PublicationReadbackEvidence] = set()
         self.event = pickup_zone_event()
         self.snapshots = self._snapshot()
         self.proposal = propose_borough_repair(
@@ -114,6 +115,70 @@ class BoroughRepairTest(unittest.TestCase):
             repair_lease=self.repair_lease,
             validated_at=NOW + timedelta(seconds=3),
         )
+
+    def _verify_publication(self, evidence: PublicationReadbackEvidence) -> bool:
+        return evidence in self.verified_publications
+
+    def _activation_context(
+        self,
+        validation,
+        *,
+        grant_at: int = 4,
+        persist_publication: bool = True,
+    ):
+        zone, _ = lease_for(
+            zone_tool_manifest(),
+            self.status.source_watermark,
+            lease_id="activation-zone-old",
+        )
+        self.runtime.issue_lease(zone, actor="test", idempotency_key="activation-old")
+        self.runtime.assess_event(self.event)
+        pending = self.runtime.lease_status(zone.lease_id)
+        self.runtime.complete_revalidation(
+            zone.lease_id,
+            self.event.event_id,
+            RevalidationOutcome.RESTRICTION_CONFIRMED,
+            actor="deterministic-revalidator",
+            idempotency_key="activation-suspend-old",
+            expected_fencing_epoch=pending.fencing_epoch,
+            datahub_readback_verified=True,
+            now=NOW,
+        )
+        replacement, _ = lease_for(
+            borough_candidate_manifest(),
+            self.status.source_watermark,
+            lease_id="activation-borough-new",
+            policy_epoch=2,
+            replacement_for=zone.lease_id,
+        )
+        replacement_status = self.runtime.issue_lease(
+            replacement,
+            actor="integration",
+            idempotency_key="activation-new",
+            publication_verified=True,
+        )
+        publication_grant = self.runtime.enforce_boundary(
+            self.repair_lease.lease_id,
+            Boundary.DATAHUB_PUBLICATION,
+            expected_lease_hash=self.repair_lease.lease_hash,
+            approval_hash=self.approval.approval_hash,
+            expected_fencing_epoch=self.commit_grant.fencing_epoch,
+            expected_policy_epoch=self.commit_grant.policy_epoch,
+            now=NOW + timedelta(seconds=grant_at),
+        )
+        publication = replay_hashed(
+            PublicationReadbackEvidence,
+            candidate_manifest_hash=self.proposal.candidate_manifest.manifest_hash,
+            proposal_hash=self.proposal.proposal_hash,
+            validation_hash=validation.validation_hash,
+            publication_grant_hash=canonical_sha256(publication_grant),
+            publication_receipt_hash=canonical_sha256("publication receipt"),
+            fresh_readback_hash=canonical_sha256("fresh DataHub readback"),
+            verified_at=NOW + timedelta(seconds=5),
+        )
+        if persist_publication:
+            self.verified_publications.add(publication)
+        return replacement_status, publication_grant, publication
 
     def test_proposal_is_pure_fixed_and_hash_bound(self) -> None:
         with patch("duckdb.connect", side_effect=AssertionError("database opened")):
@@ -186,7 +251,9 @@ class BoroughRepairTest(unittest.TestCase):
                 validated_at=NOW + timedelta(seconds=3),
             )
 
-    def test_proposal_rejects_unrelated_event_and_creation_rejects_snapshot_drift(self) -> None:
+    def test_proposal_rejects_unrelated_event_and_creation_rejects_snapshot_drift(
+        self,
+    ) -> None:
         unrelated = runtime_hashed(
             ChangeEvent,
             event_id="unrelated",
@@ -237,7 +304,9 @@ class BoroughRepairTest(unittest.TestCase):
         validation = self._create()
         self.assertEqual(validation.status, "QUARANTINED")
         self.assertEqual(validation.input_row_count, validation.candidate_row_count)
-        self.assertEqual(validation.source_metric_total, validation.candidate_metric_total)
+        self.assertEqual(
+            validation.source_metric_total, validation.candidate_metric_total
+        )
         connection = duckdb.connect(str(self.replay.db_path), read_only=True)
         try:
             relation_type = connection.execute(
@@ -253,9 +322,13 @@ class BoroughRepairTest(unittest.TestCase):
         self.assertEqual(relation_type, "BASE TABLE")
         self.assertEqual(view_type, "VIEW")
         with self.assertRaisesRegex(Exception, "quarantined"):
-            ToolRegistry(self.replay.db_path).resolve(*self.proposal.candidate_manifest.key)
+            ToolRegistry(self.replay.db_path).resolve(
+                *self.proposal.candidate_manifest.key
+            )
 
-    def test_missing_zone_and_duplicate_source_records_fail_before_creation(self) -> None:
+    def test_missing_zone_and_duplicate_source_records_fail_before_creation(
+        self,
+    ) -> None:
         connection = duckdb.connect(str(self.replay.db_path))
         connection.execute(
             "UPDATE taxi_trips_replayed SET PULocationID = 999 "
@@ -276,7 +349,9 @@ class BoroughRepairTest(unittest.TestCase):
         self.replay.reset()
         self.status = self.replay.start(batch_size=100)
         connection = duckdb.connect(str(self.replay.db_path))
-        connection.execute("CREATE TABLE duplicated AS SELECT * FROM taxi_trips_replayed")
+        connection.execute(
+            "CREATE TABLE duplicated AS SELECT * FROM taxi_trips_replayed"
+        )
         connection.execute(
             "INSERT INTO duplicated SELECT * FROM taxi_trips_replayed LIMIT 1"
         )
@@ -315,9 +390,15 @@ class BoroughRepairTest(unittest.TestCase):
                 validated_at=NOW + timedelta(seconds=3),
             )
 
-    def test_database_success_cannot_activate_without_readback_and_replacement(self) -> None:
+    def test_database_success_cannot_activate_without_readback_and_replacement(
+        self,
+    ) -> None:
         validation = self._create()
-        registry = ToolRegistry(self.replay.db_path)
+        registry = ToolRegistry(
+            self.replay.db_path,
+            runtime=self.runtime,
+            publication_verifier=self._verify_publication,
+        )
         with self.assertRaises(Exception):
             registry.resolve(*self.proposal.candidate_manifest.key)
 
@@ -340,7 +421,9 @@ class BoroughRepairTest(unittest.TestCase):
                 datahub_readback_verified=True,
                 now=NOW,
             )
-            self.assertEqual(self.runtime.lease_status(zone.lease_id).state, LeaseState.SUSPENDED)
+            self.assertEqual(
+                self.runtime.lease_status(zone.lease_id).state, LeaseState.SUSPENDED
+            )
             replacement, _ = lease_for(
                 borough_candidate_manifest(),
                 self.status.source_watermark,
@@ -373,6 +456,7 @@ class BoroughRepairTest(unittest.TestCase):
                 fresh_readback_hash=canonical_sha256("fresh DataHub readback"),
                 verified_at=NOW + timedelta(seconds=5),
             )
+            self.verified_publications.add(publication)
             too_early = replay_hashed(
                 PublicationReadbackEvidence,
                 candidate_manifest_hash=self.proposal.candidate_manifest.manifest_hash,
@@ -393,6 +477,7 @@ class BoroughRepairTest(unittest.TestCase):
                     publication_lease=self.repair_lease,
                     publication_grant=publication_grant,
                     runtime=self.runtime,
+                    publication_verifier=self._verify_publication,
                 )
             never_issued, _ = lease_for(
                 borough_candidate_manifest(),
@@ -419,6 +504,7 @@ class BoroughRepairTest(unittest.TestCase):
                     publication_lease=self.repair_lease,
                     publication_grant=publication_grant,
                     runtime=self.runtime,
+                    publication_verifier=self._verify_publication,
                 )
             with self.assertRaises(ValueError):
                 PublicationReadbackEvidence(
@@ -454,6 +540,7 @@ class BoroughRepairTest(unittest.TestCase):
                     publication_lease=self.repair_lease,
                     publication_grant=publication_grant,
                     runtime=self.runtime,
+                    publication_verifier=self._verify_publication,
                 )
             connection = duckdb.connect(str(self.replay.db_path))
             try:
@@ -473,6 +560,7 @@ class BoroughRepairTest(unittest.TestCase):
                 publication_lease=self.repair_lease,
                 publication_grant=publication_grant,
                 runtime=self.runtime,
+                publication_verifier=self._verify_publication,
             )
         finally:
             pass
@@ -487,6 +575,117 @@ class BoroughRepairTest(unittest.TestCase):
         )
         self.assertEqual(registration.lifecycle, ToolLifecycle.ACTIVE)
         self.assertIsNotNone(registration.activation_evidence_hash)
+
+    def test_registry_rejects_forged_and_tampered_activation_row(self) -> None:
+        validation = self._create()
+        candidate = self.proposal.candidate_manifest
+        registry = ToolRegistry(
+            self.replay.db_path,
+            runtime=self.runtime,
+            publication_verifier=self._verify_publication,
+        )
+        connection = duckdb.connect(str(self.replay.db_path))
+        connection.execute(
+            "INSERT INTO registered_tool_activations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                candidate.manifest_hash,
+                canonical_sha256("forged proposal"),
+                canonical_sha256("forged validation"),
+                "never-issued",
+                canonical_sha256("forged publication"),
+                NOW.isoformat(),
+                canonical_sha256("forged activation"),
+                "{}",
+            ],
+        )
+        connection.close()
+        with self.assertRaisesRegex(Exception, "quarantined"):
+            registry.resolve(*candidate.key)
+
+        connection = duckdb.connect(str(self.replay.db_path))
+        connection.execute("DELETE FROM registered_tool_activations")
+        connection.close()
+        replacement, grant, publication = self._activation_context(validation)
+        activate_borough_candidate(
+            self.replay.db_path,
+            self.proposal,
+            validation,
+            replacement_status=replacement,
+            publication=publication,
+            publication_lease=self.repair_lease,
+            publication_grant=grant,
+            runtime=self.runtime,
+            publication_verifier=self._verify_publication,
+        )
+        self.assertEqual(registry.resolve(*candidate.key), candidate)
+        connection = duckdb.connect(str(self.replay.db_path))
+        connection.execute(
+            "UPDATE registered_tool_activations SET activation_hash = ?",
+            [canonical_sha256("tampered activation")],
+        )
+        connection.close()
+        with self.assertRaisesRegex(Exception, "quarantined"):
+            registry.resolve(*candidate.key)
+
+    def test_activation_requires_publication_grant_after_validation(self) -> None:
+        validation = self._create()
+        replacement, grant, publication = self._activation_context(
+            validation, grant_at=2
+        )
+        with self.assertRaises(RepairError):
+            activate_borough_candidate(
+                self.replay.db_path,
+                self.proposal,
+                validation,
+                replacement_status=replacement,
+                publication=publication,
+                publication_lease=self.repair_lease,
+                publication_grant=grant,
+                runtime=self.runtime,
+                publication_verifier=self._verify_publication,
+            )
+
+    def test_activation_rechecks_exact_current_replay_snapshot(self) -> None:
+        validation = self._create()
+        replacement, grant, publication = self._activation_context(validation)
+        connection = duckdb.connect(str(self.replay.db_path))
+        connection.execute(
+            "UPDATE replay_configuration SET source_watermark = ? WHERE singleton",
+            [canonical_sha256("changed watermark")],
+        )
+        connection.close()
+        with self.assertRaisesRegex(RepairError, "validation evidence"):
+            activate_borough_candidate(
+                self.replay.db_path,
+                self.proposal,
+                validation,
+                replacement_status=replacement,
+                publication=publication,
+                publication_lease=self.repair_lease,
+                publication_grant=grant,
+                runtime=self.runtime,
+                publication_verifier=self._verify_publication,
+            )
+
+    def test_activation_requires_authenticated_publication_readback_evidence(
+        self,
+    ) -> None:
+        validation = self._create()
+        replacement, grant, publication = self._activation_context(
+            validation, persist_publication=False
+        )
+        with self.assertRaisesRegex(RepairError, "verification failed"):
+            activate_borough_candidate(
+                self.replay.db_path,
+                self.proposal,
+                validation,
+                replacement_status=replacement,
+                publication=publication,
+                publication_lease=self.repair_lease,
+                publication_grant=grant,
+                runtime=self.runtime,
+                publication_verifier=self._verify_publication,
+            )
 
 
 if __name__ == "__main__":

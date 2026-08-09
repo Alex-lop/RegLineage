@@ -6,13 +6,14 @@ import json
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
 import duckdb
 
 from reglineage.canonical import canonical_json, canonical_sha256
 from reglineage.replay.models import (
     PendingExecution,
+    PublicationReadbackEvidence,
     ReleasedAggregate,
     ResultApprovalEvidence,
     hashed,
@@ -44,10 +45,18 @@ def _safe_value(value: object) -> object:
 class RegisteredToolExecutor:
     """The public API returns evidence only; aggregate rows stay quarantined."""
 
-    def __init__(self, db_path: Path | str, runtime: CapabilityRuntime) -> None:
+    def __init__(
+        self,
+        db_path: Path | str,
+        runtime: CapabilityRuntime,
+        publication_verifier: Callable[[PublicationReadbackEvidence], bool]
+        | None = None,
+    ) -> None:
         self.db_path = Path(db_path)
         self.runtime = runtime
-        self.registry = ToolRegistry(self.db_path)
+        self.registry = ToolRegistry(
+            self.db_path, runtime=runtime, publication_verifier=publication_verifier
+        )
 
     def _check_grant(
         self,
@@ -97,15 +106,22 @@ class RegisteredToolExecutor:
                 cursor = connection.execute(compiled.sql, values)
                 names = tuple(str(item[0]) for item in cursor.description)
                 output = tuple(
-                    {name: _safe_value(value) for name, value in zip(names, row, strict=True)}
+                    {
+                        name: _safe_value(value)
+                        for name, value in zip(names, row, strict=True)
+                    }
                     for row in cursor.fetchall()
                 )
-                suppressed = int(connection.execute(compiled.suppression_sql, values).fetchone()[0])
+                suppressed = int(
+                    connection.execute(compiled.suppression_sql, values).fetchone()[0]
+                )
                 status = connection.execute(
                     "SELECT source_watermark FROM replay_configuration WHERE singleton"
                 ).fetchone()
                 if status is None or status[0] is None:
-                    raise RegisteredExecutionError("No replayed source watermark is available")
+                    raise RegisteredExecutionError(
+                        "No replayed source watermark is available"
+                    )
                 if lease.source_watermark != status[0]:
                     raise RegisteredExecutionError(
                         "Lease source watermark differs from the replay boundary"
@@ -189,7 +205,9 @@ class RegisteredToolExecutor:
                     [pending.execution_id],
                 ).fetchone()
                 if row is None or row[0] != pending.pending_hash:
-                    raise RegisteredExecutionError("Pending execution evidence is missing")
+                    raise RegisteredExecutionError(
+                        "Pending execution evidence is missing"
+                    )
                 if row[1] == "SEALED":
                     if row[2:] != (result.result_id, result.result_hash):
                         raise RegisteredExecutionError(
@@ -230,7 +248,9 @@ class RegisteredToolExecutor:
             or result_approval.approved_at > result_release_grant.checked_at
             or result_release_grant.checked_at < result.created_at
         ):
-            raise RegisteredExecutionError("Result approval or release binding is invalid")
+            raise RegisteredExecutionError(
+                "Result approval or release binding is invalid"
+            )
         with coordinated(self.db_path, write=False):
             connection = duckdb.connect(str(self.db_path), read_only=True)
             try:
@@ -247,7 +267,9 @@ class RegisteredToolExecutor:
             or row[2] != "SEALED"
             or row[3] != result.result_hash
         ):
-            raise RegisteredExecutionError("Sealed result evidence is missing or changed")
+            raise RegisteredExecutionError(
+                "Sealed result evidence is missing or changed"
+            )
         decoded = json.loads(row[1])
         if canonical_sha256(decoded) != result.output_hash:
             raise RegisteredExecutionError("Quarantined aggregate content hash differs")

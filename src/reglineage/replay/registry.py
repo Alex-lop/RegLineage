@@ -2,29 +2,38 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
 import duckdb
 
 from reglineage.canonical import canonical_sha256
 from reglineage.replay.models import (
+    ActivationEvidence,
     CompiledToolQuery,
     OutputField,
     ParameterSpec,
+    PublicationReadbackEvidence,
     RegisteredToolManifest,
     ToolField,
     ToolLifecycle,
     ToolRegistration,
     hashed,
 )
-from reglineage.replay.store import coordinated
-from reglineage.runtime import LeaseScope, hashed as runtime_hashed
+from reglineage.replay.store import coordinated, require_authentic_grant
+from reglineage.runtime import (
+    Boundary,
+    BoundaryGrant,
+    CapabilityRuntime,
+    LeaseScope,
+    LeaseState,
+    hashed as runtime_hashed,
+)
 
 TRIPS_SOURCE_URN = (
-    "urn:li:dataset:(urn:li:dataPlatform:external,"
-    "nyc_tlc.yellow_tripdata_2024_01,PROD)"
+    "urn:li:dataset:(urn:li:dataPlatform:external,nyc_tlc.yellow_tripdata_2024_01,PROD)"
 )
 ZONES_SOURCE_URN = (
     "urn:li:dataset:(urn:li:dataPlatform:external,nyc_tlc.taxi_zone_lookup,PROD)"
@@ -350,8 +359,16 @@ class RegistryError(ValueError):
 
 
 class ToolRegistry:
-    def __init__(self, db_path: Path | str) -> None:
+    def __init__(
+        self,
+        db_path: Path | str,
+        runtime: CapabilityRuntime | None = None,
+        publication_verifier: Callable[[PublicationReadbackEvidence], bool]
+        | None = None,
+    ) -> None:
         self.db_path = Path(db_path)
+        self.runtime = runtime
+        self.publication_verifier = publication_verifier
 
     @property
     def candidate(self) -> RegisteredToolManifest:
@@ -388,7 +405,11 @@ class ToolRegistry:
         raise RegistryError("Tool and version are not registered")
 
     def _candidate_activation(self) -> str | None:
-        if not self.db_path.is_file():
+        if (
+            not self.db_path.is_file()
+            or self.runtime is None
+            or self.publication_verifier is None
+        ):
             return None
         with coordinated(self.db_path, write=False):
             connection = duckdb.connect(str(self.db_path), read_only=True)
@@ -400,11 +421,146 @@ class ToolRegistry:
                 if not exists:
                     return None
                 row = connection.execute(
-                    "SELECT publication_evidence_hash FROM registered_tool_activations "
+                    "SELECT proposal_hash, validation_hash, replacement_lease_id, "
+                    "publication_evidence_hash, activated_at, activation_hash, payload_json "
+                    "FROM registered_tool_activations "
                     "WHERE candidate_manifest_hash = ?",
                     [_CANDIDATE.manifest_hash],
                 ).fetchone()
-                return None if row is None else str(row[0])
+                if row is None or row[5] is None or row[6] is None:
+                    return None
+                value = json.loads(row[6])
+                publication_value = value["publication"]
+                publication = PublicationReadbackEvidence(
+                    candidate_manifest_hash=publication_value[
+                        "candidate_manifest_hash"
+                    ],
+                    proposal_hash=publication_value["proposal_hash"],
+                    validation_hash=publication_value["validation_hash"],
+                    publication_grant_hash=publication_value["publication_grant_hash"],
+                    publication_receipt_hash=publication_value[
+                        "publication_receipt_hash"
+                    ],
+                    fresh_readback_hash=publication_value["fresh_readback_hash"],
+                    verified_at=datetime.fromisoformat(
+                        publication_value["verified_at"]
+                    ),
+                    evidence_hash=publication_value["evidence_hash"],
+                )
+                grant_value = value["publication_grant"]
+                grant = BoundaryGrant(
+                    lease_id=grant_value["lease_id"],
+                    lease_hash=grant_value["lease_hash"],
+                    approval_hash=grant_value["approval_hash"],
+                    boundary=Boundary(grant_value["boundary"]),
+                    policy_epoch=int(grant_value["policy_epoch"]),
+                    fencing_epoch=int(grant_value["fencing_epoch"]),
+                    checked_at=datetime.fromisoformat(grant_value["checked_at"]),
+                )
+                activation = ActivationEvidence(
+                    candidate_manifest_hash=value["candidate_manifest_hash"],
+                    proposal_hash=value["proposal_hash"],
+                    validation_hash=value["validation_hash"],
+                    candidate_content_hash=value["candidate_content_hash"],
+                    source_snapshot_hashes=tuple(value["source_snapshot_hashes"]),
+                    replacement_lease_id=value["replacement_lease_id"],
+                    replacement_lease_hash=value["replacement_lease_hash"],
+                    publication_lease_id=value["publication_lease_id"],
+                    publication_lease_hash=value["publication_lease_hash"],
+                    publication=publication,
+                    publication_grant=grant,
+                    activated_at=datetime.fromisoformat(value["activated_at"]),
+                    activation_hash=value["activation_hash"],
+                )
+                validation_row = connection.execute(
+                    "SELECT candidate_manifest_hash, validation_hash, status, payload_json "
+                    "FROM repair_candidates WHERE proposal_hash = ?",
+                    [activation.proposal_hash],
+                ).fetchone()
+                snapshot = connection.execute(
+                    "SELECT source_sha256, stage_content_hash, source_watermark "
+                    "FROM replay_configuration WHERE singleton"
+                ).fetchone()
+                if (
+                    tuple(row[:6])
+                    != (
+                        activation.proposal_hash,
+                        activation.validation_hash,
+                        activation.replacement_lease_id,
+                        publication.evidence_hash,
+                        activation.activated_at.isoformat(),
+                        activation.activation_hash,
+                    )
+                    or activation.candidate_manifest_hash != _CANDIDATE.manifest_hash
+                    or publication.candidate_manifest_hash != _CANDIDATE.manifest_hash
+                    or publication.proposal_hash != activation.proposal_hash
+                    or publication.validation_hash != activation.validation_hash
+                    or publication.publication_grant_hash != canonical_sha256(grant)
+                    or activation.activated_at != publication.verified_at
+                    or activation.publication_lease_id != grant.lease_id
+                    or validation_row is None
+                    or validation_row[:3]
+                    != (
+                        _CANDIDATE.manifest_hash,
+                        activation.validation_hash,
+                        "QUARANTINED",
+                    )
+                    or snapshot is None
+                    or tuple(str(item) for item in snapshot)
+                    != activation.source_snapshot_hashes
+                    or self.publication_verifier(publication) is not True
+                ):
+                    return None
+                from reglineage.replay.repair import (
+                    _candidate_content_hash,
+                    _governed_content_hash,
+                    _validation_from_json,
+                )
+
+                validation = _validation_from_json(validation_row[3])
+                if (
+                    validation.validation_hash != activation.validation_hash
+                    or validation.candidate_content_hash
+                    != activation.candidate_content_hash
+                    or grant.checked_at < validation.validated_at
+                    or publication.verified_at < validation.validated_at
+                    or publication.verified_at < grant.checked_at
+                    or _candidate_content_hash(connection)
+                    != activation.candidate_content_hash
+                    or _governed_content_hash(connection, GOVERNED_BOROUGH_VIEW)
+                    != _governed_content_hash(connection, PERSISTED_BOROUGH_RELATION)
+                ):
+                    return None
+                replacement = self.runtime.lease_status(activation.replacement_lease_id)
+                if (
+                    replacement.state != LeaseState.ACTIVE
+                    or replacement.lease.lease_hash != activation.replacement_lease_hash
+                    or replacement.lease.replacement_for is None
+                    or replacement.lease.tool_id != BOROUGH_TOOL_ID
+                    or replacement.lease.tool_version != BOROUGH_VERSION
+                    or replacement.lease.scope.scope_hash
+                    != _CANDIDATE.lease_scope.scope_hash
+                    or replacement.lease.source_watermark
+                    != activation.source_snapshot_hashes[2]
+                ):
+                    return None
+                publication_lease = self.runtime.lease_status(
+                    activation.publication_lease_id
+                ).lease
+                if publication_lease.lease_hash != activation.publication_lease_hash:
+                    return None
+                require_authentic_grant(
+                    self.runtime,
+                    grant,
+                    publication_lease,
+                    boundary=Boundary.DATAHUB_PUBLICATION,
+                    approval_hash=grant.approval_hash,
+                )
+                if self.publication_verifier(publication) is not True:
+                    return None
+                return activation.activation_hash
+            except Exception:
+                return None
             finally:
                 connection.close()
 

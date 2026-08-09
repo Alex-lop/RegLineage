@@ -9,7 +9,7 @@ from enum import StrEnum
 from typing import Any, TypeVar
 
 from reglineage.canonical import canonical_sha256
-from reglineage.runtime import LeaseScope, TruthLabel
+from reglineage.runtime import BoundaryGrant, LeaseScope, TruthLabel
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _T = TypeVar("_T")
@@ -67,7 +67,10 @@ class ReplayBatch:
     batch_hash: str
 
     def __post_init__(self) -> None:
-        if min(self.ordinal, self.first_sequence, self.last_sequence, self.row_count) < 1:
+        if (
+            min(self.ordinal, self.first_sequence, self.last_sequence, self.row_count)
+            < 1
+        ):
             raise ValueError("Replay batch indexes and row count must be positive")
         if self.last_sequence < self.first_sequence:
             raise ValueError("Replay batch sequence is inverted")
@@ -162,9 +165,16 @@ class ToolRegistration:
     def __post_init__(self) -> None:
         if self.lifecycle == ToolLifecycle.CANDIDATE and self.activation_evidence_hash:
             raise ValueError("Inactive candidate cannot carry activation evidence")
-        if self.lifecycle == ToolLifecycle.ACTIVE and self.manifest.lifecycle == ToolLifecycle.CANDIDATE:
-            if not self.activation_evidence_hash or not _SHA256.fullmatch(self.activation_evidence_hash):
-                raise ValueError("Activated candidate requires verified activation evidence")
+        if (
+            self.lifecycle == ToolLifecycle.ACTIVE
+            and self.manifest.lifecycle == ToolLifecycle.CANDIDATE
+        ):
+            if not self.activation_evidence_hash or not _SHA256.fullmatch(
+                self.activation_evidence_hash
+            ):
+                raise ValueError(
+                    "Activated candidate requires verified activation evidence"
+                )
         _validate_hash(self, "registration_hash")
 
     @property
@@ -275,7 +285,10 @@ class RepairProposal:
     def __post_init__(self) -> None:
         if self.candidate_manifest.lifecycle != ToolLifecycle.CANDIDATE:
             raise ValueError("Repair proposal must carry an inactive candidate")
-        if self.replacement_scope.scope_hash != self.candidate_manifest.lease_scope.scope_hash:
+        if (
+            self.replacement_scope.scope_hash
+            != self.candidate_manifest.lease_scope.scope_hash
+        ):
             raise ValueError("Replacement scope differs from the candidate manifest")
         if self.ddl_hash != canonical_sha256(self.ddl):
             raise ValueError("ddl_hash does not bind the reviewed DDL")
@@ -344,3 +357,38 @@ class PublicationReadbackEvidence:
                 raise ValueError(f"{name} must be SHA-256")
         _aware(self.verified_at, "verified_at")
         _validate_hash(self, "evidence_hash")
+
+
+@dataclass(frozen=True, slots=True)
+class ActivationEvidence:
+    candidate_manifest_hash: str
+    proposal_hash: str
+    validation_hash: str
+    candidate_content_hash: str
+    source_snapshot_hashes: tuple[str, ...]
+    replacement_lease_id: str
+    replacement_lease_hash: str
+    publication_lease_id: str
+    publication_lease_hash: str
+    publication: PublicationReadbackEvidence
+    publication_grant: BoundaryGrant
+    activated_at: datetime
+    activation_hash: str
+
+    def __post_init__(self) -> None:
+        for name in (
+            "candidate_manifest_hash",
+            "proposal_hash",
+            "validation_hash",
+            "candidate_content_hash",
+            "replacement_lease_hash",
+            "publication_lease_hash",
+        ):
+            if not _SHA256.fullmatch(getattr(self, name)):
+                raise ValueError(f"{name} must be SHA-256")
+        if len(self.source_snapshot_hashes) != 3 or any(
+            not _SHA256.fullmatch(value) for value in self.source_snapshot_hashes
+        ):
+            raise ValueError("Activation requires exact source snapshot hashes")
+        _aware(self.activated_at, "activated_at")
+        _validate_hash(self, "activation_hash")

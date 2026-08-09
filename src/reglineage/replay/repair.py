@@ -6,11 +6,13 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 import duckdb
 
 from reglineage.canonical import canonical_json, canonical_sha256
 from reglineage.replay.models import (
+    ActivationEvidence,
     CandidateValidation,
     PublicationReadbackEvidence,
     RepairApprovalEvidence,
@@ -93,6 +95,16 @@ class RepairError(RuntimeError):
     pass
 
 
+def _publication_verified(
+    verifier: Callable[[PublicationReadbackEvidence], bool] | None,
+    publication: PublicationReadbackEvidence,
+) -> bool:
+    try:
+        return verifier is not None and verifier(publication) is True
+    except Exception:
+        return False
+
+
 def _chunked_relation_hash(connection: duckdb.DuckDBPyConnection, sql: str) -> str:
     chunks = tuple(str(row[1]) for row in connection.execute(sql).fetchall())
     return canonical_sha256(chunks)
@@ -119,9 +131,7 @@ def _candidate_content_hash(connection: duckdb.DuckDBPyConnection) -> str:
     )
 
 
-def _governed_content_hash(
-    connection: duckdb.DuckDBPyConnection, relation: str
-) -> str:
+def _governed_content_hash(connection: duckdb.DuckDBPyConnection, relation: str) -> str:
     if relation not in {GOVERNED_BOROUGH_VIEW, PERSISTED_BOROUGH_RELATION}:
         raise RepairError("Unexpected governed relation")
     return _chunked_relation_hash(
@@ -200,7 +210,9 @@ def _validation_from_json(payload: str) -> CandidateValidation:
         candidate_metric_total=value["candidate_metric_total"],
         candidate_content_hash=value["candidate_content_hash"],
         status=value["status"],
-        validated_at=datetime.fromisoformat(value["validated_at"].replace("Z", "+00:00")),
+        validated_at=datetime.fromisoformat(
+            value["validated_at"].replace("Z", "+00:00")
+        ),
         validation_hash=value["validation_hash"],
     )
 
@@ -217,7 +229,9 @@ def create_borough_candidate(
 ) -> CandidateValidation:
     """Create a physical table after repair approval; leave it quarantined."""
 
-    if proposal.ddl != REVIEWED_DDL or proposal.ddl_hash != canonical_sha256(REVIEWED_DDL):
+    if proposal.ddl != REVIEWED_DDL or proposal.ddl_hash != canonical_sha256(
+        REVIEWED_DDL
+    ):
         raise RepairError("Repair proposal is not the reviewed fixed DDL")
     if (
         approval.proposal_hash != proposal.proposal_hash
@@ -261,7 +275,11 @@ def create_borough_candidate(
                 "SELECT source_sha256, stage_content_hash, source_watermark "
                 "FROM replay_configuration WHERE singleton"
             ).fetchone()
-            if snapshot is None or tuple(str(value) for value in snapshot) != proposal.source_snapshot_hashes:
+            if (
+                snapshot is None
+                or tuple(str(value) for value in snapshot)
+                != proposal.source_snapshot_hashes
+            ):
                 raise RepairError("Replay source snapshot drifted after proposal")
             existing = connection.execute(
                 "SELECT payload_json FROM repair_candidates WHERE proposal_hash = ?",
@@ -302,7 +320,9 @@ def create_borough_candidate(
                 ).fetchone()[0]
             )
             if missing_zones:
-                raise RepairError("Official borough lookup is missing a replayed pickup zone")
+                raise RepairError(
+                    "Official borough lookup is missing a replayed pickup zone"
+                )
             connection.execute("BEGIN TRANSACTION")
             try:
                 for statement in REVIEWED_DDL:
@@ -314,15 +334,21 @@ def create_borough_candidate(
                     ).fetchall()
                 )
                 if schema != VALIDATION_SPEC.required_schema:
-                    raise RepairError("Persisted candidate schema differs from the review")
+                    raise RepairError(
+                        "Persisted candidate schema differs from the review"
+                    )
                 candidate = connection.execute(
                     f"SELECT COUNT(*), COUNT(DISTINCT source_record_id), "
                     f"COUNT(*) FILTER (WHERE source_record_id IS NULL OR pickup_at IS NULL "
                     f"OR borough IS NULL OR total_amount IS NULL), "
                     f"SUM(total_amount)::DECIMAL(38,2) FROM {PERSISTED_BOROUGH_RELATION}"
                 ).fetchone()
-                if int(candidate[0]) != int(counts[1]) or int(candidate[0]) != int(candidate[1]):
-                    raise RepairError("Candidate row count or deduplication invariant failed")
+                if int(candidate[0]) != int(counts[1]) or int(candidate[0]) != int(
+                    candidate[1]
+                ):
+                    raise RepairError(
+                        "Candidate row count or deduplication invariant failed"
+                    )
                 if int(candidate[2]) or candidate[3] != counts[3]:
                     raise RepairError("Candidate null or metric invariant failed")
                 cohorts = connection.execute(
@@ -392,6 +418,7 @@ def activate_borough_candidate(
     publication_lease: CapabilityLease,
     publication_grant: BoundaryGrant,
     runtime: CapabilityRuntime,
+    publication_verifier: Callable[[PublicationReadbackEvidence], bool] | None = None,
 ) -> None:
     """Persist availability only after verified publication and an active replacement lease."""
 
@@ -405,10 +432,13 @@ def activate_borough_candidate(
         or publication.proposal_hash != proposal.proposal_hash
         or publication.validation_hash != validation.validation_hash
         or publication.publication_grant_hash != canonical_sha256(publication_grant)
+        or publication_grant.checked_at < validation.validated_at
         or publication.verified_at < validation.validated_at
         or publication.verified_at < publication_grant.checked_at
     ):
-        raise RepairError("Activation evidence is not bound to this quarantined candidate")
+        raise RepairError(
+            "Activation evidence is not bound to this quarantined candidate"
+        )
     if (
         replacement_status.state != LeaseState.ACTIVE
         or lease.replacement_for is None
@@ -430,7 +460,9 @@ def activate_borough_candidate(
             approval_hash=publication_grant.approval_hash,
         )
     except (KeyError, RuntimeContractError, ValueError) as exc:
-        raise RepairError("Publication or replacement evidence is not authentic") from exc
+        raise RepairError(
+            "Publication or replacement evidence is not authentic"
+        ) from exc
     if (
         publication_lease.tool_id != REPAIR_RECIPE_ID
         or publication_lease.tool_version != REPAIR_RECIPE_VERSION
@@ -438,10 +470,31 @@ def activate_borough_candidate(
         or publication_lease.source_watermark != proposal.source_snapshot_hashes[2]
     ):
         raise RepairError("Publication grant lease is not bound to the exact repair")
+    if not _publication_verified(publication_verifier, publication):
+        raise RepairError("Strict publication readback verification failed")
+    activation = hashed(
+        ActivationEvidence,
+        candidate_manifest_hash=candidate.manifest_hash,
+        proposal_hash=proposal.proposal_hash,
+        validation_hash=validation.validation_hash,
+        candidate_content_hash=validation.candidate_content_hash,
+        source_snapshot_hashes=proposal.source_snapshot_hashes,
+        replacement_lease_id=lease.lease_id,
+        replacement_lease_hash=lease.lease_hash,
+        publication_lease_id=publication_lease.lease_id,
+        publication_lease_hash=publication_lease.lease_hash,
+        publication=publication,
+        publication_grant=publication_grant,
+        activated_at=publication.verified_at,
+    )
     target = Path(db_path)
     with coordinated(target, write=True):
         connection = duckdb.connect(str(target))
         try:
+            snapshot = connection.execute(
+                "SELECT source_sha256, stage_content_hash, source_watermark "
+                "FROM replay_configuration WHERE singleton"
+            ).fetchone()
             stored = connection.execute(
                 "SELECT validation_hash, status, payload_json FROM repair_candidates "
                 "WHERE proposal_hash = ?",
@@ -449,9 +502,13 @@ def activate_borough_candidate(
             ).fetchone()
             if (
                 stored is None
+                or snapshot is None
+                or tuple(str(value) for value in snapshot)
+                != proposal.source_snapshot_hashes
                 or stored[:2] != (validation.validation_hash, "QUARANTINED")
                 or _validation_from_json(stored[2]) != validation
-                or _candidate_content_hash(connection) != validation.candidate_content_hash
+                or _candidate_content_hash(connection)
+                != validation.candidate_content_hash
                 or _governed_content_hash(connection, GOVERNED_BOROUGH_VIEW)
                 != _governed_content_hash(connection, PERSISTED_BOROUGH_RELATION)
             ):
@@ -466,13 +523,16 @@ def activate_borough_candidate(
                     boundary=Boundary.DATAHUB_PUBLICATION,
                     approval_hash=publication_grant.approval_hash,
                 )
+                if not _publication_verified(publication_verifier, publication):
+                    raise RepairError("Publication verification became stale")
             except (KeyError, RuntimeContractError, ValueError) as exc:
                 raise RepairError(
                     "Publication or replacement evidence became stale"
                 ) from exc
             existing = connection.execute(
                 "SELECT proposal_hash, validation_hash, replacement_lease_id, "
-                "publication_evidence_hash FROM registered_tool_activations "
+                "publication_evidence_hash, activation_hash, payload_json "
+                "FROM registered_tool_activations "
                 "WHERE candidate_manifest_hash = ?",
                 [candidate.manifest_hash],
             ).fetchone()
@@ -481,13 +541,15 @@ def activate_borough_candidate(
                 validation.validation_hash,
                 lease.lease_id,
                 publication.evidence_hash,
+                activation.activation_hash,
+                canonical_json(activation),
             )
             if existing:
                 if existing != expected:
                     raise RepairError("Candidate activation identity was reused")
                 return
             connection.execute(
-                "INSERT INTO registered_tool_activations VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO registered_tool_activations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     candidate.manifest_hash,
                     proposal.proposal_hash,
@@ -495,6 +557,8 @@ def activate_borough_candidate(
                     lease.lease_id,
                     publication.evidence_hash,
                     publication.verified_at.isoformat(),
+                    activation.activation_hash,
+                    canonical_json(activation),
                 ],
             )
         finally:
