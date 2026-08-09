@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import json
 import multiprocessing
+import os
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Mapping
 
+import anyio
+from mcp.client.session import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
+
 from reglineage.canonical import canonical_json, canonical_sha256
 from reglineage.composition import TaxiSlice
+from reglineage.integration import IntegrationStore
 from reglineage.mcp_backend import ComposedTerminalBackend
 from reglineage.mcp_runtime import MCPServer
 from reglineage.replay import (
@@ -27,86 +34,170 @@ from reglineage.runtime import LeaseState
 START = datetime(2026, 8, 9, 12, tzinfo=timezone.utc)
 
 
+def _external_approve(root: str, request_id: str, reviewer: str, rationale: str) -> None:
+    IntegrationStore(Path(root) / "integration.sqlite").approve(
+        request_id,
+        reviewer=reviewer,
+        rationale=rationale,
+        now=datetime.now(timezone.utc),
+    )
+
+
+def _approve_in_separate_process(
+    root: str, request_id: str, reviewer: str, rationale: str
+) -> None:
+    process = multiprocessing.get_context("spawn").Process(
+        target=_external_approve,
+        args=(root, request_id, reviewer, rationale),
+    )
+    process.start()
+    process.join(15)
+    if process.exitcode != 0:
+        raise RuntimeError("Separate approval process failed")
+
+
 def _second_client(
     root: str,
     stage_path: str,
     window: dict[str, str],
     output_path: str,
 ) -> None:
-    service = TaxiSlice(root, stage_path=stage_path, clock_started_at=START)
-    try:
-        discovered = tuple(
-            (item.manifest.tool_id, item.manifest.version, item.lifecycle.value)
-            for item in service.registry.discover()
+    async def exercise() -> dict[str, object]:
+        environment = dict(os.environ)
+        environment.update(
+            REGLINEAGE_TAXI_ROOT=root,
+            REGLINEAGE_TAXI_STAGE_PATH=stage_path,
+            REGLINEAGE_REHEARSAL_CLOCK=START.isoformat(),
         )
-        if (BOROUGH_TOOL_ID, BOROUGH_VERSION, "ACTIVE") not in discovered:
-            raise RuntimeError("Fresh process did not discover active borough-v2")
-        plan = service.create_plan(
-            BOROUGH_TOOL_ID,
-            BOROUGH_VERSION,
-            client_id="codex-fresh-process",
-            client_kind="codex",
-            now=START + timedelta(minutes=2),
-            parameters=window,
+        server_script = (
+            "import os; from datetime import datetime; "
+            "from reglineage.composition import TaxiSlice; "
+            "from reglineage.mcp_backend import ComposedTerminalBackend; "
+            "from reglineage.mcp_sdk import run_stdio; "
+            "run_stdio(ComposedTerminalBackend(TaxiSlice("
+            "os.environ['REGLINEAGE_TAXI_ROOT'], "
+            "stage_path=os.environ['REGLINEAGE_TAXI_STAGE_PATH'], "
+            "clock_started_at=datetime.fromisoformat(os.environ['REGLINEAGE_REHEARSAL_CLOCK']))))"
         )
-        request = service.request_plan_approval(plan, now=START + timedelta(minutes=2, seconds=1))
-        plan_approval = service.approve_request(
-            request.request_id,
-            reviewer="second-client-plan-reviewer",
-            rationale="Approve exact fresh borough-v2 plan.",
-            now=START + timedelta(minutes=2, seconds=2),
+        parameters = StdioServerParameters(
+            command=sys.executable,
+            args=["-c", server_script],
+            env=environment,
+            cwd=Path.cwd(),
         )
-        lease = service.issue_plan_lease(
-            plan,
-            plan_approval,
-            lease_id="lease:borough-analysis:fresh-client",
-            now=START + timedelta(minutes=2, seconds=3),
-        )
-        result = service.execute_and_seal(
-            plan,
-            plan_approval,
-            lease,
-            execution_id="execution:borough:fresh-client",
-            result_id="result:borough:fresh-client",
-            now=START + timedelta(minutes=2, seconds=4),
-        )
-        result_request = service.request_result_approval(
-            result,
-            client_id=plan.client_id,
-            now=START + timedelta(minutes=2, seconds=5),
-        )
-        result_approval = service.approve_request(
-            result_request.request_id,
-            reviewer="second-client-result-reviewer",
-            rationale="Approve exact fresh borough-v2 aggregate candidate.",
-            now=START + timedelta(minutes=2, seconds=6),
-        )
-        released = service.release_result(
-            result,
-            result_approval,
-            plan_approval,
-            lease,
-            now=START + timedelta(minutes=2, seconds=7),
-        )
-        Path(output_path).write_text(
-            canonical_json(
-                {
-                    "truth_label": "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST",
+        async with stdio_client(parameters) as streams:
+            async with ClientSession(*streams) as session:
+                await session.initialize()
+                listed = await session.list_tools()
+                if len(listed.tools) != 21:
+                    raise RuntimeError("Fresh STDIO client did not discover 21 MCP tools")
+
+                async def call(name: str, arguments: Mapping[str, object]) -> dict[str, object]:
+                    result = await session.call_tool(name, dict(arguments))
+                    if result.is_error or result.structured_content is None:
+                        reason = None if result.structured_content is None else result.structured_content.get("reason")
+                        raise RuntimeError(f"Fresh STDIO MCP call failed: {name}:{reason}")
+                    return result.structured_content
+
+                registered = await call("reglineage.list_registered_analyses", {})
+                discovered = registered["payload"]["registered_analyses"]
+                if not any(
+                    item["tool_id"] == BOROUGH_TOOL_ID
+                    and item["version"] == BOROUGH_VERSION
+                    and item["lifecycle"] == "ACTIVE"
+                    for item in discovered
+                ):
+                    raise RuntimeError("Fresh STDIO process did not discover active borough-v2")
+                created = await call(
+                    "reglineage.create_analysis_plan",
+                    {
+                        "registered_analysis_id": f"{BOROUGH_TOOL_ID}@{BOROUGH_VERSION}",
+                        "client_id": "codex-fresh-process",
+                        "client_kind": "codex",
+                    },
+                )
+                analysis_id = str(created["payload"]["analysis_id"])
+                plan_hash = str(created["payload"]["plan_hash"])
+                requested = await call(
+                    "reglineage.request_plan_approval",
+                    {
+                        "analysis_id": analysis_id,
+                        "plan_hash": plan_hash,
+                        "idempotency_key": "fresh-plan-request",
+                    },
+                )
+                plan_request_id = str(requested["payload"]["approval_request_id"])
+                _approve_in_separate_process(
+                    root,
+                    plan_request_id,
+                    "second-client-plan-reviewer",
+                    "Approve exact fresh borough-v2 plan.",
+                )
+                plan_status = await call(
+                    "reglineage.plan_approval_status",
+                    {"approval_request_id": plan_request_id},
+                )
+                executed = await call(
+                    "reglineage.execute_registered_analysis",
+                    {
+                        "analysis_id": analysis_id,
+                        "lease_id": "lease:borough-analysis:fresh-client",
+                        "idempotency_key": "fresh-borough-execution",
+                    },
+                )
+                result_id = str(executed["payload"]["result_id"])
+                result_hash = str(executed["evidence_hashes"]["result_hash"])
+                candidate_status = await call(
+                    "reglineage.result_candidate_status", {"result_id": result_id}
+                )
+                result_requested = await call(
+                    "reglineage.request_result_approval",
+                    {
+                        "result_id": result_id,
+                        "result_hash": result_hash,
+                        "idempotency_key": "fresh-result-request",
+                    },
+                )
+                result_request_id = str(
+                    result_requested["payload"]["approval_request_id"]
+                )
+                _approve_in_separate_process(
+                    root,
+                    result_request_id,
+                    "second-client-result-reviewer",
+                    "Approve exact fresh borough-v2 aggregate candidate.",
+                )
+                result_status = await call(
+                    "reglineage.result_approval_status",
+                    {"approval_request_id": result_request_id},
+                )
+                released = await call(
+                    "reglineage.release_approved_result",
+                    {
+                        "result_id": result_id,
+                        "approval_request_id": result_request_id,
+                    },
+                )
+                return {
+                    "evidence_mode": "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST",
                     "discovered": discovered,
-                    "plan_id": plan.plan_id,
-                    "plan_hash": plan.plan_hash,
-                    "plan_approval_hash": plan_approval.approval_hash,
-                    "result_hash": result.result_hash,
-                    "result_approval_hash": result_approval.approval_hash,
-                    "release_hash": released.release_hash,
-                    "aggregate": released.output,
+                    "plan_id": analysis_id,
+                    "plan_hash": plan_hash,
+                    "plan_approval_hash": plan_status["evidence_hashes"]["approval_hash"],
+                    "result_hash": candidate_status["evidence_hashes"]["result_hash"],
+                    "result_approval_hash": result_status["evidence_hashes"]["approval_hash"],
+                    "release_hash": released["evidence_hashes"]["release_hash"],
+                    "aggregate": released["payload"]["aggregate"],
                 }
-            )
-            + "\n",
+
+    second = anyio.run(exercise)
+    try:
+        Path(output_path).write_text(
+            canonical_json(second) + "\n",
             encoding="utf-8",
         )
-    finally:
-        service.close()
+    except OSError as exc:
+        raise RuntimeError("Fresh STDIO client evidence write failed") from exc
 
 
 def run_rehearsal(
@@ -135,7 +226,7 @@ def run_rehearsal(
     restored: dict[str, object] | None = None
     try:
         replay = service.replay.start(batch_size=500_000)
-        steps.append({"step": 1, "status": "PROVEN", "watermark": replay.source_watermark, "truth_label": "LOCAL_LIVE_REPLAY"})
+        steps.append({"step": 1, "status": "PROVEN", "watermark": replay.source_watermark, "mode": "LOCAL_LIVE_REPLAY"})
         service.poller.poll()
         protocol = MCPServer(ComposedTerminalBackend(service))
         protocol.handle(
@@ -149,7 +240,7 @@ def run_rehearsal(
         listed = protocol.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         if not listed or len(listed["result"]["tools"]) != 21:
             raise RuntimeError("MCP discovery did not expose the exact tool set")
-        steps.append({"step": 2, "status": "PROVEN", "truth_label": "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST", "tool_count": 21})
+        steps.append({"step": 2, "status": "PROVEN", "evidence_mode": "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST", "tool_count": 21})
 
         zone_plan = service.create_plan(ZONE_TOOL_ID, ZONE_VERSION, client_id="claude-facing-rehearsal", client_kind="claude-code", now=START + timedelta(seconds=1), parameters=selected_window)
         steps.append({"step": 3, "status": "PROVEN", "plan_hash": zone_plan.plan_hash})
@@ -180,7 +271,7 @@ def run_rehearsal(
 
         proposal, validation, publication, replacement = service.repair(zone_lease, actor="repair-reviewer", now=START + timedelta(seconds=20), on_suspended=run_fallback)
         mutation = service.monitoring.mutation("taxi-pulocation-borough-only")
-        steps.append({"step": 8, "status": "PROVEN", "mutation_hash": mutation.mutation_hash, "truth_label": "INJECTED_GOVERNANCE_EVENT"})
+        steps.append({"step": 8, "status": "PROVEN", "mutation_hash": mutation.mutation_hash, "evidence_mode": "INJECTED_GOVERNANCE_EVENT"})
         transitions = service.runtime.transitions(zone_lease.lease_id)
         steps.append({"step": 9, "status": "PROVEN", "states": tuple(item.to_state.value for item in transitions)})
         steps.append({"step": 10, "status": "PROVEN", "fallback_release_hash": fallback["release_hash"], "overall_state": service.runtime.lease_status(overall_lease.lease_id).state.value})
@@ -208,11 +299,11 @@ def run_rehearsal(
         if process.exitcode != 0 or not second_output.is_file():
             raise RuntimeError("Fresh second client process failed")
         second = json.loads(second_output.read_text(encoding="utf-8"))
-        steps.append({"step": 18, "status": "PROVEN", "truth_label": second["truth_label"], "discovered": second["discovered"]})
+        steps.append({"step": 18, "status": "PROVEN", "evidence_mode": second["evidence_mode"], "discovered": second["discovered"]})
         steps.append({"step": 19, "status": "PROVEN", "plan_hash": second["plan_hash"]})
         steps.append({"step": 20, "status": "PROVEN", "plan_approval_hash": second["plan_approval_hash"]})
         steps.append({"step": 21, "status": "PROVEN", "result_hash": second["result_hash"], "result_approval_hash": second["result_approval_hash"]})
-        steps.append({"step": 22, "status": "PROVEN", "release_hash": second["release_hash"], "aggregate": second["aggregate"], "truth_label": "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST"})
+        steps.append({"step": 22, "status": "PROVEN", "release_hash": second["release_hash"], "aggregate": second["aggregate"], "evidence_mode": "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST"})
     finally:
         try:
             service.monitoring.mutation_intent("taxi-pulocation-borough-only")

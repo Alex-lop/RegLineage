@@ -6,7 +6,7 @@ from pathlib import Path
 
 from reglineage.mcp_runtime import INSTRUCTIONS, MCPServer
 
-from support import FixtureBackend, UnsafeFixtureBackend, digest, grant_human_approval, inject_zone_event
+from support import FixtureBackend, NestedRowsFixtureBackend, UnsafeFixtureBackend, digest, grant_human_approval, inject_zone_event
 
 
 def request(server: MCPServer, method: str, params: dict[str, object] | None = None, request_id: int = 1) -> dict[str, object]:
@@ -176,6 +176,20 @@ class MCPProtocolTest(unittest.TestCase):
             text = response["content"][0]["text"]
             self.assertNotIn("person@example.com", text)
             self.assertNotIn("raw_rows", text)
+            self.assertEqual(response["structuredContent"]["reason"], "SAFE_RUNTIME_FAILURE")
+        finally:
+            unsafe.close()
+
+    def test_safe_egress_blocks_nested_mixed_case_rows(self) -> None:
+        unsafe = NestedRowsFixtureBackend(Path(self.temp.name) / "nested-rows.db")
+        try:
+            server = MCPServer(unsafe)
+            initialize(server)
+            response = call(server, "reglineage.system_status", {})["result"]
+            self.assertTrue(response["isError"])
+            text = response["content"][0]["text"]
+            for detail in ("RoWs", "source_record_id", "PULocationID", "total_amount", "trip-1"):
+                self.assertNotIn(detail, text)
             self.assertEqual(response["structuredContent"]["reason"], "SAFE_RUNTIME_FAILURE")
         finally:
             unsafe.close()
