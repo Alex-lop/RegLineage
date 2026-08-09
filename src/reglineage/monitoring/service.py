@@ -159,6 +159,17 @@ class GovernancePoller:
             raise ValueError("DataHub returned a snapshot for the wrong target")
         previous = self.store.snapshot(target.stream_id)
         invalid = _invalid_snapshot_aspects(current)
+        missing = tuple(
+            sorted(
+                set(current.target.required_aspects)
+                - {item.name for item in current.aspects}
+            )
+        )
+        if missing:
+            prefix = "Initial " if previous is None else ""
+            raise ValueError(
+                f"{prefix}governance snapshot is incomplete: {', '.join(missing)}"
+            )
         if previous is None and invalid:
             raise ValueError(
                 f"Initial governance snapshot is incomplete or inconsistent: {', '.join(invalid)}"

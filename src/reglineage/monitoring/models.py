@@ -32,20 +32,24 @@ def _hashes(values: tuple[str, ...], name: str) -> None:
 
 def _validate_hash(value: object, field_name: str) -> None:
     actual = getattr(value, field_name)
-    expected = canonical_sha256(
-        {
-            field.name: getattr(value, field.name)
-            for field in fields(value)
-            if field.name != field_name
-        }
-    )
+    content = {
+        field.name: getattr(value, field.name)
+        for field in fields(value)
+        if field.name != field_name
+    }
+    if isinstance(value, GovernanceSnapshot):
+        content.pop("observed_at")
+    expected = canonical_sha256(content)
     if not _SHA256.fullmatch(actual) or actual != expected:
         raise ValueError(f"{field_name} does not match canonical content")
 
 
 def hashed(cls, /, **values):
     hash_field = fields(cls)[-1].name
-    return cls(**values, **{hash_field: canonical_sha256(values)})
+    content = values if cls is not GovernanceSnapshot else {
+        name: value for name, value in values.items() if name != "observed_at"
+    }
+    return cls(**values, **{hash_field: canonical_sha256(content)})
 
 
 @dataclass(frozen=True, slots=True)

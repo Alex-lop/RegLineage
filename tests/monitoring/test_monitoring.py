@@ -268,9 +268,9 @@ class PollingImpactTest(unittest.TestCase):
         self.assertEqual(self.runtime.lease_status(zone.lease_id).state, LeaseState.SUSPENDED)
         self.assertEqual(self.runtime.lease_status(overall.lease_id).state, LeaseState.ACTIVE)
 
-    def test_missing_evidence_and_policy_conflict_are_ambiguous(self) -> None:
+    def test_inconsistent_policy_evidence_is_ambiguous(self) -> None:
         for suffix, changed in (
-            ("missing", snapshot(version=2, modes=(), drop=("policyProperties",))),
+            ("empty", snapshot(version=2, modes=())),
             ("conflict", snapshot(version=2, modes=("ALLOW_RAW", "DENY"))),
         ):
             with self.subTest(suffix=suffix):
@@ -290,6 +290,39 @@ class PollingImpactTest(unittest.TestCase):
                 finally:
                     runtime.close()
                     store.close()
+
+    def test_incomplete_update_does_not_replace_complete_baseline(self) -> None:
+        baseline = self.poller.poll().observation.current_snapshot_hash
+        self.gateway.set_snapshot(snapshot(version=2, drop=("ownership",)))
+
+        with self.assertRaisesRegex(ValueError, "snapshot is incomplete: ownership"):
+            self.poller.poll()
+
+        persisted = self.store.snapshot(PULOCATION_TARGET.stream_id)
+        self.assertEqual(persisted.snapshot_hash, baseline)
+        self.assertIn("ownership", {item.name for item in persisted.aspects})
+        self.assertEqual(len(self.store.observations(PULOCATION_TARGET.stream_id)), 1)
+
+    def test_equivalent_fresh_read_time_preserves_injection_cas(self) -> None:
+        baseline = snapshot(observed_at=NOW)
+        self.gateway.set_snapshot(baseline)
+        self.poller.poll()
+        fresh = snapshot(observed_at=NOW + timedelta(minutes=1))
+        self.assertNotEqual(fresh.observed_at, baseline.observed_at)
+        self.assertEqual(fresh.snapshot_hash, baseline.snapshot_hash)
+        self.gateway.set_snapshot(fresh)
+
+        mutation = DemoGovernanceMutator(self.store, self.gateway).inject_borough_only(
+            "mutation:fresh-semantic-cas",
+            actor="external-admin",
+            now=NOW + timedelta(minutes=2),
+        )
+
+        self.assertEqual(mutation.previous_snapshot.observed_at, fresh.observed_at)
+        self.assertEqual(
+            self.gateway.read_governance_snapshot(PULOCATION_TARGET).allowed_processing_modes,
+            ("ALLOW_TRANSFORMED: borough_only",),
+        )
 
     def test_incomplete_baseline_is_rejected_and_inconsistent_update_is_ambiguous(self) -> None:
         self.gateway.set_snapshot(snapshot(modes=(), drop=("policyProperties",)))
