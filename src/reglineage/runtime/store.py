@@ -959,6 +959,7 @@ class CapabilityRuntime:
         if transitions[0].policy_epoch != lease.policy_epoch:
             raise RuntimeContractError("Initial transition policy epoch does not match lease")
         by_hash = {item.transition_hash: item for item in transitions}
+        audited_terminal_hashes: set[str] = set()
         for evidence in self._validated_audit(conn, lease_id):
             allowed_states = _TERMINAL_AUDIT_STATES.get(evidence.action)
             if allowed_states is None:
@@ -968,6 +969,13 @@ class CapabilityRuntime:
                 raise RuntimeContractError(
                     "Terminal transition audit does not match reconstructed state"
                 )
+            audited_terminal_hashes.add(terminal.transition_hash)
+        for item in transitions:
+            if (
+                any(item.to_state in states for states in _TERMINAL_AUDIT_STATES.values())
+                and item.transition_hash not in audited_terminal_hashes
+            ):
+                raise RuntimeContractError("Terminal transition is missing audit evidence")
         transition = transitions[-1]
         return LeaseStatus(
             lease=lease,

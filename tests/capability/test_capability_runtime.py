@@ -366,6 +366,31 @@ class CapabilityRuntimeTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeContractError, "Terminal transition audit"):
             self.runtime.lease_status(value.lease_id)
 
+    def test_restart_rejects_deleted_terminal_audit(self) -> None:
+        value = lease("lease-deleted-terminal-audit", zone=True)
+        self.issue(value)
+        issued = self.runtime.lease_status(value.lease_id)
+        self.runtime.suspend_scope(
+            value.lease_id,
+            reason="confirmed restriction",
+            actor="operator",
+            idempotency_key="suspend:deleted-terminal-audit",
+            expected_fencing_epoch=issued.fencing_epoch,
+        )
+        terminal_audit = self.runtime.audit_trail(value.lease_id)[-1]
+        self.assertEqual(terminal_audit.action, "LEASE_SUSPENDED")
+        self.runtime.close()
+        connection = sqlite3.connect(self.db)
+        connection.execute(
+            "DELETE FROM runtime_audit WHERE audit_id = ?",
+            (terminal_audit.audit_id,),
+        )
+        connection.commit()
+        connection.close()
+        self.runtime = CapabilityRuntime(self.db)
+        with self.assertRaisesRegex(RuntimeContractError, "missing audit evidence"):
+            self.runtime.lease_status(value.lease_id)
+
     def test_truth_labels_use_only_the_north_star_vocabulary(self) -> None:
         self.assertEqual(event("truth-valid", epoch=2).truth_label, "INJECTED")
         with self.assertRaisesRegex(ValueError, "North-Star vocabulary"):
