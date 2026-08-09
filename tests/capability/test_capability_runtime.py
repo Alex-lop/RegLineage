@@ -343,6 +343,29 @@ class CapabilityRuntimeTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeContractError, "incomplete"):
             self.runtime.lease_status(value.lease_id)
 
+    def test_restart_rejects_deleted_terminal_transition(self) -> None:
+        value = lease("lease-deleted-terminal", zone=True)
+        self.issue(value)
+        issued = self.runtime.lease_status(value.lease_id)
+        self.runtime.suspend_scope(
+            value.lease_id,
+            reason="confirmed restriction",
+            actor="operator",
+            idempotency_key="suspend:deleted-terminal",
+            expected_fencing_epoch=issued.fencing_epoch,
+        )
+        self.runtime.close()
+        connection = sqlite3.connect(self.db)
+        connection.execute(
+            "DELETE FROM capability_transitions WHERE lease_id = ? AND fencing_epoch = 1",
+            (value.lease_id,),
+        )
+        connection.commit()
+        connection.close()
+        self.runtime = CapabilityRuntime(self.db)
+        with self.assertRaisesRegex(RuntimeContractError, "Terminal transition audit"):
+            self.runtime.lease_status(value.lease_id)
+
     def test_truth_labels_use_only_the_north_star_vocabulary(self) -> None:
         self.assertEqual(event("truth-valid", epoch=2).truth_label, "INJECTED")
         with self.assertRaisesRegex(ValueError, "North-Star vocabulary"):

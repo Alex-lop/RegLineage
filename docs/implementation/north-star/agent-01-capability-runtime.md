@@ -19,9 +19,9 @@
 | NS-03 | Leave irrelevant changes and unrelated tools active | PASS | exact intersection in `_build_assessment` | `test_selective_pending_then_suspension_keeps_unrelated_capability_active` |
 | NS-04 | Put ambiguous exact intersections pending and block only affected boundaries | PASS | `ChangeEvent.affected_boundaries`; `PENDING_REVALIDATION` | `test_pending_blocks_only_event_intersecting_boundaries` |
 | NS-05 | Suspend repairable restriction; revoke exact hard denial | PASS | `complete_revalidation`; `ChangeEffect.hard_denial` | selective-suspension and `test_hard_denial_effects_revoke_exact_lease` |
-| NS-06 | Never revive an old lease, reuse stale approval, or seal a result under an unchecked approval | PASS | terminal transition graph; exact relevant-event issuance fence; replacement-only issuance; grant/lease/candidate approval equality | `test_verified_replacement_supersedes_without_reviving_old_lease`; `test_lease_issuance_checks_newer_accepted_relevant_events`; stale-approval and result-approval tests |
+| NS-06 | Never revive an old lease, reuse stale approval, or seal a result under an unchecked approval | PASS | terminal transition graph and audit-hash anchor; exact relevant-event issuance fence; replacement-only issuance; grant/lease/candidate approval equality | `test_verified_replacement_supersedes_without_reviving_old_lease`; `test_restart_rejects_deleted_terminal_transition`; `test_lease_issuance_checks_newer_accepted_relevant_events`; stale-approval and result-approval tests |
 | NS-07 | Require lease epoch and fence at every boundary and stop both named races | PASS | issuance check against accepted relevant epochs; required `expected_fencing_epoch`/`expected_policy_epoch`; `BoundaryGrant`; `enforce_boundary`; `register_result` | `test_lease_issuance_checks_newer_accepted_relevant_events`; both boundary-race tests, including omission and current-epoch bypass attempts |
-| NS-12 | Preserve exact-idempotent, append-only, fully reconstructed state across restart and concurrency | PASS | serialized shared-connection reads/writes; SQLite WAL/transactions/unique fences; exact result-impact retries; complete transition/audit-chain validation | `test_same_instance_read_waits_for_issue_commit`; `test_result_staleness_idempotency_rejects_changed_content`; transition-idempotency, missing-predecessor, duplicate/out-of-order, concurrency, restart, and tamper tests |
+| NS-12 | Preserve exact-idempotent, append-only, fully reconstructed state across restart and concurrency | PASS | serialized shared-connection reads/writes; SQLite WAL/transactions/unique fences; exact result-impact retries; complete transition/audit-chain and storage-row validation | `test_same_instance_read_waits_for_issue_commit`; `test_result_staleness_idempotency_rejects_changed_content`; `test_restart_rejects_deleted_terminal_transition`; transition-idempotency, missing-predecessor, duplicate/out-of-order, concurrency, restart, and tamper tests |
 | NS-14 | Accept only the exact protected truth-label vocabulary | PASS | `TruthLabel`; `ChangeEvent.__post_init__` | `test_truth_labels_use_only_the_north_star_vocabulary` |
 
 ## IMPLEMENTED BEHAVIOR
@@ -47,6 +47,12 @@ Focused rework cycle 2 serializes every public operation on the runtime's shared
 | Stale issuance behind an accepted event | A matching epoch-1 lease became `ACTIVE` after an epoch-2 event was accepted | `test_lease_issuance_checks_newer_accepted_relevant_events` |
 | Result-impact idempotency | A contradictory reason with a new key silently returned the earlier impact | `test_result_staleness_idempotency_rejects_changed_content` |
 
+Focused rework cycle 3 anchors every terminal transition to the existing append-only lease audit chain, validates transition storage columns against their canonical payloads, and records expiry in the same terminal-evidence path. A committed terminal row can no longer disappear or change and silently reconstruct an earlier active state.
+
+| Rework blocker | Reproduced on `69737275382cdf0352958d208c94636dcb53a634` | Fixed evidence |
+|---|---|---|
+| Deleted terminal transition revived a lease | After deleting the committed `fencing_epoch=1` suspension row and restarting, `lease_status` returned `ACTIVE` | `test_restart_rejects_deleted_terminal_transition` now raises `RuntimeContractError` from the surviving terminal audit hash |
+
 Public interfaces are `CapabilityRuntime.issue_lease`, `lease_status`, `assess_event`, `enforce_boundary`, `complete_revalidation`, `suspend_scope`, `supersede_lease`, `register_result`, `mark_result_stale`, `result_impact`, `transitions`, and `audit_trail`, plus the frozen types exported by `reglineage.runtime`.
 
 Client identity is recorded only as attribution metadata. The runtime does not claim authentication. Event labels are caller-supplied `OBSERVED`, `INFERRED`, `HISTORICAL`, `LIVE_REPLAYED`, `INJECTED`, or `LEGACY_SYNTHETIC` evidence labels; this package does not poll and makes no CDC or current-traffic claim.
@@ -55,9 +61,9 @@ Client identity is recorded only as attribution metadata. The runtime does not c
 
 | Command or test | Observed result | Evidence artifact |
 |---|---|---|
-| `uv run --locked python -m unittest tests.unit.test_capabilities tests.unit.test_capability_enforcement tests.unit.test_capability_attestation tests.unit.test_canonical tests.unit.test_source_gateway tests.unit.test_analytics_phase2a tests.unit.test_analytics_phase2b tests.unit.test_analytics_phase2c tests.unit.test_workflow_phase1b tests.unit.test_agent_phase3a` | PASS, 141 tests, cycle-2 locked-baseline rerun | Existing named test modules |
-| `uv run --locked python -m unittest tests.capability.test_capability_runtime -v` | PASS, 19 tests | `tests/capability/test_capability_runtime.py` |
-| `uv run --locked python -m unittest discover -s tests/capability -v` | PASS, 33 tests | `tests/capability/**` |
+| `uv run --locked python -m unittest tests.unit.test_capabilities tests.unit.test_capability_enforcement tests.unit.test_capability_attestation tests.unit.test_canonical tests.unit.test_source_gateway tests.unit.test_analytics_phase2a tests.unit.test_analytics_phase2b tests.unit.test_analytics_phase2c tests.unit.test_workflow_phase1b tests.unit.test_agent_phase3a` | PASS, 141 tests, cycle-3 locked-baseline rerun | Existing named test modules |
+| `uv run --locked python -m unittest tests.capability.test_capability_runtime -v` | PASS, 20 tests | `tests/capability/test_capability_runtime.py` |
+| `uv run --locked python -m unittest discover -s tests/capability -v` | PASS, 34 tests | `tests/capability/**` |
 | `git diff --cached --check && git diff --check` | PASS, no whitespace errors | Git output reproduced at handoff |
 | Ownership audit against `bc1a8bfdfcc5046e1e0429c1a6f260d31cbde877` | PASS, all 15 paths are inside the Agent 1 allowlist | `git diff --name-status` reproduced at handoff |
 
