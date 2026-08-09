@@ -1,7 +1,8 @@
 # Agent 2 — Real Data and Registered Tools
 
-- North-Star contract commit: `69737275382cdf0352958d208c94636dcb53a634`
-- Dependency commit: `69737275382cdf0352958d208c94636dcb53a634`
+- North-Star contract commit: `f59a1359611122ef8e8fe85a4177a5bb8cd57dc3`
+- Dependency commit: `f59a1359611122ef8e8fe85a4177a5bb8cd57dc3`
+- Dependency refresh: merged accepted Agent 1 commit `f59a1359611122ef8e8fe85a4177a5bb8cd57dc3`; no public API delta.
 - Status: PASS
 - Alignment: ALIGNED
 
