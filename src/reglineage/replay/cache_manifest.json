@@ -1,0 +1,65 @@
+{
+  "manifest_version": 1,
+  "dataset_name": "NYC TLC Yellow Taxi Trip Records",
+  "authoritative_page_url": "https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page",
+  "terms_url": "https://opendata.cityofnewyork.us/overview/#termsofuse",
+  "selected_month": "2024-01",
+  "retrieval_date": "2026-08-09",
+  "artifacts": [
+    {
+      "role": "trip_records",
+      "filename": "yellow_tripdata_2024-01.parquet",
+      "url": "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet",
+      "format": "parquet",
+      "size_bytes": 49961641,
+      "sha256": "c4d59da7bbc8abaeeeb1727947ee93d9891a71acb42854bd80db1571b2030510",
+      "original_schema": [
+        ["VendorID", "INTEGER"],
+        ["tpep_pickup_datetime", "TIMESTAMP"],
+        ["tpep_dropoff_datetime", "TIMESTAMP"],
+        ["passenger_count", "BIGINT"],
+        ["trip_distance", "DOUBLE"],
+        ["RatecodeID", "BIGINT"],
+        ["store_and_fwd_flag", "VARCHAR"],
+        ["PULocationID", "INTEGER"],
+        ["DOLocationID", "INTEGER"],
+        ["payment_type", "BIGINT"],
+        ["fare_amount", "DOUBLE"],
+        ["extra", "DOUBLE"],
+        ["mta_tax", "DOUBLE"],
+        ["tip_amount", "DOUBLE"],
+        ["tolls_amount", "DOUBLE"],
+        ["improvement_surcharge", "DOUBLE"],
+        ["total_amount", "DOUBLE"],
+        ["congestion_surcharge", "DOUBLE"],
+        ["Airport_fee", "DOUBLE"]
+      ]
+    },
+    {
+      "role": "taxi_zones",
+      "filename": "taxi_zone_lookup.csv",
+      "url": "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv",
+      "format": "csv",
+      "size_bytes": 12331,
+      "sha256": "1a99e105092230f8620f301edcca7f80d3080642ff404d28ed957d3fa222c8ed",
+      "original_schema": [
+        ["LocationID", "BIGINT"],
+        ["Borough", "VARCHAR"],
+        ["Zone", "VARCHAR"],
+        ["service_zone", "VARCHAR"]
+      ]
+    }
+  ],
+  "cache_paths": {
+    "raw_directory": "raw",
+    "stage_database": "nyc_taxi_stage.duckdb"
+  },
+  "transformation_history": [
+    "Verify both downloaded bytes against the pinned SHA-256 values before opening them.",
+    "Validate the complete original Parquet and CSV schemas inside DuckDB.",
+    "Filter event time to [2024-01-01, 2024-02-01) to exclude vendor timestamp outliers.",
+    "Project only file_row_number, tpep_pickup_datetime, PULocationID, and total_amount inside DuckDB.",
+    "Cast total_amount to DECIMAL(18,2); retain the complete official taxi-zone lookup for deterministic joins.",
+    "Assign replay_sequence by pickup time then source file row number; no Python broad-row ingestion occurs."
+  ]
+}

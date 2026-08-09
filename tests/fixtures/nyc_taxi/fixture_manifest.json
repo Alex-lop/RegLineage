@@ -1,0 +1,45 @@
+{
+  "manifest_version": 1,
+  "dataset_name": "NYC TLC Yellow Taxi Trip Records test projection",
+  "authoritative_page_url": "https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page",
+  "terms_url": "https://opendata.cityofnewyork.us/overview/#termsofuse",
+  "selected_month": "2024-01",
+  "retrieval_date": "2026-08-09",
+  "artifacts": [
+    {
+      "role": "trip_records",
+      "filename": "yellow_tripdata_2024-01.fixture.csv",
+      "url": "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet",
+      "format": "csv",
+      "size_bytes": 1290,
+      "sha256": "519b4dc6f95fb79e6566a8283ad2e16bccf7556397027d7991126d7d8e7427b5",
+      "original_schema": [
+        ["source_row_number", "BIGINT"],
+        ["tpep_pickup_datetime", "TIMESTAMP"],
+        ["PULocationID", "BIGINT"],
+        ["total_amount", "DOUBLE"]
+      ]
+    },
+    {
+      "role": "taxi_zones",
+      "filename": "taxi_zone_lookup.fixture.csv",
+      "url": "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv",
+      "format": "csv",
+      "size_bytes": 323,
+      "sha256": "7cd699d80990bdc120bb714bf7a8fa65e54e69317029bfb13c022ed47dd2e8e7",
+      "original_schema": [
+        ["LocationID", "BIGINT"],
+        ["Borough", "VARCHAR"],
+        ["Zone", "VARCHAR"],
+        ["service_zone", "VARCHAR"]
+      ]
+    }
+  ],
+  "cache_paths": {
+    "raw_directory": "raw",
+    "stage_database": "nyc_taxi_stage.duckdb"
+  },
+  "transformation_history": [
+    "Exact provenance-preserving projection used only by replay tests."
+  ]
+}
