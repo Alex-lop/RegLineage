@@ -66,11 +66,12 @@ CREATE TABLE IF NOT EXISTS restoration_receipts (
     FOREIGN KEY (mutation_id) REFERENCES governance_mutation_intents(mutation_id)
 );
 CREATE TABLE IF NOT EXISTS repair_evidence (
-    evidence_hash TEXT PRIMARY KEY, payload_json TEXT NOT NULL
+    evidence_hash TEXT PRIMARY KEY, evidence_id TEXT NOT NULL UNIQUE,
+    payload_json TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS repair_approvals (
-    approval_hash TEXT PRIMARY KEY, repair_validation_hash TEXT NOT NULL,
-    payload_json TEXT NOT NULL
+    approval_hash TEXT PRIMARY KEY, approval_id TEXT NOT NULL UNIQUE,
+    repair_validation_hash TEXT NOT NULL, payload_json TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS context_patches (
     patch_hash TEXT PRIMARY KEY, patch_id TEXT NOT NULL UNIQUE,
@@ -83,13 +84,14 @@ CREATE TABLE IF NOT EXISTS patch_transitions (
     FOREIGN KEY (patch_hash) REFERENCES context_patches(patch_hash)
 );
 CREATE TABLE IF NOT EXISTS publication_approvals (
-    approval_hash TEXT PRIMARY KEY, patch_hash TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
+    approval_hash TEXT PRIMARY KEY, approval_id TEXT NOT NULL UNIQUE,
+    patch_hash TEXT NOT NULL, payload_json TEXT NOT NULL,
     FOREIGN KEY (patch_hash) REFERENCES context_patches(patch_hash)
 );
 CREATE TABLE IF NOT EXISTS publication_receipts (
-    receipt_hash TEXT PRIMARY KEY, patch_hash TEXT NOT NULL,
-    publication_manifest_hash TEXT NOT NULL, payload_json TEXT NOT NULL,
+    receipt_hash TEXT PRIMARY KEY, receipt_id TEXT NOT NULL UNIQUE,
+    patch_hash TEXT NOT NULL, publication_manifest_hash TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
     FOREIGN KEY (patch_hash) REFERENCES context_patches(patch_hash)
 );
 """
@@ -504,7 +506,18 @@ class MonitoringStore:
 
     def save_repair_evidence(self, evidence: RepairValidationEvidence) -> None:
         with self._transaction() as conn:
-            conn.execute("INSERT OR IGNORE INTO repair_evidence VALUES (?, ?)", (evidence.evidence_hash, canonical_json(evidence)))
+            row = conn.execute(
+                "SELECT payload_json FROM repair_evidence WHERE evidence_id = ?",
+                (evidence.evidence_id,),
+            ).fetchone()
+            if row is not None:
+                if _repair_evidence(json.loads(row["payload_json"])) != evidence:
+                    raise MonitoringConflict("Repair evidence identity reused with changed content")
+                return
+            conn.execute(
+                "INSERT INTO repair_evidence VALUES (?, ?, ?)",
+                (evidence.evidence_hash, evidence.evidence_id, canonical_json(evidence)),
+            )
 
     def repair_evidence(self, evidence_hash: str) -> RepairValidationEvidence:
         with self._lock:
@@ -515,7 +528,23 @@ class MonitoringStore:
 
     def save_repair_approval(self, approval: RepairApproval) -> None:
         with self._transaction() as conn:
-            conn.execute("INSERT OR IGNORE INTO repair_approvals VALUES (?, ?, ?)", (approval.approval_hash, approval.repair_validation_hash, canonical_json(approval)))
+            row = conn.execute(
+                "SELECT payload_json FROM repair_approvals WHERE approval_id = ?",
+                (approval.approval_id,),
+            ).fetchone()
+            if row is not None:
+                if _repair_approval(json.loads(row["payload_json"])) != approval:
+                    raise MonitoringConflict("Repair approval identity reused with changed content")
+                return
+            conn.execute(
+                "INSERT INTO repair_approvals VALUES (?, ?, ?, ?)",
+                (
+                    approval.approval_hash,
+                    approval.approval_id,
+                    approval.repair_validation_hash,
+                    canonical_json(approval),
+                ),
+            )
 
     def repair_approval(self, approval_hash: str) -> RepairApproval:
         with self._lock:
@@ -599,38 +628,155 @@ class MonitoringStore:
         now: datetime,
     ) -> PatchTransition:
         with self._transaction() as conn:
-            prior_row = conn.execute("SELECT payload_json FROM patch_transitions WHERE idempotency_key = ?", (idempotency_key,)).fetchone()
-            if prior_row is not None:
-                prior = _transition(json.loads(prior_row["payload_json"]))
-                if (prior.patch_hash, prior.to_status, prior.reason) != (patch_hash, target, reason):
-                    raise MonitoringConflict("Patch transition idempotency key changed content")
-                return prior
-            row = conn.execute("SELECT payload_json FROM patch_transitions WHERE patch_hash = ? ORDER BY rowid DESC LIMIT 1", (patch_hash,)).fetchone()
+            return self._transition_patch(
+                conn,
+                patch_hash,
+                target,
+                reason=reason,
+                actor=actor,
+                idempotency_key=idempotency_key,
+                now=now,
+            )
+
+    @staticmethod
+    def _transition_patch(
+        conn: sqlite3.Connection,
+        patch_hash: str,
+        target: ContextPatchStatus,
+        *,
+        reason: str,
+        actor: str,
+        idempotency_key: str,
+        now: datetime,
+    ) -> PatchTransition:
+        prior_row = conn.execute(
+            "SELECT payload_json FROM patch_transitions WHERE idempotency_key = ?",
+            (idempotency_key,),
+        ).fetchone()
+        if prior_row is not None:
+            prior = _transition(json.loads(prior_row["payload_json"]))
+            if (prior.patch_hash, prior.to_status, prior.reason) != (
+                patch_hash,
+                target,
+                reason,
+            ):
+                raise MonitoringConflict("Patch transition idempotency key changed content")
+            return prior
+        row = conn.execute(
+            "SELECT payload_json FROM patch_transitions WHERE patch_hash = ? ORDER BY rowid DESC LIMIT 1",
+            (patch_hash,),
+        ).fetchone()
+        previous = None if row is None else _transition(json.loads(row["payload_json"]))
+        current = None if previous is None else previous.to_status
+        if current is None:
+            if target != ContextPatchStatus.DRAFT:
+                raise MonitoringConflict("ContextPatch must begin DRAFT")
+        elif target not in _ALLOWED[current]:
+            raise MonitoringConflict(
+                f"Invalid ContextPatch transition: {current.value} -> {target.value}"
+            )
+        if previous is not None and now < previous.occurred_at:
+            raise MonitoringConflict("ContextPatch transition time moved backward")
+        transition = hashed(
+            PatchTransition,
+            transition_id=f"patch-transition:{idempotency_key}",
+            patch_hash=patch_hash,
+            from_status=current,
+            to_status=target,
+            reason=reason,
+            actor_attribution=actor,
+            idempotency_key=idempotency_key,
+            occurred_at=now,
+            previous_transition_hash=None
+            if previous is None
+            else previous.transition_hash,
+        )
+        conn.execute(
+            "INSERT INTO patch_transitions VALUES (?, ?, ?, ?, ?)",
+            (
+                transition.transition_id,
+                patch_hash,
+                idempotency_key,
+                transition.transition_hash,
+                canonical_json(transition),
+            ),
+        )
+        return transition
+
+    def approve_patch(
+        self,
+        approval: PatchPublicationApproval,
+        *,
+        reason: str,
+        idempotency_key: str,
+    ) -> PatchTransition:
+        with self._transaction() as conn:
+            approval_row = conn.execute(
+                "SELECT payload_json FROM publication_approvals WHERE approval_id = ?",
+                (approval.approval_id,),
+            ).fetchone()
+            if approval_row is not None:
+                if _publication_approval(json.loads(approval_row["payload_json"])) != approval:
+                    raise MonitoringConflict("Publication approval identity reused with changed content")
+            transition_row = conn.execute(
+                "SELECT payload_json FROM patch_transitions WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
+            if transition_row is not None:
+                transition = _transition(json.loads(transition_row["payload_json"]))
+                if (
+                    transition.patch_hash,
+                    transition.to_status,
+                    transition.reason,
+                ) != (
+                    approval.patch_hash,
+                    ContextPatchStatus.APPROVED,
+                    reason,
+                ) or approval_row is None:
+                    raise MonitoringConflict("Patch approval idempotency key changed content")
+                return transition
+            row = conn.execute(
+                "SELECT payload_json FROM patch_transitions WHERE patch_hash = ? ORDER BY rowid DESC LIMIT 1",
+                (approval.patch_hash,),
+            ).fetchone()
             previous = None if row is None else _transition(json.loads(row["payload_json"]))
-            current = None if previous is None else previous.to_status
-            if current is None:
-                if target != ContextPatchStatus.DRAFT:
-                    raise MonitoringConflict("ContextPatch must begin DRAFT")
-            elif target not in _ALLOWED[current]:
-                raise MonitoringConflict(f"Invalid ContextPatch transition: {current.value} -> {target.value}")
+            if previous is None or previous.to_status != ContextPatchStatus.AWAITING_REVIEW:
+                raise MonitoringConflict("ContextPatch is not awaiting review")
+            if approval.approved_at < previous.occurred_at:
+                raise MonitoringConflict("ContextPatch transition time moved backward")
+            if approval_row is None:
+                conn.execute(
+                    "INSERT INTO publication_approvals VALUES (?, ?, ?, ?)",
+                    (
+                        approval.approval_hash,
+                        approval.approval_id,
+                        approval.patch_hash,
+                        canonical_json(approval),
+                    ),
+                )
             transition = hashed(
                 PatchTransition,
                 transition_id=f"patch-transition:{idempotency_key}",
-                patch_hash=patch_hash,
-                from_status=current,
-                to_status=target,
+                patch_hash=approval.patch_hash,
+                from_status=previous.to_status,
+                to_status=ContextPatchStatus.APPROVED,
                 reason=reason,
-                actor_attribution=actor,
+                actor_attribution=approval.reviewer_attribution,
                 idempotency_key=idempotency_key,
-                occurred_at=now,
-                previous_transition_hash=None if previous is None else previous.transition_hash,
+                occurred_at=approval.approved_at,
+                previous_transition_hash=previous.transition_hash,
             )
-            conn.execute("INSERT INTO patch_transitions VALUES (?, ?, ?, ?, ?)", (transition.transition_id, patch_hash, idempotency_key, transition.transition_hash, canonical_json(transition)))
+            conn.execute(
+                "INSERT INTO patch_transitions VALUES (?, ?, ?, ?, ?)",
+                (
+                    transition.transition_id,
+                    approval.patch_hash,
+                    idempotency_key,
+                    transition.transition_hash,
+                    canonical_json(transition),
+                ),
+            )
             return transition
-
-    def save_publication_approval(self, approval: PatchPublicationApproval) -> None:
-        with self._transaction() as conn:
-            conn.execute("INSERT OR IGNORE INTO publication_approvals VALUES (?, ?, ?)", (approval.approval_hash, approval.patch_hash, canonical_json(approval)))
 
     def publication_approval(self, approval_hash: str) -> PatchPublicationApproval:
         with self._lock:
@@ -641,7 +787,24 @@ class MonitoringStore:
 
     def save_publication_receipt(self, receipt: PublicationReceipt) -> None:
         with self._transaction() as conn:
-            conn.execute("INSERT OR IGNORE INTO publication_receipts VALUES (?, ?, ?, ?)", (receipt.receipt_hash, receipt.patch_hash, receipt.publication_manifest_hash, canonical_json(receipt)))
+            row = conn.execute(
+                "SELECT payload_json FROM publication_receipts WHERE receipt_id = ?",
+                (receipt.receipt_id,),
+            ).fetchone()
+            if row is not None:
+                if _publication_receipt(json.loads(row["payload_json"])) != receipt:
+                    raise MonitoringConflict("Publication receipt identity reused with changed content")
+                return
+            conn.execute(
+                "INSERT INTO publication_receipts VALUES (?, ?, ?, ?, ?)",
+                (
+                    receipt.receipt_hash,
+                    receipt.receipt_id,
+                    receipt.patch_hash,
+                    receipt.publication_manifest_hash,
+                    canonical_json(receipt),
+                ),
+            )
 
     def publication_receipts(self, patch_hash: str) -> tuple[PublicationReceipt, ...]:
         with self._lock:

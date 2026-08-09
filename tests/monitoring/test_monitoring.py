@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from copy import deepcopy
@@ -35,8 +36,10 @@ from reglineage.monitoring import (
     GovernanceSnapshot,
     GovernanceTarget,
     InMemoryMonitoringDataHub,
+    MonitoringConflict,
     MonitoringStore,
     PatchAuthorizationError,
+    PatchPublicationApproval,
     PollDisposition,
     RegisteredToolDependency,
     RepairValidationEvidence,
@@ -62,6 +65,12 @@ EXAMPLE = Path(__file__).parents[2] / "examples" / "governance_events" / "contex
 
 def digest(value: object) -> str:
     return canonical_sha256(value)
+
+
+def changed(record, **updates):
+    values = {field.name: getattr(record, field.name) for field in fields(record)[:-1]}
+    values.update(updates)
+    return hashed(type(record), **values)
 
 
 def snapshot(
@@ -281,6 +290,30 @@ class PollingImpactTest(unittest.TestCase):
                 finally:
                     runtime.close()
                     store.close()
+
+    def test_incomplete_baseline_is_rejected_and_inconsistent_update_is_ambiguous(self) -> None:
+        self.gateway.set_snapshot(snapshot(modes=(), drop=("policyProperties",)))
+        with self.assertRaisesRegex(ValueError, "Initial governance snapshot.*policyProperties"):
+            self.poller.poll()
+        self.assertIsNone(self.store.snapshot(PULOCATION_TARGET.stream_id))
+
+        self.gateway.set_snapshot(snapshot())
+        self.poller.poll()
+        zone, overall = self.issue_pair()
+        self.gateway.set_snapshot(
+            snapshot(
+                version=2,
+                changes={
+                    "policyProperties": {"allowed_processing_modes": ["DENY"]}
+                },
+            )
+        )
+
+        result, _ = self.poller.poll_and_assess(self.runtime)
+
+        self.assertEqual(result.event.effect, ChangeEffect.AMBIGUOUS)
+        self.assertEqual(self.runtime.lease_status(zone.lease_id).state, LeaseState.PENDING_REVALIDATION)
+        self.assertEqual(self.runtime.lease_status(overall.lease_id).state, LeaseState.ACTIVE)
 
     def test_duplicate_out_of_order_and_restart_delivery_are_durable(self) -> None:
         self.poller.poll()
@@ -522,6 +555,95 @@ class ContextPatchTest(unittest.TestCase):
     def store(self, name: str = "patch.db") -> MonitoringStore:
         return MonitoringStore(Path(self.temp.name) / name)
 
+    def test_immutable_evidence_identities_reject_changed_content(self) -> None:
+        store = self.store()
+        gateway = InMemoryMonitoringDataHub((snapshot(),))
+        try:
+            service, patch, evidence, repair_approval, manifest = prepare_patch(store, gateway)
+            for original, altered, save in (
+                (
+                    evidence,
+                    changed(evidence, validator_attribution="different-validator"),
+                    store.save_repair_evidence,
+                ),
+                (
+                    repair_approval,
+                    changed(repair_approval, reviewer_attribution="different-reviewer"),
+                    store.save_repair_approval,
+                ),
+            ):
+                save(original)
+                with self.assertRaises(MonitoringConflict):
+                    save(altered)
+
+            approval = service.approve_publication(
+                patch.patch_hash,
+                manifest,
+                reviewer="publication-reviewer",
+                rationale="Exact patch and manifest reviewed",
+                approved_at=NOW + timedelta(minutes=5),
+                expires_at=NOW + timedelta(hours=1),
+            )
+            with self.assertRaises(MonitoringConflict):
+                store.approve_patch(
+                    changed(approval, rationale="Changed review"),
+                    reason="Exact ContextPatch and publication manifest approved by a separate human boundary",
+                    idempotency_key=f"approve:{approval.approval_hash}",
+                )
+
+            receipt = service.publish(
+                manifest,
+                approval.approval_hash,
+                now=NOW + timedelta(minutes=6),
+            )
+            store.save_publication_receipt(receipt)
+            with self.assertRaises(MonitoringConflict):
+                store.save_publication_receipt(
+                    changed(receipt, published_at=receipt.published_at + timedelta(seconds=1))
+                )
+        finally:
+            store.close()
+
+    def test_publication_approval_and_status_transition_are_atomic(self) -> None:
+        store = self.store()
+        gateway = InMemoryMonitoringDataHub((snapshot(),))
+        try:
+            _, patch, evidence, _, manifest = prepare_patch(store, gateway)
+            store._conn.execute(
+                """
+                CREATE TRIGGER fail_approval_transition
+                BEFORE INSERT ON patch_transitions
+                WHEN NEW.idempotency_key LIKE 'approve:%'
+                BEGIN SELECT RAISE(ABORT, 'simulated transition failure'); END
+                """
+            )
+            approval = hashed(
+                PatchPublicationApproval,
+                approval_id=f"patch-publication-approval:{manifest.manifest_hash[:24]}",
+                patch_hash=patch.patch_hash,
+                repair_validation_hash=evidence.evidence_hash,
+                publication_manifest_hash=manifest.manifest_hash,
+                reviewer_attribution="publication-reviewer",
+                rationale="Must roll back",
+                approved_at=NOW + timedelta(minutes=5),
+                expires_at=NOW + timedelta(hours=1),
+            )
+
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "simulated transition failure"):
+                store.approve_patch(
+                    approval,
+                    reason="Exact approval",
+                    idempotency_key=f"approve:{approval.approval_hash}",
+                )
+            self.assertEqual(
+                store.patch_status(patch.patch_hash),
+                ContextPatchStatus.AWAITING_REVIEW,
+            )
+            with self.assertRaises(KeyError):
+                store.publication_approval(approval.approval_hash)
+        finally:
+            store.close()
+
     def test_manifest_covers_taxi_graph_documents_schema_and_field_lineage(self) -> None:
         store = self.store()
         gateway = InMemoryMonitoringDataHub((snapshot(),))
@@ -734,6 +856,34 @@ class ContextPatchTest(unittest.TestCase):
         finally:
             store.close()
 
+    def test_publication_reviewer_is_separate_from_every_prior_role(self) -> None:
+        store = self.store()
+        gateway = InMemoryMonitoringDataHub((snapshot(),))
+        try:
+            service, patch, evidence, repair_approval, manifest = prepare_patch(store, gateway)
+            for reviewer in (
+                patch.submitter_attribution,
+                repair_approval.reviewer_attribution,
+                evidence.validator_attribution,
+            ):
+                with self.subTest(reviewer=reviewer), self.assertRaisesRegex(
+                    PatchAuthorizationError, "must differ"
+                ):
+                    service.approve_publication(
+                        patch.patch_hash,
+                        manifest,
+                        reviewer=reviewer,
+                        rationale="Conflicting reviewer role",
+                        approved_at=NOW + timedelta(minutes=5),
+                        expires_at=NOW + timedelta(hours=1),
+                    )
+            self.assertEqual(
+                store.patch_status(patch.patch_hash),
+                ContextPatchStatus.AWAITING_REVIEW,
+            )
+        finally:
+            store.close()
+
     def test_partial_publication_and_readback_mismatch_never_activate(self) -> None:
         cases = (
             ("partial", {"fail_publication_after": 2}, "PUBLICATION_FAILED:RuntimeError"),
@@ -801,6 +951,46 @@ class ContextPatchTest(unittest.TestCase):
                 self.assertEqual(inherited["manifest_hash"], manifest.manifest_hash)
             finally:
                 second_store.close()
+        finally:
+            store.close()
+
+    def test_verified_receipt_retry_survives_expired_approval_after_activation_crash(self) -> None:
+        store = self.store()
+        gateway = InMemoryMonitoringDataHub((snapshot(),))
+        try:
+            service, patch, _, _, manifest = prepare_patch(store, gateway)
+            approval = service.approve_publication(
+                patch.patch_hash,
+                manifest,
+                reviewer="publication-reviewer",
+                rationale="Exact patch and manifest reviewed",
+                approved_at=NOW + timedelta(minutes=5),
+                expires_at=NOW + timedelta(minutes=7),
+            )
+            with mock_patch.object(
+                store,
+                "transition_patch",
+                side_effect=RuntimeError("activation crash"),
+            ), self.assertRaisesRegex(RuntimeError, "activation crash"):
+                service.publish(
+                    manifest,
+                    approval.approval_hash,
+                    now=NOW + timedelta(minutes=6),
+                )
+
+            receipt = store.publication_receipts(patch.patch_hash)[0]
+            self.assertTrue(receipt.verified)
+            self.assertEqual(store.patch_status(patch.patch_hash), ContextPatchStatus.APPROVED)
+
+            retried = service.publish(
+                manifest,
+                approval.approval_hash,
+                now=NOW + timedelta(minutes=8),
+            )
+
+            self.assertEqual(retried, receipt)
+            self.assertEqual(store.patch_status(patch.patch_hash), ContextPatchStatus.ACTIVE)
+            self.assertEqual(gateway.publication_calls, 1)
         finally:
             store.close()
 

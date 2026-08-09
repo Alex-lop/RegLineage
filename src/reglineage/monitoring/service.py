@@ -86,6 +86,25 @@ def _content_equal(left: GovernanceSnapshot, right: GovernanceSnapshot) -> bool:
     )
 
 
+def _invalid_snapshot_aspects(snapshot: GovernanceSnapshot) -> tuple[str, ...]:
+    aspects = {item.name: json.loads(item.payload_json) for item in snapshot.aspects}
+    invalid = set(snapshot.target.required_aspects) - set(aspects)
+    policy = aspects.get("policyProperties")
+    if policy is not None and (
+        not isinstance(policy, dict)
+        or tuple(policy.get("allowed_processing_modes", ()))
+        != snapshot.allowed_processing_modes
+    ):
+        invalid.add("policyProperties")
+    lineage = aspects.get("lineage")
+    if lineage is not None and (
+        not isinstance(lineage, dict)
+        or tuple(lineage.get("downstream_urns", ())) != snapshot.lineage_urns
+    ):
+        invalid.add("lineage")
+    return tuple(sorted(invalid))
+
+
 def _borough_only_aspects(snapshot: GovernanceSnapshot) -> tuple[AspectSnapshot, ...]:
     aspects = []
     for aspect in snapshot.aspects:
@@ -139,6 +158,11 @@ class GovernancePoller:
         if current.target != target:
             raise ValueError("DataHub returned a snapshot for the wrong target")
         previous = self.store.snapshot(target.stream_id)
+        invalid = _invalid_snapshot_aspects(current)
+        if previous is None and invalid:
+            raise ValueError(
+                f"Initial governance snapshot is incomplete or inconsistent: {', '.join(invalid)}"
+            )
         event = None
         changed: tuple[str, ...] = ()
         advance = True
@@ -157,9 +181,12 @@ class GovernancePoller:
             after = dict(current.aspect_fingerprints)
             changed = tuple(
                 sorted(
-                    name
-                    for name in set(before) | set(after)
-                    if before.get(name) != after.get(name)
+                    {
+                        name
+                        for name in set(before) | set(after)
+                        if before.get(name) != after.get(name)
+                    }
+                    | set(invalid)
                 )
             )
             impacted = tuple(
@@ -171,7 +198,7 @@ class GovernancePoller:
             )
             if impacted:
                 disposition = PollDisposition.CHANGED_RELEVANT
-                event = self._event(previous, current, changed, impacted)
+                event = self._event(previous, current, changed, impacted, invalid)
             else:
                 disposition = PollDisposition.CHANGED_IRRELEVANT
         observation_values = {
@@ -201,12 +228,13 @@ class GovernancePoller:
         current: GovernanceSnapshot,
         changed_aspects: tuple[str, ...],
         dependencies: tuple[RegisteredToolDependency, ...],
+        invalid_aspects: tuple[str, ...] = (),
     ) -> ChangeEvent:
         missing = set(current.target.required_aspects) - {
             item.name for item in current.aspects
         }
         modes = current.allowed_processing_modes
-        if missing or len(modes) != 1 or modes[0] not in _KNOWN_MODES:
+        if invalid_aspects or missing or len(modes) != 1 or modes[0] not in _KNOWN_MODES:
             effect = ChangeEffect.AMBIGUOUS
         elif modes == _BOROUGH_ONLY:
             effect = ChangeEffect.REPAIRABLE_RESTRICTION
@@ -506,8 +534,6 @@ class ContextPatchService:
         expires_at: datetime,
     ) -> PatchPublicationApproval:
         patch = self.store.patch(patch_hash)
-        if reviewer == patch.submitter_attribution:
-            raise PatchAuthorizationError("ContextPatch submitter cannot approve publication")
         if manifest.patch_hash != patch_hash:
             raise PatchAuthorizationError("Publication manifest does not bind this ContextPatch")
         repair_approval = self.store.repair_approval(patch.repair_approval_hash)
@@ -522,6 +548,14 @@ class ContextPatchService:
         repair_evidence = self.store.repair_evidence(manifest.repair_validation_hash)
         if repair_evidence.event_id != patch.event_id:
             raise PatchAuthorizationError("Repair-validation evidence belongs to another event")
+        if reviewer in {
+            patch.submitter_attribution,
+            repair_approval.reviewer_attribution,
+            repair_evidence.validator_attribution,
+        }:
+            raise PatchAuthorizationError(
+                "Publication reviewer must differ from the patch submitter, repair approver, and repair validator"
+            )
         approval = hashed(
             PatchPublicationApproval,
             approval_id=f"patch-publication-approval:{manifest.manifest_hash[:24]}",
@@ -541,14 +575,10 @@ class ContextPatchService:
                 raise PatchAuthorizationError("Approved patch is missing its immutable approval") from exc
         if status != ContextPatchStatus.AWAITING_REVIEW:
             raise PatchAuthorizationError("ContextPatch is not awaiting review")
-        self.store.save_publication_approval(approval)
-        self.store.transition_patch(
-            patch_hash,
-            ContextPatchStatus.APPROVED,
+        self.store.approve_patch(
+            approval,
             reason="Exact ContextPatch and publication manifest approved by a separate human boundary",
-            actor=reviewer,
             idempotency_key=f"approve:{approval.approval_hash}",
-            now=approved_at,
         )
         return approval
 
@@ -613,6 +643,21 @@ class ContextPatchService:
         )
         if observed != expected:
             raise PatchAuthorizationError("Publication approval does not bind exact evidence and manifest hashes")
+        for prior in self.store.publication_receipts(patch.patch_hash):
+            if (
+                prior.verified
+                and prior.publication_manifest_hash == manifest.manifest_hash
+                and prior.publication_approval_hash == approval_hash
+            ):
+                self.store.transition_patch(
+                    patch.patch_hash,
+                    ContextPatchStatus.ACTIVE,
+                    reason="DataHub graph and ContextPatch freshly read back with exact hashes",
+                    actor="datahub-publication-verifier",
+                    idempotency_key=f"activate:{prior.receipt_hash}",
+                    now=prior.published_at,
+                )
+                return prior
         if not approval.approved_at <= now < approval.expires_at:
             raise PatchAuthorizationError("Publication approval is stale")
         if not patch.effective_at <= now < patch.expires_at:
