@@ -14,7 +14,7 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from reglineage.agent.egress import EgressBoundary, EgressViolation, screen
-from reglineage.composition import TaxiSlice
+from reglineage.composition import TaxiSlice, create_mcp_backend
 from reglineage.canonical import canonical_json, canonical_sha256
 from reglineage.integration import HumanApproval, IntegrationStore, hashed as integration_hashed
 from reglineage.monitoring import AspectSnapshot, PULOCATION_TARGET
@@ -524,6 +524,34 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                 entity = client.entities.get(PULOCATION_TARGET.dataset_urn)
                 entity.set_owners(["urn:li:corpuser:reglineage_probe_data_owner"])
                 client.entities.update(entity)
+
+    @unittest.skipUnless(
+        os.getenv("RUN_TAXI_DATAHUB_INTEGRATION") == "1",
+        "Set RUN_TAXI_DATAHUB_INTEGRATION=1 for Settings-driven live composition",
+    )
+    def test_settings_live_mode_composes_sdk_gateway(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _, info = fixture_cache(root)
+            values = {
+                "REGLINEAGE_DATAHUB_MODE": "live",
+                "DATAHUB_GMS_URL": os.getenv(
+                    "DATAHUB_GMS_URL", "http://127.0.0.1:8080"
+                ),
+                "DATAHUB_GMS_TOKEN": "reglineage_probe_test_token",
+                "REGLINEAGE_TAXI_ROOT": str(root / "run"),
+                "REGLINEAGE_TAXI_STAGE_PATH": str(info["stage_path"]),
+            }
+            with patch.dict(os.environ, values, clear=False):
+                backend = create_mcp_backend()
+            try:
+                self.assertEqual(backend.service.datahub.server, values["DATAHUB_GMS_URL"])
+                self.assertEqual(
+                    backend.service.datahub.token,
+                    "reglineage_probe_test_token",
+                )
+            finally:
+                backend.service.close()
 
     def test_self_approval_and_direct_identifier_egress_fail_closed(self) -> None:
         with TemporaryDirectory() as temporary:
