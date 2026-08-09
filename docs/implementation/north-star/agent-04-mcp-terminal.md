@@ -1,7 +1,7 @@
 # Agent 4 — MCP Terminal
 
-- North-Star contract commit: `69737275382cdf0352958d208c94636dcb53a634`
-- Dependency commit: `69737275382cdf0352958d208c94636dcb53a634`
+- North-Star contract commit: `f59a1359611122ef8e8fe85a4177a5bb8cd57dc3`
+- Dependency commit: `f59a1359611122ef8e8fe85a4177a5bb8cd57dc3`
 - Canonical `docs/NORTH_STAR.md` Git blob hash: `672d24306b1ab8e6d3bdee7c972f591ca7776094`
 - Status: PASS
 - Alignment: ALIGNED
@@ -44,9 +44,9 @@ Public interfaces:
 
 | Command or test | Observed result | Evidence artifact |
 |---|---|---|
-| Pre-edit `git rev-parse HEAD`; `git status --short --branch`; `git rev-parse HEAD:docs/NORTH_STAR.md` | exact dependency `69737275382cdf0352958d208c94636dcb53a634`; clean branch; blob `672d24306b1ab8e6d3bdee7c972f591ca7776094` | Git output reproduced in handoff |
+| Dependency refresh merge; `git status --short --branch`; `git rev-parse HEAD:docs/NORTH_STAR.md` | accepted Agent 1 dependency `f59a1359611122ef8e8fe85a4177a5bb8cd57dc3`; protected blob remains `672d24306b1ab8e6d3bdee7c972f591ca7776094`; no Agent 1 public API delta | Git output reproduced in handoff |
 | `uv run --locked python -m unittest discover -s tests/mcp_runtime -v` | PASS, 12 tests | `tests/mcp_runtime/test_protocol.py`; `tests/mcp_runtime/test_stdio.py`; `tests/mcp_runtime/support.py` |
-| `uv run --locked python -m unittest discover -s tests/capability -v` | PASS, 33 tests | `tests/capability/**` |
+| `uv run --locked python -m unittest discover -s tests/capability -v` | PASS, 35 tests | `tests/capability/**` |
 | locked 141-test governance command from Agent 1 report | PASS, 141 tests after implementation | existing named unit modules in the handoff command |
 | `uv run --locked python -m unittest tests.unit.test_egress tests.unit.test_egress_api tests.unit.test_agent_phase3a tests.unit.test_video_ready_api` | PASS, 40 tests | existing agent/egress/API tests |
 | `uv run --locked python -m compileall -q src/reglineage/mcp_runtime tests/mcp_runtime` | PASS | owned source/test roots |
@@ -76,7 +76,7 @@ Truthful behavior labels:
 
 ## PRESERVED FOUNDATIONS
 
-No existing source, shared dependency/configuration/CLI/composition file, existing test, DataHub Skill, workflow store, capability runtime, or DataHub adapter/publisher was edited. The adapter imports Agent 1's truth vocabulary only; its acceptance backend routes through the existing immutable capability runtime. The existing deterministic governance engine, `ACCESS`/`COMPUTE`/`MODEL_CONTEXT`/`DESCRIBE`/`PUBLISH` decisions, independent plan/result approvals, source boundary, field minimization, tokenization, cohort suppression, append-only evidence, strict DataHub readback, regulatory workflow, and legacy fitness workflow remain unchanged. The 33-, 141-, and 40-test locked suites passed after implementation.
+No Agent 4 specialist source, shared dependency/configuration/CLI/composition file, existing test, DataHub Skill, workflow store, capability runtime, or DataHub adapter/publisher was edited. The dependency refresh from Agent 1's earlier accepted head to `f59a1359611122ef8e8fe85a4177a5bb8cd57dc3` preserves the North-Star blob and Agent 1 public API; it changes only Agent 1-owned runtime consistency internals, tests, and report. The adapter imports Agent 1's truth vocabulary only; its acceptance backend routes through the existing immutable capability runtime. The existing deterministic governance engine, `ACCESS`/`COMPUTE`/`MODEL_CONTEXT`/`DESCRIBE`/`PUBLISH` decisions, independent plan/result approvals, source boundary, field minimization, tokenization, cohort suppression, append-only evidence, strict DataHub readback, regulatory workflow, and legacy fitness workflow remain unchanged. The 35-, 141-, and 40-test locked suites passed after the refresh.
 
 The new runtime Skill explicitly preserves the division of responsibility: the existing DataHub Skill/MCP remains the broader read-only organizational discovery surface; RegLineage MCP owns registered execution, capability enforcement, approval requests/status, repair orchestration requests, and publication verification.
 
