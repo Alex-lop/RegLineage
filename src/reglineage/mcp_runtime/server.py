@@ -119,6 +119,7 @@ class ToolSpec:
     handler: str
     input_schema: Mapping[str, object]
     read_only: bool = True
+    idempotent: bool = True
 
     def public(self) -> dict[str, object]:
         return {
@@ -129,7 +130,7 @@ class ToolSpec:
             "annotations": {
                 "readOnlyHint": self.read_only,
                 "destructiveHint": False,
-                "idempotentHint": True,
+                "idempotentHint": self.idempotent,
                 "openWorldHint": False,
             },
         }
@@ -152,7 +153,7 @@ TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec("reglineage.result_candidate_status", "Inspect sealed candidate metadata without releasing aggregate values.", "result_candidate_status", _one("result_id")),
     ToolSpec("reglineage.request_result_approval", "Request separate exact human result approval; cannot grant it.", "request_result_approval", _object_schema({"result_id": _string(), "result_hash": _hash(), "idempotency_key": _string()}, ("result_id", "result_hash", "idempotency_key")), False),
     ToolSpec("reglineage.result_approval_status", "Inspect a separate result-approval request.", "result_approval_status", _one("approval_request_id")),
-    ToolSpec("reglineage.release_approved_result", "Release an approved aggregate only after a fresh lease, policy epoch, fence, and egress check.", "release_approved_result", _object_schema({"result_id": _string(), "approval_request_id": _string()}, ("result_id", "approval_request_id"))),
+    ToolSpec("reglineage.release_approved_result", "Release an approved aggregate only after a fresh lease, policy epoch, fence, and egress check.", "release_approved_result", _object_schema({"result_id": _string(), "approval_request_id": _string()}, ("result_id", "approval_request_id")), False, False),
     ToolSpec("reglineage.list_change_events", "List truth-labeled governance events and exact capability impacts.", "list_change_events", _object_schema({"lease_id": _string()})),
     ToolSpec("reglineage.propose_safe_repair", "Build only a fixed reviewed repair proposal bound to an event and lease.", "propose_safe_repair", _object_schema({"event_id": _string(), "lease_id": _string()}, ("event_id", "lease_id")), False),
     ToolSpec("reglineage.request_repair_approval", "Request exact human approval for a fixed repair proposal; cannot grant it.", "request_repair_approval", _object_schema({"repair_proposal_id": _string(), "proposal_hash": _hash(), "idempotency_key": _string()}, ("repair_proposal_id", "proposal_hash", "idempotency_key")), False),
@@ -233,8 +234,23 @@ class MCPServer:
         return {"jsonrpc": "2.0", "id": request_id, "result": dict(result)}
 
     @staticmethod
-    def _error(request_id: object, code: int, message: str) -> dict[str, object]:
-        return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+    def _error(
+        request_id: object,
+        code: int,
+        message: str,
+        data: Mapping[str, object] | None = None,
+    ) -> dict[str, object]:
+        error: dict[str, object] = {"code": code, "message": message}
+        if data is not None:
+            error["data"] = dict(data)
+        return {"jsonrpc": "2.0", "id": request_id, "error": error}
+
+    @staticmethod
+    def _requested_protocol(params: object) -> str | None:
+        if not isinstance(params, dict) or not isinstance(params.get("_meta"), dict):
+            return None
+        version = params["_meta"].get("io.modelcontextprotocol/protocolVersion")
+        return version if isinstance(version, str) else None
 
     @staticmethod
     def _is_modern(params: object) -> bool:
@@ -256,6 +272,14 @@ class MCPServer:
                 self._legacy_initialized = True
             return None
         if method == "server/discover":
+            requested = self._requested_protocol(params)
+            if requested is not None and requested != MODERN_VERSION:
+                return self._error(
+                    request_id,
+                    -32022,
+                    "Unsupported protocol version",
+                    {"supported": [MODERN_VERSION], "requested": requested},
+                )
             if not self._is_modern(params):
                 return self._error(request_id, -32602, "Invalid modern MCP metadata")
             return self._success(
@@ -264,6 +288,7 @@ class MCPServer:
                     "supportedVersions": list(SUPPORTED_VERSIONS),
                     "capabilities": {"tools": {"listChanged": False}, "resources": {"subscribe": False, "listChanged": False}},
                     "instructions": INSTRUCTIONS,
+                    "resultType": "complete",
                     "ttlMs": 0,
                     "cacheScope": "public",
                     "_meta": self._result_meta(),
@@ -284,7 +309,17 @@ class MCPServer:
                     "instructions": INSTRUCTIONS,
                 },
             )
+        requested = self._requested_protocol(params)
+        if requested is not None and requested != MODERN_VERSION:
+            return self._error(
+                request_id,
+                -32022,
+                "Unsupported protocol version",
+                {"supported": [MODERN_VERSION], "requested": requested},
+            )
         modern = self._is_modern(params)
+        if requested == MODERN_VERSION and not modern:
+            return self._error(request_id, -32602, "Invalid modern MCP metadata")
         if not self._legacy_initialized and not modern:
             return self._error(request_id, -32002, "Server not initialized")
         if method == "ping":
@@ -294,10 +329,10 @@ class MCPServer:
         if method == "tools/list":
             result: dict[str, object] = {"tools": [tool.public() for tool in TOOLS], "_meta": self._result_meta()}
             if modern:
-                result.update(ttlMs=0, cacheScope="public")
+                result.update(resultType="complete", ttlMs=0, cacheScope="public")
             return self._success(request_id, result)
         if method == "tools/call":
-            return self._call_tool(request_id, params)
+            return self._call_tool(request_id, params, modern)
         if method == "resources/list":
             result = {
                 "resources": [
@@ -307,7 +342,7 @@ class MCPServer:
                 "_meta": self._result_meta(),
             }
             if modern:
-                result.update(ttlMs=0, cacheScope="private")
+                result.update(resultType="complete", ttlMs=0, cacheScope="private")
             return self._success(request_id, result)
         if method == "resources/read":
             return self._read_resource(request_id, params, modern)
@@ -322,7 +357,9 @@ class MCPServer:
         json.dumps(payload, allow_nan=False)
         return payload
 
-    def _call_tool(self, request_id: object, params: object) -> dict[str, object]:
+    def _call_tool(
+        self, request_id: object, params: object, modern: bool
+    ) -> dict[str, object]:
         if not isinstance(params, dict) or not isinstance(params.get("name"), str):
             return self._error(request_id, -32602, "Invalid tool call")
         unknown_params = set(params) - {"name", "arguments", "_meta"}
@@ -350,7 +387,10 @@ class MCPServer:
                 "evidence": [{"label": "OBSERVED", "statement": "The governed boundary denied this request."}],
                 "payload": {},
             }
-            return self._success(request_id, {"content": [{"type": "text", "text": json.dumps(payload, sort_keys=True)}], "structuredContent": payload, "isError": True, "_meta": self._result_meta()})
+            result = {"content": [{"type": "text", "text": json.dumps(payload, sort_keys=True)}], "structuredContent": payload, "isError": True, "_meta": self._result_meta()}
+            if modern:
+                result["resultType"] = "complete"
+            return self._success(request_id, result)
         except Exception:
             payload = {
                 "state": "BLOCKED",
@@ -365,8 +405,14 @@ class MCPServer:
                 "evidence": [{"label": "OBSERVED", "statement": "The MCP boundary failed closed without exposing internal details."}],
                 "payload": {},
             }
-            return self._success(request_id, {"content": [{"type": "text", "text": json.dumps(payload, sort_keys=True)}], "structuredContent": payload, "isError": True, "_meta": self._result_meta()})
-        return self._success(request_id, {"content": [{"type": "text", "text": json.dumps(payload, sort_keys=True)}], "structuredContent": payload, "isError": False, "_meta": self._result_meta()})
+            result = {"content": [{"type": "text", "text": json.dumps(payload, sort_keys=True)}], "structuredContent": payload, "isError": True, "_meta": self._result_meta()}
+            if modern:
+                result["resultType"] = "complete"
+            return self._success(request_id, result)
+        result = {"content": [{"type": "text", "text": json.dumps(payload, sort_keys=True)}], "structuredContent": payload, "isError": False, "_meta": self._result_meta()}
+        if modern:
+            result["resultType"] = "complete"
+        return self._success(request_id, result)
 
     def _read_resource(self, request_id: object, params: object, modern: bool) -> dict[str, object]:
         if not isinstance(params, dict) or not isinstance(params.get("uri"), str):
@@ -384,7 +430,7 @@ class MCPServer:
             "_meta": self._result_meta(),
         }
         if modern:
-            result.update(ttlMs=0, cacheScope="private")
+            result.update(resultType="complete", ttlMs=0, cacheScope="private")
         return self._success(request_id, result)
 
 

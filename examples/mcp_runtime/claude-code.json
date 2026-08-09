@@ -7,9 +7,8 @@
         "--locked",
         "python",
         "-m",
-        "reglineage.mcp_runtime",
-        "--factory",
-        "reglineage.composition:create_mcp_backend"
+        "reglineage",
+        "mcp"
       ]
     }
   }

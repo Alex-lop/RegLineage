@@ -49,8 +49,24 @@ class MCPProtocolTest(unittest.TestCase):
         modern_meta = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": {"name": "modern-test", "version": "1"}, "io.modelcontextprotocol/clientCapabilities": {}}}
         modern = request(modern_server, "server/discover", modern_meta)["result"]
         self.assertEqual(modern["supportedVersions"][0], "2026-07-28")
+        self.assertEqual(modern["resultType"], "complete")
         modern_tools = request(modern_server, "tools/list", modern_meta)["result"]
         self.assertEqual(modern_tools["ttlMs"], 0)
+        self.assertEqual(modern_tools["resultType"], "complete")
+        modern_call = request(
+            modern_server,
+            "tools/call",
+            {**modern_meta, "name": "reglineage.system_status", "arguments": {}},
+        )["result"]
+        self.assertEqual(modern_call["resultType"], "complete")
+        modern_resources = request(modern_server, "resources/list", modern_meta)["result"]
+        self.assertEqual(modern_resources["resultType"], "complete")
+        modern_resource = request(
+            modern_server,
+            "resources/read",
+            {**modern_meta, "uri": "reglineage://system/status"},
+        )["result"]
+        self.assertEqual(modern_resource["resultType"], "complete")
         listed = request(self.server, "tools/list")["result"]["tools"]
         names = {tool["name"] for tool in listed}
         self.assertEqual(len(names), 21)
@@ -63,6 +79,45 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(len(resources), 3)
         status = request(self.server, "resources/read", {"uri": "reglineage://system/status"})["result"]
         self.assertEqual(status["contents"][0]["mimeType"], "application/json")
+        self.assertNotIn("resultType", status)
+
+    def test_unsupported_per_request_protocol_version_has_specific_error(self) -> None:
+        unsupported = {
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-08-01",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            }
+        }
+        calls = (
+            ("server/discover", unsupported),
+            ("tools/list", unsupported),
+            (
+                "tools/call",
+                {**unsupported, "name": "reglineage.system_status", "arguments": {}},
+            ),
+            ("resources/list", unsupported),
+            (
+                "resources/read",
+                {**unsupported, "uri": "reglineage://system/status"},
+            ),
+        )
+        for method, params in calls:
+            response = request(MCPServer(self.backend), method, params)
+            self.assertEqual(response["error"]["code"], -32022)
+            self.assertEqual(
+                response["error"]["data"],
+                {"supported": ["2026-07-28"], "requested": "2026-08-01"},
+            )
+
+    def test_release_tool_is_not_advertised_read_only_or_idempotent(self) -> None:
+        listed = request(self.server, "tools/list")["result"]["tools"]
+        release = next(
+            tool
+            for tool in listed
+            if tool["name"] == "reglineage.release_approved_result"
+        )
+        self.assertFalse(release["annotations"]["readOnlyHint"])
+        self.assertFalse(release["annotations"]["idempotentHint"])
 
     def test_malformed_arbitrary_sql_and_self_approval_calls_fail_before_backend(self) -> None:
         malformed = call(self.server, "reglineage.system_status", {"sql": "SELECT * FROM trips"})
