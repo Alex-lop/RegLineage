@@ -84,19 +84,19 @@ Truth labels are exact: cached source records are **HISTORICAL** and accelerated
 | Command or test | Observed result | Evidence artifact |
 |---|---|---|
 | `PYTHONDONTWRITEBYTECODE=1 uv run --locked python -m unittest discover -s tests/replay -v` | PASS — 25 tests | `tests/replay/**` |
-| `uv run --locked python -m unittest discover -s tests/capability -v` | PASS — 33 tests | `tests/capability/**` |
+| `uv run --locked python -m unittest discover -s tests/capability -v` | PASS — 35 tests | `tests/capability/**` |
 | `uv run --locked python -m unittest tests.unit.test_capabilities tests.unit.test_capability_enforcement tests.unit.test_capability_attestation tests.unit.test_canonical tests.unit.test_source_gateway tests.unit.test_analytics_phase2a tests.unit.test_analytics_phase2b tests.unit.test_analytics_phase2c tests.unit.test_workflow_phase1b tests.unit.test_agent_phase3a` | PASS — 141 tests | Locked source-gateway, analytics, approval, suppression, workflow, and agent regressions |
 | Full verified cache copied to a `TemporaryDirectory`; `provision_cache(..., offline=True)` with `urllib.request.urlopen` patched to fail; `TaxiReplay(...).start(batch_size=500_000)` | PASS — network false; 2,964,606 trip rows; 265 zones; stage hash `a53da4e2c4d153872d697cb8d65aa10b0b3e6fa739f98076f0f4a087afff7377`; COMPLETE; 6 batches; final watermark `48606eac90c5fb5725869636ff17089fff70246e83a908aad65b9d45874076ea` | `provision_cache`; `TaxiReplay`; external checksum-verified raw cache |
 | `uv run --locked python /Users/alexlopez/.codex/skills/.system/skill-creator/scripts/quick_validate.py skills/reglineage-nyc-taxi` | PASS — `Skill is valid!` | `skills/reglineage-nyc-taxi/**` |
 | `uv run --locked ruff check src/reglineage/replay tests/replay examples/nyc_taxi`; format check on changed Python files | PASS | Agent 2-owned Python roots |
 | `git diff --check` and ownership audit | PASS | Dependency-to-HEAD paths reported at handoff |
-| `git diff --exit-code 69737275382cdf0352958d208c94636dcb53a634 -- docs/NORTH_STAR.md`; `git rev-parse HEAD:docs/NORTH_STAR.md` | PASS; protected blob `672d24306b1ab8e6d3bdee7c972f591ca7776094` | Protected contract |
+| `git diff --exit-code f59a1359611122ef8e8fe85a4177a5bb8cd57dc3 -- docs/NORTH_STAR.md`; `git rev-parse HEAD:docs/NORTH_STAR.md` | PASS; protected blob `672d24306b1ab8e6d3bdee7c972f591ca7776094` | Protected contract |
 
 Committed fixture evidence is a provenance-preserving projection of 35 exact official source rows and seven exact lookup rows. Fixture SHA-256 values are `519b4dc6f95fb79e6566a8283ad2e16bccf7556397027d7991126d7d8e7427b5` and `7cd699d80990bdc120bb714bf7a8fa65e54e69317029bfb13c022ed47dd2e8e7`; see `tests/fixtures/nyc_taxi/fixture_manifest.json` and `README.md`.
 
 ## PRESERVED FOUNDATIONS
 
-The legacy fitness workflow and existing analytics, source-gateway, approval, tokenization, cohort suppression, evidence, DataHub publication/readback, and capability-runtime modules were not edited. The new executor consumes the existing immutable `CapabilityLease`, `BoundaryGrant`, `ResultCandidate`, `LeaseStatus`, and deterministic runtime checks. All 33 capability tests and the locked 141-test regression gate remain green.
+The legacy fitness workflow and existing analytics, source-gateway, approval, tokenization, cohort suppression, evidence, DataHub publication/readback, and capability-runtime modules were not edited. The new executor consumes the existing immutable `CapabilityLease`, `BoundaryGrant`, `ResultCandidate`, `LeaseStatus`, and deterministic runtime checks. All 35 capability tests and the locked 141-test regression gate remain green.
 
 ## LIMITATIONS AND UNRESOLVED RISKS
 
