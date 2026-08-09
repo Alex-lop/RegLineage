@@ -173,10 +173,35 @@ class IntegrationStore:
         *,
         client_id: str,
         now: datetime,
+        idempotency_key: str | None = None,
     ) -> ApprovalRequest:
+        request_id = f"{approval_kind}-request:{subject_id}"
+        if idempotency_key is not None:
+            request_id = f"{request_id}:{idempotency_key}"
+        try:
+            prior = self.load("approval_request", request_id)
+        except KeyError:
+            pass
+        else:
+            if (
+                prior["approval_kind"] != approval_kind
+                or prior["subject_id"] != subject_id
+                or prior["subject_hash"] != subject_hash
+                or prior["client_id"] != client_id
+            ):
+                raise ValueError("Approval request idempotency key reused with changed content")
+            return ApprovalRequest(
+                request_id=str(prior["request_id"]),
+                approval_kind=str(prior["approval_kind"]),
+                subject_id=str(prior["subject_id"]),
+                subject_hash=str(prior["subject_hash"]),
+                client_id=str(prior["client_id"]),
+                requested_at=datetime.fromisoformat(str(prior["requested_at"])),
+                request_hash=str(prior["request_hash"]),
+            )
         value = hashed(
             ApprovalRequest,
-            request_id=f"{approval_kind}-request:{subject_id}",
+            request_id=request_id,
             approval_kind=approval_kind,
             subject_id=subject_id,
             subject_hash=subject_hash,
@@ -195,9 +220,23 @@ class IntegrationStore:
         now: datetime,
     ) -> HumanApproval:
         request = self.load("approval_request", request_id)
+        approval_id = f"{request['approval_kind']}-approval:{request['subject_id']}"
+        try:
+            prior = self.load("human_approval", approval_id)
+        except KeyError:
+            pass
+        else:
+            if (
+                prior["reviewer_attribution"] != reviewer
+                or prior["rationale"] != rationale
+                or prior["subject_hash"] != request["subject_hash"]
+                or prior["client_id"] != request["client_id"]
+            ):
+                raise ValueError("Approval identity reused with changed content")
+            return self.approval(str(request["subject_id"]), str(request["approval_kind"]))
         value = hashed(
             HumanApproval,
-            approval_id=f"{request['approval_kind']}-approval:{request['subject_id']}",
+            approval_id=approval_id,
             approval_kind=str(request["approval_kind"]),
             subject_id=str(request["subject_id"]),
             subject_hash=str(request["subject_hash"]),

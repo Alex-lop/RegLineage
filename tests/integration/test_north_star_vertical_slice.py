@@ -1,24 +1,73 @@
 from __future__ import annotations
 
 import os
+import json
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import anyio
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from reglineage.agent.egress import EgressBoundary, EgressViolation, screen
-from reglineage.integration import IntegrationStore
+from reglineage.composition import TaxiSlice
+from reglineage.canonical import canonical_json, canonical_sha256
+from reglineage.integration import HumanApproval, IntegrationStore, hashed as integration_hashed
+from reglineage.monitoring import AspectSnapshot, PULOCATION_TARGET
 from reglineage.rehearsal import run_rehearsal
+from reglineage.replay import BOROUGH_TOOL_ID, ZONE_TOOL_ID, ZONE_VERSION
+from reglineage.runtime import BoundaryDenied, LeaseState
 from reglineage.taxi_datahub import StrictTaxiDataHub
 from tests.replay.support import FIXTURES, fixture_cache
 
 
 class NorthStarVerticalSliceTest(unittest.TestCase):
+    @staticmethod
+    def _zone_execution(root: Path) -> tuple[TaxiSlice, object, object, object]:
+        _, info = fixture_cache(root)
+        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        service = TaxiSlice(root / "run", stage_path=str(info["stage_path"]), clock_started_at=now)
+        service.replay.start(batch_size=500_000)
+        service.poller.poll()
+        plan = service.create_plan(
+            ZONE_TOOL_ID,
+            ZONE_VERSION,
+            client_id="race-client",
+            client_kind="integration-test",
+            now=now,
+            parameters={
+                "start_at": "2024-01-01T00:00:00",
+                "end_at": "2024-01-01T00:05:00",
+            },
+        )
+        request = service.request_plan_approval(plan, now=now + timedelta(milliseconds=1))
+        approval = service.approve_request(
+            request.request_id,
+            reviewer="race-plan-reviewer",
+            rationale="Approve exact fixture race plan.",
+            now=now + timedelta(milliseconds=2),
+        )
+        lease = service.issue_plan_lease(
+            plan,
+            approval,
+            lease_id="lease:zone:race",
+            now=now + timedelta(milliseconds=3),
+        )
+        return service, plan, approval, lease
+
+    @staticmethod
+    def _inject(service: TaxiSlice, now: datetime) -> None:
+        mutation = service.mutator.inject_borough_only(
+            "taxi-pulocation-borough-only",
+            actor="external-datahub-admin",
+            now=now,
+        )
+        service.mutator.await_observation(mutation.mutation_id, service.poller, service.runtime)
+
     def test_complete_22_step_fixture_rehearsal_and_fresh_process(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -61,6 +110,421 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             )
             self.assertEqual(snapshot.allowed_processing_modes, ("ALLOW_RAW",))
 
+    def test_event_at_each_result_egress_race_point_fails_closed(self) -> None:
+        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        for race in ("during_execution", "before_result_approval", "before_release"):
+            with self.subTest(race=race), TemporaryDirectory() as temporary:
+                service, plan, plan_approval, lease = self._zone_execution(Path(temporary))
+                try:
+                    if race == "during_execution":
+                        execute = service.executor.execute
+
+                        def execute_then_change(**kwargs):
+                            pending = execute(**kwargs)
+                            self._inject(service, now + timedelta(seconds=1))
+                            return pending
+
+                        with patch.object(service.executor, "execute", side_effect=execute_then_change):
+                            with self.assertRaises(BoundaryDenied):
+                                service.execute_and_seal(
+                                    plan,
+                                    plan_approval,
+                                    lease,
+                                    execution_id="execution:race",
+                                    result_id="result:race",
+                                    now=now + timedelta(seconds=2),
+                                )
+                        continue
+                    result = service.execute_and_seal(
+                        plan,
+                        plan_approval,
+                        lease,
+                        execution_id="execution:race",
+                        result_id="result:race",
+                        now=now + timedelta(seconds=2),
+                    )
+                    if race == "before_result_approval":
+                        self._inject(service, now + timedelta(seconds=3))
+                    request = service.request_result_approval(
+                        result,
+                        client_id=plan.client_id,
+                        now=now + timedelta(seconds=4),
+                    )
+                    result_approval = service.approve_request(
+                        request.request_id,
+                        reviewer="race-result-reviewer",
+                        rationale="Approve exact fixture race result.",
+                        now=now + timedelta(seconds=5),
+                    )
+                    if race == "before_release":
+                        self._inject(service, now + timedelta(seconds=6))
+                    with self.assertRaises(BoundaryDenied):
+                        service.release_result(
+                            result,
+                            result_approval,
+                            plan_approval,
+                            lease,
+                            now=now + timedelta(seconds=7),
+                        )
+                finally:
+                    try:
+                        service.mutator.emergency_restore(
+                            "taxi-pulocation-borough-only",
+                            actor="race-finally",
+                            now=now + timedelta(seconds=8),
+                        )
+                    except KeyError:
+                        pass
+                    service.close()
+
+    def test_database_success_datahub_failure_never_activates_borough(self) -> None:
+        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temporary:
+            service, _, _, lease = self._zone_execution(Path(temporary))
+            try:
+                with patch.object(service.patches, "publish", side_effect=RuntimeError("DataHub unavailable")):
+                    with self.assertRaisesRegex(RuntimeError, "DataHub unavailable"):
+                        service.repair(lease, actor="repair-reviewer", now=now + timedelta(seconds=10))
+                discovered = {
+                    (item.manifest.tool_id, item.lifecycle.value)
+                    for item in service.registry.discover()
+                }
+                self.assertNotIn((BOROUGH_TOOL_ID, "ACTIVE"), discovered)
+                self.assertEqual(service.runtime.lease_status(lease.lease_id).state, LeaseState.SUSPENDED)
+            finally:
+                service.mutator.emergency_restore(
+                    "taxi-pulocation-borough-only",
+                    actor="failure-finally",
+                    now=now + timedelta(minutes=1),
+                )
+                service.close()
+
+    def test_unpolled_native_governance_change_blocks_zone_boundary(self) -> None:
+        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temporary:
+            service, plan, approval, lease = self._zone_execution(Path(temporary))
+            try:
+                service.mutator.inject_borough_only(
+                    "taxi-pulocation-borough-only",
+                    actor="external-datahub-admin",
+                    now=now + timedelta(seconds=1),
+                )
+                with self.assertRaisesRegex(BoundaryDenied, "Fresh DataHub"):
+                    service.execute_and_seal(
+                        plan,
+                        approval,
+                        lease,
+                        execution_id="execution:unpolled",
+                        result_id="result:unpolled",
+                        now=now + timedelta(seconds=2),
+                    )
+            finally:
+                service.mutator.emergency_restore(
+                    "taxi-pulocation-borough-only",
+                    actor="unpolled-finally",
+                    now=now + timedelta(seconds=3),
+                )
+                service.close()
+
+    def test_repair_hides_zone_and_later_event_targets_borough_dependency(self) -> None:
+        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temporary:
+            service, _, _, zone_lease = self._zone_execution(Path(temporary))
+            mutation = None
+            try:
+                _, _, _, borough_lease = service.repair(
+                    zone_lease,
+                    actor="repair-reviewer",
+                    now=now + timedelta(seconds=10),
+                )
+                discovered = {item.manifest.tool_id for item in service.registry.discover()}
+                self.assertNotIn(ZONE_TOOL_ID, discovered)
+                self.assertIn(BOROUGH_TOOL_ID, discovered)
+                with self.assertRaisesRegex(PermissionError, "does not authorize"):
+                    service.create_plan(
+                        ZONE_TOOL_ID,
+                        ZONE_VERSION,
+                        client_id="new-zone-client",
+                        client_kind="integration-test",
+                        now=now + timedelta(seconds=40),
+                    )
+                mutation = service.monitoring.mutation("taxi-pulocation-borough-only")
+                current = service.datahub.read_governance_snapshot(PULOCATION_TARGET)
+                denied = []
+                for aspect in current.aspects:
+                    if aspect.name != "policyProperties":
+                        denied.append(aspect)
+                        continue
+                    payload = json.loads(aspect.payload_json)
+                    payload["allowed_processing_modes"] = ["DENY"]
+                    denied.append(
+                        AspectSnapshot(
+                            name=aspect.name,
+                            payload_json=canonical_json(payload),
+                            fingerprint=canonical_sha256(payload),
+                        )
+                    )
+                service.datahub.replace_governance_aspects(
+                    PULOCATION_TARGET,
+                    tuple(denied),
+                    expected_snapshot_hash=current.snapshot_hash,
+                    allowed_processing_modes=("DENY",),
+                )
+                service.poller.poll_and_assess(service.runtime)
+                self.assertNotEqual(
+                    service.runtime.lease_status(borough_lease.lease_id).state,
+                    LeaseState.ACTIVE,
+                )
+            finally:
+                if mutation is not None:
+                    current = service.datahub.read_governance_snapshot(PULOCATION_TARGET)
+                    service.datahub.replace_governance_aspects(
+                        PULOCATION_TARGET,
+                        mutation.previous_snapshot.aspects,
+                        expected_snapshot_hash=current.snapshot_hash,
+                        allowed_processing_modes=mutation.previous_snapshot.allowed_processing_modes,
+                    )
+                service.close()
+
+    def test_hash_valid_but_unpersisted_plan_approval_is_rejected(self) -> None:
+        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _, info = fixture_cache(root)
+            service = TaxiSlice(root / "run", stage_path=str(info["stage_path"]), clock_started_at=now)
+            try:
+                service.replay.start(batch_size=500_000)
+                service.poller.poll()
+                plan = service.create_plan(
+                    ZONE_TOOL_ID,
+                    ZONE_VERSION,
+                    client_id="forged-client",
+                    client_kind="integration-test",
+                    now=now,
+                    parameters={
+                        "start_at": "2024-01-01T00:00:00",
+                        "end_at": "2024-01-01T00:05:00",
+                    },
+                )
+                forged = integration_hashed(
+                    HumanApproval,
+                    approval_id=f"plan-approval:{plan.plan_id}:forged",
+                    approval_kind="plan",
+                    subject_id=plan.plan_id,
+                    subject_hash=plan.plan_hash,
+                    reviewer_attribution="forged-reviewer",
+                    client_id=plan.client_id,
+                    rationale="Hash valid but absent from the durable approval store.",
+                    approved_at=now + timedelta(seconds=1),
+                    channel="HUMAN_CLI",
+                )
+                with self.assertRaises(Exception):
+                    service.issue_plan_lease(
+                        plan,
+                        forged,
+                        lease_id="lease:forged",
+                        now=now + timedelta(seconds=2),
+                    )
+                self.assertEqual(service.records.list("human_approval"), ())
+            finally:
+                service.close()
+
+    def test_hash_valid_but_unpersisted_result_approval_is_rejected(self) -> None:
+        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temporary:
+            service, plan, plan_approval, lease = self._zone_execution(Path(temporary))
+            try:
+                result = service.execute_and_seal(
+                    plan,
+                    plan_approval,
+                    lease,
+                    execution_id="execution:forged-result",
+                    result_id="result:forged-result",
+                    now=now + timedelta(seconds=1),
+                )
+                forged = integration_hashed(
+                    HumanApproval,
+                    approval_id=f"result-approval:{result.result_id}:forged",
+                    approval_kind="result",
+                    subject_id=result.result_id,
+                    subject_hash=result.result_hash,
+                    reviewer_attribution="forged-result-reviewer",
+                    client_id=plan.client_id,
+                    rationale="Hash valid but absent from the durable approval store.",
+                    approved_at=now + timedelta(seconds=2),
+                    channel="HUMAN_CLI",
+                )
+                with self.assertRaises(Exception):
+                    service.release_result(
+                        result,
+                        forged,
+                        plan_approval,
+                        lease,
+                        now=now + timedelta(seconds=3),
+                    )
+                self.assertEqual(len(service.records.list("human_approval")), 1)
+            finally:
+                service.close()
+
+    def test_restart_converges_after_activation_before_supersede_crash(self) -> None:
+        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            service, _, _, zone_lease = self._zone_execution(root)
+            stage = str(service.replay.stage_path)
+            try:
+                with patch.object(
+                    service.runtime,
+                    "supersede_lease",
+                    side_effect=RuntimeError("crash before supersede"),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "crash before supersede"):
+                        service.repair(
+                            zone_lease,
+                            actor="repair-reviewer",
+                            now=now + timedelta(seconds=10),
+                        )
+                self.assertIn(
+                    BOROUGH_TOOL_ID,
+                    {
+                        item.manifest.tool_id
+                        for item in service.registry._registry.discover()
+                    },
+                )
+                self.assertEqual(
+                    service.runtime.lease_status(zone_lease.lease_id).state,
+                    LeaseState.SUSPENDED,
+                )
+            finally:
+                service.close()
+            resumed = TaxiSlice(root / "run", stage_path=stage, clock_started_at=now)
+            try:
+                resumed.repair(
+                    zone_lease,
+                    actor="different-retry-actor",
+                    now=now + timedelta(minutes=2),
+                )
+                self.assertEqual(
+                    resumed.runtime.lease_status(zone_lease.lease_id).state,
+                    LeaseState.SUPERSEDED,
+                )
+            finally:
+                resumed.mutator.emergency_restore(
+                    "taxi-pulocation-borough-only",
+                    actor="resume-finally",
+                    now=now + timedelta(minutes=3),
+                )
+                resumed.close()
+
+    @unittest.skipUnless(
+        os.getenv("RUN_TAXI_DATAHUB_INTEGRATION") == "1",
+        "Set RUN_TAXI_DATAHUB_INTEGRATION=1 for local live SDK/GMS verification",
+    )
+    def test_live_datahub_manifest_is_freshly_verified_before_activation(self) -> None:
+        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _, info = fixture_cache(root)
+            service = TaxiSlice(
+                root / "run",
+                stage_path=str(info["stage_path"]),
+                clock_started_at=now,
+                datahub_server=os.getenv("DATAHUB_GMS_URL", "http://127.0.0.1:8080"),
+                datahub_token=os.getenv("DATAHUB_GMS_TOKEN"),
+            )
+            try:
+                service.replay.start(batch_size=500_000)
+                service.poller.poll()
+                plan = service.create_plan(
+                    ZONE_TOOL_ID,
+                    ZONE_VERSION,
+                    client_id="live-datahub-client",
+                    client_kind="integration-test",
+                    now=now,
+                    parameters={
+                        "start_at": "2024-01-01T00:00:00",
+                        "end_at": "2024-01-01T00:05:00",
+                    },
+                )
+                request = service.request_plan_approval(plan, now=now + timedelta(seconds=1))
+                approval = service.approve_request(
+                    request.request_id,
+                    reviewer="live-plan-reviewer",
+                    rationale="Approve exact local live DataHub test plan.",
+                    now=now + timedelta(seconds=2),
+                )
+                lease = service.issue_plan_lease(
+                    plan,
+                    approval,
+                    lease_id="lease:zone:live-datahub",
+                    now=now + timedelta(seconds=3),
+                )
+                _, _, publication, replacement = service.repair(
+                    lease,
+                    actor="live-repair-reviewer",
+                    now=now + timedelta(seconds=10),
+                )
+                self.assertTrue(service.datahub.verify_publication_evidence(publication))
+                self.assertEqual(
+                    service.runtime.lease_status(replacement.lease_id).state,
+                    LeaseState.ACTIVE,
+                )
+            finally:
+                try:
+                    service.mutator.emergency_restore(
+                        "taxi-pulocation-borough-only",
+                        actor="live-test-finally",
+                        now=now + timedelta(minutes=5),
+                    )
+                except KeyError:
+                    pass
+                service.close()
+
+    @unittest.skipUnless(
+        os.getenv("RUN_TAXI_DATAHUB_INTEGRATION") == "1",
+        "Set RUN_TAXI_DATAHUB_INTEGRATION=1 for native aspect drift verification",
+    )
+    def test_live_native_aspect_drift_is_visible_and_cas_conflicts(self) -> None:
+        from datahub.sdk import DataHubClient
+
+        with TemporaryDirectory() as temporary:
+            adapter = StrictTaxiDataHub(
+                Path(temporary) / "datahub.sqlite",
+                server=os.getenv("DATAHUB_GMS_URL", "http://127.0.0.1:8080"),
+                token=os.getenv("DATAHUB_GMS_TOKEN"),
+            )
+            adapter.seed_taxi_context()
+            before = adapter.read_governance_snapshot(PULOCATION_TARGET)
+            client = DataHubClient(
+                server=os.getenv("DATAHUB_GMS_URL", "http://127.0.0.1:8080"),
+                token=os.getenv("DATAHUB_GMS_TOKEN"),
+            )
+            entity = client.entities.get(PULOCATION_TARGET.dataset_urn)
+            try:
+                entity.set_owners(
+                    [
+                        "urn:li:corpuser:reglineage_probe_data_owner",
+                        "urn:li:corpuser:reglineage_probe_external_drift",
+                    ]
+                )
+                client.entities.update(entity)
+                changed = adapter.read_governance_snapshot(PULOCATION_TARGET)
+                self.assertNotEqual(
+                    dict(before.aspect_fingerprints)["ownership"],
+                    dict(changed.aspect_fingerprints)["ownership"],
+                )
+                with self.assertRaisesRegex(Exception, "compare-and-set"):
+                    adapter.replace_governance_aspects(
+                        PULOCATION_TARGET,
+                        before.aspects,
+                        expected_snapshot_hash=before.snapshot_hash,
+                        allowed_processing_modes=before.allowed_processing_modes,
+                    )
+            finally:
+                entity = client.entities.get(PULOCATION_TARGET.dataset_urn)
+                entity.set_owners(["urn:li:corpuser:reglineage_probe_data_owner"])
+                client.entities.update(entity)
+
     def test_self_approval_and_direct_identifier_egress_fail_closed(self) -> None:
         with TemporaryDirectory() as temporary:
             store = IntegrationStore(Path(temporary) / "integration.sqlite")
@@ -83,6 +547,106 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
         for value in ("123-45-6789", "(415) 555-1212"):
             with self.assertRaises(EgressViolation):
                 screen({"value": value}, boundary)
+
+    def test_datahub_readback_rejects_actual_graph_and_body_corruption(self) -> None:
+        class Aspect:
+            def __init__(self, value):
+                self.value = value
+
+            def to_obj(self):
+                return self.value
+
+        class Entity:
+            def __init__(self, **aspects):
+                self._aspects = {name: Aspect(value) for name, value in aspects.items()}
+
+        expected = {
+            "entity_type": "DATASET",
+            "owners": ["urn:li:corpuser:owner"],
+            "domain": "urn:li:domain:taxi",
+            "classifications": ["urn:li:tag:historical"],
+            "quality_assertions": [["schema_complete", "PASS"]],
+            "structured_properties": [["truth_label", "HISTORICAL"]],
+            "schema_fields": [["PULocationID", "INTEGER"]],
+        }
+        structured = {
+            "properties": [
+                {
+                    "propertyUrn": StrictTaxiDataHub._property_urn("schema_complete"),
+                    "values": [{"string": "PASS"}],
+                },
+                {
+                    "propertyUrn": StrictTaxiDataHub._property_urn("truth_label"),
+                    "values": [{"string": "HISTORICAL"}],
+                },
+            ]
+        }
+        wrong_schema = Entity(
+            ownership={"owners": [{"owner": "urn:li:corpuser:owner"}]},
+            domains={"domains": ["urn:li:domain:taxi"]},
+            globalTags={"tags": [{"tag": "urn:li:tag:historical"}]},
+            structuredProperties=structured,
+            schemaMetadata={"fields": []},
+            datasetProperties={"customProperties": {"reglineage_entity_hash": "a" * 64}},
+        )
+        with self.assertRaisesRegex(RuntimeError, "schema"):
+            StrictTaxiDataHub._verify_entity_shape(wrong_schema, expected)
+
+        wrong_job = Entity(
+            dataJobInputOutput={
+                "inputDatasets": ["urn:li:dataset:(urn:li:dataPlatform:duckdb,wrong,PROD)"],
+                "outputDatasets": ["urn:li:dataset:(urn:li:dataPlatform:duckdb,out,PROD)"],
+            }
+        )
+        with self.assertRaisesRegex(RuntimeError, "inlets/outlets"):
+            StrictTaxiDataHub._verify_membership(
+                wrong_job,
+                {"input_urns": ["expected-in"], "output_urns": ["expected-out"]},
+            )
+
+        wrong_lineage = Entity(
+            upstreamLineage={
+                "fineGrainedLineages": [
+                    {
+                        "upstreams": ["upstream"],
+                        "downstreams": ["downstream"],
+                        "transformOperation": "wrong",
+                    }
+                ]
+            }
+        )
+        with self.assertRaisesRegex(RuntimeError, "lineage mapping"):
+            StrictTaxiDataHub._verify_field_lineage(
+                wrong_lineage,
+                {
+                    "upstream_field_urn": "upstream",
+                    "downstream_field_urn": "downstream",
+                    "transformation": "sum",
+                },
+            )
+
+        wrong_document = Entity(
+            documentInfo={
+                "title": "Expected",
+                "status": {"state": "PUBLISHED"},
+                "contents": {"text": "corrupt"},
+                "relatedAssets": [{"asset": "asset"}],
+                "customProperties": {
+                    "reglineage_show_in_global_context": "true",
+                    "binding": "expected",
+                },
+            }
+        )
+        with self.assertRaisesRegex(RuntimeError, "body"):
+            StrictTaxiDataHub._verify_document(
+                wrong_document,
+                {
+                    "title": "Expected",
+                    "body_json": "exact",
+                    "related_urns": ["asset"],
+                    "custom_properties": [["binding", "expected"]],
+                },
+            )
 
     def test_official_sdk_stdio_initializes_and_lists_exact_tools(self) -> None:
         async def exercise(root: Path, stage: str) -> None:

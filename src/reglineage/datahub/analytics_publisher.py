@@ -520,9 +520,7 @@ class SDKAnalyticsPublisher:
                 "title": str(info.get("title") or ""),
                 "text": text,
                 "status": status,
-                "show_in_global_context": settings.get(
-                    "showInGlobalContext", info.get("showInGlobalContext", True)
-                ),
+                "show_in_global_context": settings.get("showInGlobalContext", True),
                 "related_asset_urns": tuple(sorted(related)),
                 "custom_properties": custom,
             } if document is not None else None,
@@ -574,6 +572,7 @@ def _custom_properties(
         "reglineage_expires_at": payload.expires_at.isoformat(),
         "reglineage_artifact_hash": sha256_text(payload.safe_markdown),
         "reglineage_output_class": "AGGREGATE_ONLY",
+        "reglineage_show_in_global_context": "true",
         "reglineage_field_lineage_count": str(len(payload.field_lineage)),
         "synthetic_demo": "true",
     }
@@ -603,6 +602,8 @@ def _verify_read_back(
         raise RuntimeError("Context Document payload hash mismatch")
     if custom.get("request_hash") != request.request_hash:
         raise RuntimeError("Context Document request hash mismatch")
+    if custom.get("reglineage_show_in_global_context") != "true":
+        raise RuntimeError("Context Document global-context evidence mismatch")
     expected_context = ",".join(payload.context_snapshot_hashes)
     if custom.get("context_snapshot_hashes") != expected_context:
         raise RuntimeError("Context Document context snapshot hash mismatch")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from reglineage.canonical import canonical_json, canonical_sha256
@@ -196,8 +197,234 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
                 "reglineage_snapshot_hash": value.snapshot_hash,
                 "reglineage_source_version": str(value.source_version),
                 "reglineage_publication_status": "PUBLISHED",
+                "reglineage_show_in_global_context": "true",
             },
             related_assets=(value.target.dataset_urn,),
+        )
+
+    def _write_live_native_snapshot(
+        self,
+        value: GovernanceSnapshot,
+        *,
+        expected_snapshot_hash: str | None = None,
+    ) -> None:
+        client = self._client()
+        if client is None:
+            return
+        from datahub.metadata import schema_classes as models
+        from datahub.sdk.dataset import Dataset
+
+        if expected_snapshot_hash is not None:
+            observed = self.read_governance_snapshot(value.target)
+            if observed.snapshot_hash != expected_snapshot_hash:
+                raise MonitoringConflict("Live DataHub governance changed before compare-and-set")
+        entity = client.entities.get(value.target.dataset_urn)
+        aspect_payloads = {
+            item.name: json.loads(item.payload_json) for item in value.aspects
+        }
+        schema_payload = aspect_payloads["schemaMetadata"]
+        field = schema_payload.get("field") or {
+            "fieldPath": value.target.field_path,
+            "nativeDataType": "INTEGER",
+        }
+        created = entity is None
+        if created:
+            platform, name, env = self._dataset_identity(value.target.dataset_urn)
+            entity = Dataset(
+                platform=platform,
+                name=name,
+                env=env,
+                schema=[
+                    (
+                        str(field["fieldPath"]),
+                        str(field.get("nativeDataType") or "INTEGER"),
+                        "RegLineage governed taxi field",
+                    )
+                ],
+                owners=["urn:li:corpuser:reglineage_probe_data_owner"],
+                domain="urn:li:domain:reglineage_probe_nyc_taxi",
+                tags=["urn:li:tag:reglineage_probe_historical_public_data"],
+            )
+        current_properties = self._aspect_object(entity, "datasetProperties")
+        properties = dict(current_properties.get("customProperties") or {})
+        properties.update(
+            reglineage_allowed_processing_modes=canonical_json(
+                value.allowed_processing_modes
+            ),
+            reglineage_governance_source_version=str(value.source_version),
+            reglineage_governance_truth_label=value.truth_label.value,
+        )
+        current_properties["customProperties"] = properties
+        current_properties.setdefault("name", "NYC Taxi accelerated replay")
+        entity._set_aspect(models.DatasetPropertiesClass.from_obj(current_properties))
+        if created:
+            lineage = dict(aspect_payloads["lineage"].get("native") or {})
+            if lineage:
+                entity._set_aspect(models.UpstreamLineageClass.from_obj(lineage))
+        client.entities.update(entity)
+        graph = getattr(client, "_graph", None)
+        profile_missing = graph is None or graph.get_latest_timeseries_value(
+            value.target.dataset_urn, models.DatasetProfileClass, {}
+        ) is None
+        if profile_missing:
+            profile = dict(aspect_payloads["datasetProfile"].get("native") or {})
+            profile.pop("timestampMillis", None)
+            profile.pop("messageId", None)
+            profile["timestampMillis"] = int(time.time() * 1000)
+            from datahub.emitter.mcp import MetadataChangeProposalWrapper
+            from datahub.emitter.rest_emitter import DatahubRestEmitter
+
+            DatahubRestEmitter(gms_server=self.server, token=self.token).emit(
+                MetadataChangeProposalWrapper(
+                    entityUrn=value.target.dataset_urn,
+                    aspect=models.DatasetProfileClass.from_obj(profile),
+                )
+            )
+        self._write_live_snapshot(value)
+
+    @staticmethod
+    def _native_aspect(entity: object, name: str) -> dict[str, object]:
+        value = StrictTaxiDataHub._aspect_object(entity, name)
+        if not value:
+            raise RuntimeError(f"Live DataHub native aspect is missing: {name}")
+        return value
+
+    def _read_live_governance_snapshot(
+        self, target: GovernanceTarget
+    ) -> GovernanceSnapshot:
+        client = self._client()
+        if client is None:
+            raise RuntimeError("Live DataHub is not configured")
+        entity = client.entities.get(target.dataset_urn)
+        if entity is None:
+            raise KeyError(f"Live DataHub dataset is missing: {target.dataset_urn}")
+        schema = self._native_aspect(entity, "schemaMetadata")
+        ownership = self._native_aspect(entity, "ownership")
+        graph = getattr(client, "_graph", None)
+        if graph is None:
+            raise RuntimeError("Live DataHub graph client is unavailable")
+        from datahub.metadata.schema_classes import DatasetProfileClass
+
+        profile_value = graph.get_latest_timeseries_value(
+            target.dataset_urn,
+            DatasetProfileClass,
+            {},
+        )
+        if profile_value is None:
+            raise RuntimeError("Live DataHub native aspect is missing: datasetProfile")
+        profile = profile_value.to_obj()
+        profile.pop("timestampMillis", None)
+        profile.pop("messageId", None)
+        tags = self._native_aspect(entity, "globalTags")
+        domains = self._native_aspect(entity, "domains")
+        properties = self._native_aspect(entity, "datasetProperties")
+        upstream = self._native_aspect(entity, "upstreamLineage")
+        custom = properties.get("customProperties") or {}
+        if not isinstance(custom, dict):
+            raise RuntimeError("Live DataHub policy custom properties are malformed")
+        try:
+            modes = tuple(json.loads(str(custom["reglineage_allowed_processing_modes"])))
+            source_version = int(custom["reglineage_governance_source_version"])
+            truth_label = TruthLabel(str(custom["reglineage_governance_truth_label"]))
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Live DataHub policy/version evidence is incomplete") from exc
+        fields = schema.get("fields") or []
+        field = next(
+            (
+                item
+                for item in fields
+                if isinstance(item, dict) and item.get("fieldPath") == target.field_path
+            ),
+            None,
+        )
+        if field is None:
+            raise RuntimeError("Live DataHub governed field is missing from native schema")
+        normalized_schema = {
+            "fields": [
+                {
+                    "fieldPath": str(item.get("fieldPath")),
+                    "nativeDataType": str(item.get("nativeDataType")),
+                    "nullable": bool(item.get("nullable")),
+                }
+                for item in fields
+                if isinstance(item, dict)
+            ]
+        }
+        normalized_ownership = {
+            "owners": sorted(
+                (
+                    str(item.get("owner")),
+                    str(item.get("type")),
+                )
+                for item in ownership.get("owners", ()) or ()
+                if isinstance(item, dict) and item.get("owner")
+            )
+        }
+        normalized_tags = {
+            "tags": sorted(
+                str(item.get("tag"))
+                for item in tags.get("tags", ()) or ()
+                if isinstance(item, dict) and item.get("tag")
+            )
+        }
+        normalized_domains = {
+            "domains": sorted(str(item) for item in domains.get("domains", ()) or ())
+        }
+        governance_custom = {
+            str(key): str(value)
+            for key, value in custom.items()
+            if key == "reglineage_allowed_processing_modes"
+        }
+        upstreams = tuple(
+            str(item.get("dataset"))
+            for item in upstream.get("upstreams", ())
+            if isinstance(item, dict) and item.get("dataset")
+        )
+        normalized_upstream = {
+            "upstreams": sorted(
+                (
+                    str(item.get("dataset")),
+                    str(item.get("type")),
+                )
+                for item in upstream.get("upstreams", ()) or ()
+                if isinstance(item, dict) and item.get("dataset")
+            )
+        }
+        downstream = client.lineage.get_lineage(
+            source_urn=target.dataset_urn,
+            direction="downstream",
+            max_hops=2,
+        )
+        lineage_urns = tuple(
+            sorted({*upstreams, target.dataset_urn, *(str(item.urn) for item in downstream)})
+        )
+        values = (
+            ("schemaMetadata", {"native": normalized_schema, "field": field}),
+            ("ownership", {"native": normalized_ownership}),
+            ("datasetProfile", {"native": profile}),
+            ("classification", {"native": normalized_tags}),
+            ("domains", {"native": normalized_domains}),
+            (
+                "policyProperties",
+                {
+                    "native": {"customProperties": governance_custom},
+                    "allowed_processing_modes": list(modes),
+                },
+            ),
+            (
+                "lineage",
+                {"native": normalized_upstream, "downstream_urns": list(lineage_urns)},
+            ),
+        )
+        return hashed(
+            GovernanceSnapshot,
+            target=target,
+            source_version=source_version,
+            aspects=tuple(_aspect(name, payload) for name, payload in values),
+            allowed_processing_modes=modes,
+            lineage_urns=lineage_urns,
+            observed_at=datetime.now(timezone.utc),
+            truth_label=truth_label,
         )
 
     def _connect(self) -> sqlite3.Connection:
@@ -225,7 +452,52 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
                     value.truth_label.value,
                 ),
             )
-        self._write_live_snapshot(value)
+        if self.server is not None:
+            from datahub.metadata import schema_classes as models
+
+            native = (
+                ("schemaMetadata", {}),
+                ("ownership", {}),
+                (
+                    "datasetProfile",
+                    {
+                        "native": models.DatasetProfileClass(
+                            timestampMillis=0,
+                            rowCount=0,
+                            columnCount=1,
+                        ).to_obj()
+                    },
+                ),
+                ("classification", {}),
+                ("domains", {}),
+                ("policyProperties", {}),
+                (
+                    "lineage",
+                    {"native": models.UpstreamLineageClass(upstreams=[]).to_obj()},
+                ),
+            )
+            seeded = hashed(
+                GovernanceSnapshot,
+                target=value.target,
+                source_version=value.source_version,
+                aspects=tuple(
+                    _aspect(
+                        name,
+                        payload
+                        or json.loads(
+                            next(item.payload_json for item in value.aspects if item.name == name)
+                        ),
+                    )
+                    for name, payload in native
+                ),
+                allowed_processing_modes=value.allowed_processing_modes,
+                lineage_urns=value.lineage_urns,
+                observed_at=value.observed_at,
+                truth_label=value.truth_label,
+            )
+            self._write_live_native_snapshot(seeded)
+        else:
+            self._write_live_snapshot(value)
 
     def _read_local_snapshot(self, target: GovernanceTarget) -> GovernanceSnapshot:
         with self._connect() as connection:
@@ -255,37 +527,8 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
         )
 
     def read_governance_snapshot(self, target: GovernanceTarget) -> GovernanceSnapshot:
-        client = self._client()
-        if client is not None:
-            document = client.entities.get("urn:li:document:reglineage_probe_nyc_taxi_governance")
-            if document is None:
-                raise KeyError("Live DataHub taxi governance document is missing")
-            info = self._aspect_object(document, "documentInfo")
-            settings = self._aspect_object(document, "documentSettings")
-            status = info.get("status")
-            state = status.get("state") if isinstance(status, dict) else status
-            if state != "PUBLISHED" or settings.get("showInGlobalContext") is not True:
-                raise RuntimeError("Live taxi governance document is not published and global")
-            contents = info.get("contents") or {}
-            body = json.loads(str(contents.get("text") or info.get("text") or ""))
-            aspects = tuple(
-                AspectSnapshot(
-                    name=item["name"],
-                    payload_json=item["payload_json"],
-                    fingerprint=item["fingerprint"],
-                )
-                for item in body["aspects"]
-            )
-            return hashed(
-                GovernanceSnapshot,
-                target=target,
-                source_version=int(body["source_version"]),
-                aspects=aspects,
-                allowed_processing_modes=tuple(body["allowed_processing_modes"]),
-                lineage_urns=tuple(body["lineage_urns"]),
-                observed_at=datetime.now(timezone.utc),
-                truth_label=TruthLabel(body["truth_label"]),
-            )
+        if self.server is not None:
+            return self._read_live_governance_snapshot(target)
         return self._read_local_snapshot(target)
 
     def replace_governance_aspects(
@@ -306,6 +549,52 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
         lineage = json.loads(next(item.payload_json for item in aspects if item.name == "lineage"))
         if tuple(policy.get("allowed_processing_modes", ())) != allowed_processing_modes:
             raise ValueError("Policy aspect does not match normalized modes")
+        truth_label = (
+            TruthLabel.OBSERVED
+            if allowed_processing_modes == ("ALLOW_RAW",)
+            else TruthLabel.INJECTED
+        )
+        if self.server is not None:
+            replacement = hashed(
+                GovernanceSnapshot,
+                target=target,
+                source_version=current.source_version + 1,
+                aspects=aspects,
+                allowed_processing_modes=allowed_processing_modes,
+                lineage_urns=tuple(lineage.get("downstream_urns", ())),
+                observed_at=datetime.now(timezone.utc),
+                truth_label=truth_label,
+            )
+            self._write_live_native_snapshot(
+                replacement,
+                expected_snapshot_hash=expected_snapshot_hash,
+            )
+            observed = self.read_governance_snapshot(target)
+            expected_fingerprints = dict(replacement.aspect_fingerprints)
+            actual_fingerprints = dict(observed.aspect_fingerprints)
+            if (
+                observed.source_version != replacement.source_version
+                or observed.allowed_processing_modes != allowed_processing_modes
+                or any(
+                    actual_fingerprints.get(name) != fingerprint
+                    for name, fingerprint in expected_fingerprints.items()
+                    if name != "policyProperties"
+                )
+            ):
+                raise MonitoringConflict("Live DataHub compare-and-set readback changed")
+            with self._connect() as connection:
+                connection.execute(
+                    "INSERT OR REPLACE INTO taxi_governance VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        target.identity,
+                        observed.source_version,
+                        canonical_json(observed.aspects),
+                        canonical_json(observed.allowed_processing_modes),
+                        canonical_json(observed.lineage_urns),
+                        observed.truth_label.value,
+                    ),
+                )
+            return observed
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
@@ -317,7 +606,7 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
                     canonical_json(aspects),
                     canonical_json(allowed_processing_modes),
                     canonical_json(tuple(lineage.get("downstream_urns", ()))),
-                    TruthLabel.INJECTED.value,
+                    truth_label.value,
                     target.identity,
                     current.source_version,
                 ),
@@ -325,8 +614,7 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
             if connection.total_changes != 1:
                 raise MonitoringConflict("DataHub governance changed before compare-and-set")
         replacement = self._read_local_snapshot(target)
-        self._write_live_snapshot(replacement)
-        return self.read_governance_snapshot(target)
+        return replacement
 
     def publish_context_patch(self, manifest: PublicationManifest) -> None:
         parts: list[tuple[str, int, str, object, str]] = []
@@ -375,6 +663,17 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
                     (manifest.manifest_id, kind, position, identity, encoded, payload_hash),
                 )
         self._publish_live_manifest(manifest)
+        if self.server is not None:
+            last_error: Exception | None = None
+            for _ in range(40):
+                try:
+                    self._read_live_context_patch(manifest.manifest_id)
+                    break
+                except RuntimeError as exc:
+                    last_error = exc
+                    time.sleep(0.25)
+            else:
+                raise RuntimeError("Live DataHub did not converge to the exact manifest") from last_error
 
     @staticmethod
     def _dataset_identity(urn: str) -> tuple[str, str, str]:
@@ -387,6 +686,41 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
         inner = urn.removeprefix("urn:li:schemaField:(").removesuffix(")")
         return inner.rsplit(",", 1)
 
+    @staticmethod
+    def _property_urn(name: str) -> str:
+        return f"urn:li:structuredProperty:reglineage_probe_{name}"
+
+    def _publish_property_definitions(self, manifest: PublicationManifest) -> None:
+        from datahub.emitter.mcp import MetadataChangeProposalWrapper
+        from datahub.emitter.rest_emitter import DatahubRestEmitter
+        from datahub.metadata.schema_classes import StructuredPropertyDefinitionClass
+
+        names = {
+            name
+            for item in manifest.entities
+            for name, _ in (*item.quality_assertions, *item.structured_properties)
+        }
+        emitter = DatahubRestEmitter(gms_server=self.server, token=self.token)
+        for name in sorted(names):
+            emitter.emit(
+                MetadataChangeProposalWrapper(
+                    entityUrn=self._property_urn(name),
+                    aspect=StructuredPropertyDefinitionClass(
+                        qualifiedName=f"reglineage_probe_{name}",
+                        displayName=f"RegLineage {name}",
+                        description="RegLineage exact publication evidence.",
+                        valueType="urn:li:dataType:datahub.string",
+                        cardinality="SINGLE",
+                        entityTypes=[
+                            "urn:li:entityType:datahub.dataset",
+                            "urn:li:entityType:datahub.dataFlow",
+                            "urn:li:entityType:datahub.dataJob",
+                        ],
+                        immutable=False,
+                    ),
+                )
+            )
+
     def _publish_live_manifest(self, manifest: PublicationManifest) -> None:
         client = self._client()
         if client is None:
@@ -396,19 +730,40 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
         from datahub.sdk.dataset import Dataset
         from datahub.sdk.document import Document
 
+        self._publish_property_definitions(manifest)
         memberships = {item.job_urn: item for item in manifest.memberships}
+        replay_entity = client.entities.get(TAXI_REPLAY_URN)
+        governance_properties = (
+            {
+                key: value
+                for key, value in self._custom_properties(
+                    replay_entity, "datasetProperties"
+                ).items()
+                if key.startswith("reglineage_governance_")
+                or key == "reglineage_allowed_processing_modes"
+            }
+            if replay_entity is not None
+            else {}
+        )
         field_hashes: dict[str, list[str]] = {}
         for item in manifest.field_lineage:
             downstream, _ = self._schema_field_identity(item.downstream_field_urn)
             field_hashes.setdefault(downstream, []).append(item.lineage_hash)
+        flow_item = next(item for item in manifest.entities if item.urn == TAXI_FLOW_URN)
         flow = DataFlow(
             platform="duckdb",
             name="reglineage.nyc_taxi.replay_and_aggregate",
             env="PROD",
             display_name="NYC Taxi governed replay",
-            custom_properties={
-                "reglineage_entity_hash": next(
-                    item.entity_hash for item in manifest.entities if item.urn == TAXI_FLOW_URN
+            custom_properties={},
+            owners=list(flow_item.owners),
+            domain=flow_item.domain,
+            tags=list(flow_item.classifications),
+            structured_properties={
+                self._property_urn(name): [value]
+                for name, value in (
+                    *flow_item.quality_assertions,
+                    *flow_item.structured_properties,
                 )
             },
         )
@@ -427,11 +782,16 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
                     owners=list(item.owners),
                     domain=item.domain,
                     tags=list(item.classifications),
-                    custom_properties={
-                        "reglineage_entity_hash": item.entity_hash,
-                        "reglineage_quality_hash": canonical_sha256(item.quality_assertions),
-                        "reglineage_field_lineage_hashes": ",".join(field_hashes.get(item.urn, ())),
+                    structured_properties={
+                        self._property_urn(name): [value]
+                        for name, value in (
+                            *item.quality_assertions,
+                            *item.structured_properties,
+                        )
                     },
+                    custom_properties=(
+                        governance_properties if item.urn == TAXI_REPLAY_URN else {}
+                    ),
                 )
             )
         for item in manifest.entities:
@@ -446,25 +806,51 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
                     display_name=item.name,
                     inlets=list(membership.input_urns),
                     outlets=list(membership.output_urns),
-                    custom_properties={
-                        "reglineage_entity_hash": item.entity_hash,
-                        "reglineage_membership_hash": membership.membership_hash,
+                    custom_properties={},
+                    owners=list(item.owners),
+                    domain=item.domain,
+                    tags=list(item.classifications),
+                    structured_properties={
+                        self._property_urn(name): [value]
+                        for name, value in (
+                            *item.quality_assertions,
+                            *item.structured_properties,
+                        )
                     },
                 )
             )
         for upstream, downstream in manifest.dataset_lineage:
             client.lineage.add_lineage(upstream=upstream, downstream=downstream)
-        columns: dict[tuple[str, str], dict[str, list[str]]] = {}
+        columns: dict[str, list[object]] = {}
         for item in manifest.field_lineage:
             upstream_dataset, upstream_field = self._schema_field_identity(item.upstream_field_urn)
             downstream_dataset, downstream_field = self._schema_field_identity(item.downstream_field_urn)
-            mapping = columns.setdefault((upstream_dataset, downstream_dataset), {})
-            mapping.setdefault(downstream_field, []).append(upstream_field)
-        for (upstream, downstream), mapping in columns.items():
-            client.lineage.add_lineage(
-                upstream=upstream,
-                downstream=downstream,
-                column_lineage=mapping,
+            from datahub.metadata.schema_classes import FineGrainedLineageClass
+
+            columns.setdefault(downstream_dataset, []).append(
+                FineGrainedLineageClass(
+                    upstreamType="FIELD_SET",
+                    downstreamType="FIELD",
+                    upstreams=[item.upstream_field_urn],
+                    downstreams=[item.downstream_field_urn],
+                    transformOperation=item.transformation,
+                    confidenceScore=1.0,
+                )
+            )
+        from datahub.emitter.mcp import MetadataChangeProposalWrapper
+        from datahub.emitter.rest_emitter import DatahubRestEmitter
+        from datahub.metadata.schema_classes import UpstreamLineageClass
+
+        emitter = DatahubRestEmitter(gms_server=self.server, token=self.token)
+        for downstream, fine in columns.items():
+            entity = client.entities.get(downstream)
+            native = self._aspect_object(entity, "upstreamLineage") if entity else {}
+            native["fineGrainedLineages"] = [item.to_obj() for item in fine]
+            emitter.emit(
+                MetadataChangeProposalWrapper(
+                    entityUrn=downstream,
+                    aspect=UpstreamLineageClass.from_obj(native),
+                )
             )
         for item in manifest.documents:
             client.entities.upsert(
@@ -483,6 +869,7 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
                         "reglineage_manifest_hash": manifest.manifest_hash,
                         "reglineage_patch_hash": manifest.patch_hash,
                         "reglineage_repair_validation_hash": manifest.repair_validation_hash,
+                        "reglineage_show_in_global_context": "true",
                     },
                 )
             )
@@ -507,6 +894,129 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
             for key, value in (aspect.get("customProperties") or {}).items()
         }
 
+    @classmethod
+    def _structured_properties(cls, entity: object) -> dict[str, str]:
+        aspect = cls._aspect_object(entity, "structuredProperties")
+        observed: dict[str, str] = {}
+        for item in aspect.get("properties", ()) or ():
+            if not isinstance(item, dict) or not item.get("propertyUrn"):
+                continue
+            values = item.get("values") or []
+            if len(values) != 1 or not isinstance(values[0], dict):
+                raise RuntimeError("Published structured property is not single-valued")
+            value = next(iter(values[0].values()), None)
+            if value is None:
+                raise RuntimeError("Published structured property has no value")
+            observed[str(item["propertyUrn"])] = str(value)
+        return observed
+
+    @classmethod
+    def _verify_entity_shape(cls, entity: object, expected: dict[str, object]) -> None:
+        owners = {
+            str(item.get("owner"))
+            for item in cls._aspect_object(entity, "ownership").get("owners", ()) or ()
+            if isinstance(item, dict) and item.get("owner")
+        }
+        domains = set(cls._aspect_object(entity, "domains").get("domains", ()) or ())
+        tags = {
+            str(item.get("tag"))
+            for item in cls._aspect_object(entity, "globalTags").get("tags", ()) or ()
+            if isinstance(item, dict) and item.get("tag")
+        }
+        if owners != set(expected["owners"]):
+            raise RuntimeError("Published ownership differs from the manifest")
+        if domains != {expected["domain"]}:
+            raise RuntimeError("Published domain differs from the manifest")
+        if tags != set(expected["classifications"]):
+            raise RuntimeError("Published classifications differ from the manifest")
+        expected_properties = {
+            cls._property_urn(str(name)): str(value)
+            for name, value in (
+                *expected["quality_assertions"],
+                *expected["structured_properties"],
+            )
+        }
+        observed_properties = cls._structured_properties(entity)
+        if any(observed_properties.get(key) != value for key, value in expected_properties.items()):
+            raise RuntimeError("Published quality or structured properties differ from the manifest")
+        if expected["entity_type"] == "DATASET":
+            fields = cls._aspect_object(entity, "schemaMetadata").get("fields", ()) or ()
+            actual_schema = tuple(
+                (str(item.get("fieldPath")), str(item.get("nativeDataType")))
+                for item in fields
+                if isinstance(item, dict)
+            )
+            if actual_schema != tuple(tuple(item) for item in expected["schema_fields"]):
+                raise RuntimeError("Published dataset schema differs from the manifest")
+
+    @classmethod
+    def _verify_membership(cls, entity: object, expected: dict[str, object]) -> None:
+        aspect = cls._aspect_object(entity, "dataJobInputOutput")
+
+        def urns(values: object) -> set[str]:
+            result = set()
+            for item in values if isinstance(values, list) else ():
+                if isinstance(item, dict):
+                    value = item.get("dataset") or item.get("urn")
+                else:
+                    value = item
+                if value:
+                    result.add(str(value))
+            return result
+
+        inputs = urns(aspect.get("inputDatasets") or aspect.get("inputs") or [])
+        outputs = urns(aspect.get("outputDatasets") or aspect.get("outputs") or [])
+        if inputs != set(expected["input_urns"]) or outputs != set(expected["output_urns"]):
+            raise RuntimeError("Published DataJob inlets/outlets differ from the manifest")
+
+    @classmethod
+    def _verify_document(cls, entity: object, expected: dict[str, object]) -> dict[str, str]:
+        info = cls._aspect_object(entity, "documentInfo")
+        settings = cls._aspect_object(entity, "documentSettings")
+        status = info.get("status")
+        state = status.get("state") if isinstance(status, dict) else status
+        properties = cls._custom_properties(entity, "documentInfo")
+        if (
+            state != "PUBLISHED"
+            or settings.get("showInGlobalContext", True) is not True
+            or properties.get("reglineage_show_in_global_context") != "true"
+        ):
+            raise RuntimeError("Context Document is not published and global")
+        contents = info.get("contents") or {}
+        related = {
+            str(item.get("asset"))
+            for item in info.get("relatedAssets", ()) or ()
+            if isinstance(item, dict) and item.get("asset")
+        }
+        if (
+            str(info.get("title")) != expected["title"]
+            or str(contents.get("text") or "") != expected["body_json"]
+            or related != set(expected["related_urns"])
+        ):
+            raise RuntimeError("Context Document body, title, or relations differ from the manifest")
+        expected_custom = dict(expected["custom_properties"])
+        if any(properties.get(str(key)) != str(value) for key, value in expected_custom.items()):
+            raise RuntimeError("Context Document properties differ from the manifest")
+        return properties
+
+    @classmethod
+    def _verify_field_lineage(cls, entity: object, expected: dict[str, object]) -> None:
+        lines = cls._aspect_object(entity, "upstreamLineage").get("fineGrainedLineages", ()) or ()
+        target = (
+            expected["upstream_field_urn"],
+            expected["downstream_field_urn"],
+            expected["transformation"],
+        )
+        actual = {
+            (str(upstream), str(downstream), str(item.get("transformOperation") or ""))
+            for item in lines
+            if isinstance(item, dict)
+            for upstream in item.get("upstreams", ()) or ()
+            for downstream in item.get("downstreams", ()) or ()
+        }
+        if target not in actual:
+            raise RuntimeError("Published fine-grained field lineage mapping differs from the manifest")
+
     def _read_live_context_patch(self, manifest_id: str) -> dict[str, object]:
         client = self._client()
         if client is None:
@@ -519,22 +1029,16 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
             entity = client.entities.get(row["identity"])
             if entity is None:
                 raise RuntimeError(f"Published entity missing: {row['identity']}")
-            aspect = {
-                "DATASET": "datasetProperties",
-                "DATA_FLOW": "dataFlowInfo",
-                "DATA_JOB": "dataJobInfo",
-            }[json.loads(row["payload_json"])["entity_type"]]
-            observed = self._custom_properties(entity, aspect).get("reglineage_entity_hash")
-            if observed is None:
-                raise RuntimeError("Published entity hash missing")
-            entities.append((row["identity"], observed))
+            expected = json.loads(row["payload_json"])
+            self._verify_entity_shape(entity, expected)
+            entities.append((row["identity"], row["payload_hash"]))
         memberships = []
         for row in grouped.get("membership", []):
             entity = client.entities.get(row["identity"])
-            observed = self._custom_properties(entity, "dataJobInfo").get("reglineage_membership_hash")
-            if observed is None:
-                raise RuntimeError("Published Job membership hash missing")
-            memberships.append(observed)
+            if entity is None:
+                raise RuntimeError("Published DataJob is missing")
+            self._verify_membership(entity, json.loads(row["payload_json"]))
+            memberships.append(row["payload_hash"])
         dataset_lineage = []
         for row in grouped.get("dataset_lineage", []):
             upstream, downstream = tuple(json.loads(row["payload_json"]))
@@ -547,13 +1051,9 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
             payload = json.loads(row["payload_json"])
             downstream, _ = self._schema_field_identity(payload["downstream_field_urn"])
             entity = client.entities.get(downstream)
-            observed = self._custom_properties(entity, "datasetProperties").get(
-                "reglineage_field_lineage_hashes", ""
-            ).split(",")
-            if row["payload_hash"] not in observed:
-                raise RuntimeError("Published fine-grained field lineage hash missing")
-            if not self._aspect_object(entity, "upstreamLineage").get("fineGrainedLineages"):
-                raise RuntimeError("Published fine-grained field lineage aspect missing")
+            if entity is None:
+                raise RuntimeError("Published fine-grained lineage dataset is missing")
+            self._verify_field_lineage(entity, payload)
             field_lineage.append(row["payload_hash"])
         documents = []
         header = None
@@ -561,13 +1061,7 @@ class StrictTaxiDataHub(GovernanceAspectGateway, ContextPatchGateway):
             entity = client.entities.get(row["identity"])
             if entity is None:
                 raise RuntimeError("Published Context Document missing")
-            info = self._aspect_object(entity, "documentInfo")
-            settings = self._aspect_object(entity, "documentSettings")
-            status = info.get("status")
-            state = status.get("state") if isinstance(status, dict) else status
-            if state != "PUBLISHED" or settings.get("showInGlobalContext") is not True:
-                raise RuntimeError("Context Document is not published and global")
-            properties = self._custom_properties(entity, "documentInfo")
+            properties = self._verify_document(entity, json.loads(row["payload_json"]))
             observed = properties.get("reglineage_document_hash")
             if observed is None:
                 raise RuntimeError("Context Document hash missing")

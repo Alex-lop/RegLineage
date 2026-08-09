@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 from typing import Callable, Mapping
 
 import duckdb
 
-from reglineage.canonical import canonical_sha256
+from reglineage.canonical import canonical_data, canonical_sha256
 from reglineage.integration import AnalysisPlan, HumanApproval, IntegrationStore, hashed
 from reglineage.monitoring import (
     ContextPatch,
@@ -39,6 +40,7 @@ from reglineage.replay import (
     ResultApprovalEvidence,
     TaxiReplay,
     ToolRegistry,
+    ToolLifecycle,
     activate_borough_candidate,
     create_borough_candidate,
     propose_borough_repair,
@@ -50,6 +52,7 @@ from reglineage.runtime import (
     CapabilityLease,
     CapabilityRuntime,
     LeaseScope,
+    LeaseState,
     RevalidationOutcome,
     ResultCandidate,
     hashed as runtime_hashed,
@@ -63,6 +66,33 @@ DEFAULT_WINDOW = {
 }
 
 
+class GovernedToolRegistry:
+    """Hide tools whose current native governance no longer authorizes them."""
+
+    def __init__(self, registry: ToolRegistry, datahub: StrictTaxiDataHub) -> None:
+        self._registry = registry
+        self._datahub = datahub
+
+    def _allowed(self, tool_id: str) -> bool:
+        modes = self._datahub.read_governance_snapshot(PULOCATION_TARGET).allowed_processing_modes
+        if tool_id == ZONE_TOOL_ID:
+            return modes == ("ALLOW_RAW",)
+        if tool_id == BOROUGH_TOOL_ID:
+            return modes == ("ALLOW_TRANSFORMED: borough_only",)
+        return True
+
+    def discover(self):
+        return tuple(item for item in self._registry.discover() if self._allowed(item.manifest.tool_id))
+
+    def resolve(self, tool_id: str, version: str):
+        if not self._allowed(tool_id):
+            raise PermissionError("Current DataHub governance does not authorize this registered tool")
+        return self._registry.resolve(tool_id, version)
+
+    def __getattr__(self, name: str):
+        return getattr(self._registry, name)
+
+
 class TaxiSlice:
     """Compose specialist contracts without adding another agent loop."""
 
@@ -72,6 +102,8 @@ class TaxiSlice:
         *,
         stage_path: Path | str,
         clock_started_at: datetime = datetime(2026, 8, 9, tzinfo=timezone.utc),
+        datahub_server: str | None = None,
+        datahub_token: str | None = None,
     ) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -79,26 +111,35 @@ class TaxiSlice:
         self.runtime = CapabilityRuntime(self.root / "runtime.sqlite")
         self.records = IntegrationStore(self.root / "integration.sqlite")
         self.monitoring = MonitoringStore(self.root / "monitoring.sqlite")
-        self.datahub = StrictTaxiDataHub(self.root / "datahub.sqlite")
+        self.datahub = StrictTaxiDataHub(
+            self.root / "datahub.sqlite",
+            server=datahub_server,
+            token=datahub_token,
+        )
         self.datahub.seed_taxi_context()
         self.replay = TaxiReplay(
             self.replay_db,
             stage_path,
             clock_started_at=clock_started_at,
         )
-        self.registry = ToolRegistry(
+        registry = ToolRegistry(
             self.replay_db,
             runtime=self.runtime,
             publication_verifier=self.datahub.verify_publication_evidence,
         )
+        self.registry = GovernedToolRegistry(registry, self.datahub)
         self.executor = RegisteredToolExecutor(
             self.replay_db,
             self.runtime,
             self.datahub.verify_publication_evidence,
         )
-        active_zone = next(
-            item for item in TOOL_DEPENDENCIES if item.tool_id == ZONE_TOOL_ID
-        )
+        raw_active = {
+            (item.manifest.tool_id, item.manifest.version)
+            for item in registry.discover()
+            if item.lifecycle == ToolLifecycle.ACTIVE
+        }
+        monitored_tool = BOROUGH_TOOL_ID if (BOROUGH_TOOL_ID, BOROUGH_VERSION) in raw_active else ZONE_TOOL_ID
+        active_zone = next(item for item in TOOL_DEPENDENCIES if item.tool_id == monitored_tool)
         self.poller = GovernancePoller(
             self.monitoring,
             self.datahub,
@@ -158,6 +199,40 @@ class TaxiSlice:
         plan = hashed(AnalysisPlan, **values)
         self.records.save("analysis_plan", plan, actor=client_id, created_at=now)
         return plan
+
+    def _persisted_approval(
+        self,
+        approval: HumanApproval,
+        *,
+        subject_id: str,
+        approval_kind: str,
+    ) -> HumanApproval:
+        persisted = self.records.approval(subject_id, approval_kind)
+        if persisted != approval:
+            raise PermissionError("Approval is not the authoritative durable human record")
+        return persisted
+
+    def _fresh_governance_check(self, lease: CapabilityLease) -> None:
+        if lease.tool_id == OVERALL_TOOL_ID:
+            return
+        snapshot = self.datahub.read_governance_snapshot(PULOCATION_TARGET)
+        expected = (
+            ("ALLOW_RAW",)
+            if lease.tool_id == ZONE_TOOL_ID
+            else ("ALLOW_TRANSFORMED: borough_only",)
+        )
+        if snapshot.source_version != self.runtime.lease_status(lease.lease_id).policy_epoch:
+            raise BoundaryDenied("Fresh DataHub policy epoch differs from the capability epoch")
+        if snapshot.allowed_processing_modes != expected:
+            raise BoundaryDenied("Fresh DataHub governance denies this capability")
+        if lease.policy_hash != canonical_sha256(snapshot.allowed_processing_modes):
+            raise BoundaryDenied("Fresh DataHub policy hash differs from the capability")
+        if lease.metadata_hashes != tuple(
+            value for _, value in snapshot.aspect_fingerprints
+        ):
+            raise BoundaryDenied("Fresh DataHub native aspects differ from the capability")
+        if lease.lineage_hashes != (canonical_sha256(snapshot.lineage_urns),):
+            raise BoundaryDenied("Fresh DataHub lineage differs from the capability")
 
     def request_plan_approval(self, plan: AnalysisPlan, *, now: datetime):
         return self.records.request_approval(
@@ -250,6 +325,14 @@ class TaxiSlice:
         lease_id: str,
         now: datetime,
     ) -> CapabilityLease:
+        persisted_plan = self.records.load("analysis_plan", plan.plan_id)
+        if persisted_plan != canonical_data(plan):
+            raise PermissionError("Plan is not the authoritative durable record")
+        approval = self._persisted_approval(
+            approval,
+            subject_id=plan.plan_id,
+            approval_kind="plan",
+        )
         manifest = self.registry.resolve(plan.tool_id, plan.tool_version)
         if approval.subject_hash != plan.plan_hash or approval.approval_kind != "plan":
             raise PermissionError("Plan approval does not bind this exact plan")
@@ -287,6 +370,7 @@ class TaxiSlice:
         now: datetime,
     ) -> ResultCandidate:
         status = self.runtime.lease_status(lease.lease_id)
+        self._fresh_governance_check(lease)
         source = self.runtime.enforce_boundary(
             lease.lease_id,
             Boundary.SOURCE_OPEN,
@@ -307,6 +391,7 @@ class TaxiSlice:
             created_at=now + timedelta(milliseconds=1),
         )
         status = self.runtime.lease_status(lease.lease_id)
+        self._fresh_governance_check(lease)
         post = self.runtime.enforce_boundary(
             lease.lease_id,
             Boundary.POST_EXECUTION,
@@ -344,6 +429,19 @@ class TaxiSlice:
     ):
         if approval.subject_hash != result.result_hash or approval.approval_kind != "result":
             raise PermissionError("Result approval does not bind this candidate")
+        result_payload = self.records.load("result_candidate", result.result_id)
+        if result_payload != canonical_data(result):
+            raise PermissionError("Result is not the authoritative durable candidate")
+        approval = self._persisted_approval(
+            approval,
+            subject_id=result.result_id,
+            approval_kind="result",
+        )
+        plan_approval = self._persisted_approval(
+            plan_approval,
+            subject_id=plan_approval.subject_id,
+            approval_kind="plan",
+        )
         evidence = replay_hashed(
             ResultApprovalEvidence,
             approval_id=approval.approval_id,
@@ -354,6 +452,7 @@ class TaxiSlice:
             approved_at=approval.approved_at,
         )
         status = self.runtime.lease_status(lease.lease_id)
+        self._fresh_governance_check(lease)
         grant = self.runtime.enforce_boundary(
             lease.lease_id,
             Boundary.RESULT_RELEASE,
@@ -380,6 +479,9 @@ class TaxiSlice:
         now: datetime,
         on_suspended: Callable[[], None] | None = None,
     ) -> tuple[RepairProposal, CandidateValidation, PublicationReadbackEvidence, CapabilityLease]:
+        resumed = self._resume_activated_repair(zone_lease, now=now)
+        if resumed is not None:
+            return resumed
         mutation = self.mutator.inject_borough_only(
             "taxi-pulocation-borough-only",
             actor="external-datahub-admin",
@@ -470,6 +572,7 @@ class TaxiSlice:
             actor=actor,
             idempotency_key="issue:lease:borough-repair:v1",
         )
+        self._fresh_governance_check(repair_lease)
         database_grant = self.runtime.enforce_boundary(
             repair_lease.lease_id,
             Boundary.DATABASE_COMMIT,
@@ -585,6 +688,7 @@ class TaxiSlice:
             actor=publication_human.reviewer_attribution,
             idempotency_key="issue:lease:borough-publication:v1",
         )
+        self._fresh_governance_check(publication_lease)
         publication_grant = self.runtime.enforce_boundary(
             publication_lease.lease_id,
             Boundary.DATAHUB_PUBLICATION,
@@ -647,6 +751,9 @@ class TaxiSlice:
             runtime=self.runtime,
             publication_verifier=self.datahub.verify_publication_evidence,
         )
+        self.poller.dependencies = tuple(
+            item for item in TOOL_DEPENDENCIES if item.tool_id == BOROUGH_TOOL_ID
+        )
         old = self.runtime.lease_status(zone_lease.lease_id)
         self.runtime.supersede_lease(
             zone_lease.lease_id,
@@ -659,13 +766,100 @@ class TaxiSlice:
         )
         return proposal, validation, publication, replacement
 
+    def _resume_activated_repair(
+        self,
+        zone_lease: CapabilityLease,
+        *,
+        now: datetime,
+    ) -> tuple[RepairProposal, CandidateValidation, PublicationReadbackEvidence, CapabilityLease] | None:
+        raw = {
+            (item.manifest.tool_id, item.manifest.version)
+            for item in self.registry._registry.discover()
+            if item.lifecycle == ToolLifecycle.ACTIVE
+        }
+        if (BOROUGH_TOOL_ID, BOROUGH_VERSION) not in raw:
+            return None
+        connection = duckdb.connect(str(self.replay_db), read_only=True)
+        try:
+            activation_row = connection.execute(
+                "SELECT payload_json FROM registered_tool_activations "
+                "WHERE candidate_manifest_hash = ?",
+                [self.registry._registry.resolve(BOROUGH_TOOL_ID, BOROUGH_VERSION).manifest_hash],
+            ).fetchone()
+            validation_row = connection.execute(
+                "SELECT payload_json FROM repair_candidates ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+        finally:
+            connection.close()
+        if activation_row is None or validation_row is None:
+            raise RuntimeError("Activated borough repair is missing durable evidence")
+        activation = json.loads(str(activation_row[0]))
+        publication_value = activation["publication"]
+        publication = replay_hashed(
+            PublicationReadbackEvidence,
+            candidate_manifest_hash=publication_value["candidate_manifest_hash"],
+            proposal_hash=publication_value["proposal_hash"],
+            validation_hash=publication_value["validation_hash"],
+            publication_grant_hash=publication_value["publication_grant_hash"],
+            publication_receipt_hash=publication_value["publication_receipt_hash"],
+            fresh_readback_hash=publication_value["fresh_readback_hash"],
+            verified_at=datetime.fromisoformat(publication_value["verified_at"]),
+        )
+        from reglineage.replay.repair import _validation_from_json
+
+        validation = _validation_from_json(str(validation_row[0]))
+        proposal_record = next(
+            item
+            for item in self.records.list("repair_proposal")
+            if item["proposal_hash"] == activation["proposal_hash"]
+        )
+        event = self.monitoring.event(str(proposal_record["event_id"]))
+        proposal = propose_borough_repair(
+            event,
+            source_snapshot_hashes=tuple(proposal_record["source_snapshot_hashes"]),
+            proposed_at=datetime.fromisoformat(str(proposal_record["proposed_at"])),
+        )
+        replacement = self.runtime.lease_status(str(activation["replacement_lease_id"])).lease
+        verified = self.datahub.verify_publication_evidence(publication)
+        if not verified:
+            raise RuntimeError("Activated repair no longer has exact fresh DataHub readback")
+        old = self.runtime.lease_status(zone_lease.lease_id)
+        if old.state != LeaseState.SUPERSEDED:
+            self.runtime.supersede_lease(
+                zone_lease.lease_id,
+                replacement.lease_id,
+                actor="capability-runtime",
+                idempotency_key="supersede:zone-v1:borough-v2",
+                expected_fencing_epoch=old.fencing_epoch,
+                datahub_readback_verified=True,
+                now=now,
+            )
+        self.poller.dependencies = tuple(
+            item for item in TOOL_DEPENDENCIES if item.tool_id == BOROUGH_TOOL_ID
+        )
+        return proposal, validation, publication, replacement
+
 
 def create_mcp_backend():
     """Factory used by project-scoped MCP clients."""
 
     from reglineage.mcp_backend import ComposedTerminalBackend
+    from reglineage.config import Settings
 
-    return ComposedTerminalBackend.from_env()
+    settings = Settings.from_env()
+    service = TaxiSlice(
+        settings.taxi_root,
+        stage_path=_require_stage(settings.taxi_stage_path),
+        datahub_server=settings.datahub_gms_url if settings.live_datahub else None,
+        datahub_token=settings.datahub_gms_token,
+    )
+    return ComposedTerminalBackend(service)
+
+
+def _require_stage(path: Path | None) -> Path:
+    if path is None or not path.is_file():
+        raise RuntimeError("REGLINEAGE_TAXI_STAGE_PATH is required")
+    return path
 
 
 def run_mcp_stdio() -> None:

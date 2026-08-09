@@ -228,7 +228,12 @@ def main(argv: list[str] | None = None) -> int:
         from reglineage.composition import TaxiSlice
 
         settings = Settings.from_env()
-        service = TaxiSlice(settings.taxi_root, stage_path=_require_taxi_stage(settings))
+        service = TaxiSlice(
+            settings.taxi_root,
+            stage_path=_require_taxi_stage(settings),
+            datahub_server=settings.datahub_gms_url if settings.live_datahub else None,
+            datahub_token=settings.datahub_gms_token,
+        )
         try:
             if args.command == "taxi-replay":
                 method = getattr(service.replay, args.action)
