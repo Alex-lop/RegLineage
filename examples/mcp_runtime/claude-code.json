@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "reglineage": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--locked",
+        "python",
+        "-m",
+        "reglineage.mcp_runtime",
+        "--factory",
+        "reglineage.composition:create_mcp_backend"
+      ]
+    }
+  }
+}
