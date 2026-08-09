@@ -148,6 +148,15 @@ _ALLOWED: dict[LeaseState, frozenset[LeaseState]] = {
     LeaseState.EXPIRED: frozenset(),
 }
 
+_TERMINAL_AUDIT_STATES: dict[str, frozenset[LeaseState]] = {
+    "LEASE_EXPIRED": frozenset({LeaseState.EXPIRED}),
+    "LEASE_SUSPENDED": frozenset({LeaseState.SUSPENDED}),
+    "LEASE_SUPERSEDED": frozenset({LeaseState.SUPERSEDED}),
+    "REVALIDATION_COMPLETED": frozenset(
+        {LeaseState.SUSPENDED, LeaseState.SUPERSEDED, LeaseState.REVOKED}
+    ),
+}
+
 
 def _json(value: object) -> str:
     return json.dumps(canonical_data(value), separators=(",", ":"), sort_keys=True)
@@ -746,7 +755,7 @@ class CapabilityRuntime:
                 LeaseState.REVOKED,
                 LeaseState.SUPERSEDED,
             }:
-                self._append_transition(
+                transition = self._append_transition(
                     conn,
                     lease_id=lease_id,
                     target=LeaseState.EXPIRED,
@@ -759,6 +768,16 @@ class CapabilityRuntime:
                     now=clock,
                     expected_state=status.state,
                     expected_fencing_epoch=status.fencing_epoch,
+                )
+                self._append_audit(
+                    conn,
+                    subject_id=lease_id,
+                    action="LEASE_EXPIRED",
+                    actor="capability-runtime",
+                    input_hash=status.lease.lease_hash,
+                    output_hash=transition.transition_hash,
+                    detail="Lease expiry reached",
+                    now=clock,
                 )
         with self._transaction() as conn:
             status = self._status(conn, lease_id)
@@ -864,17 +883,7 @@ class CapabilityRuntime:
 
     def audit_trail(self, subject_id: str) -> tuple[AuditEvidence, ...]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT payload_json FROM runtime_audit WHERE subject_id = ? ORDER BY rowid",
-                (subject_id,),
-            ).fetchall()
-            trail = tuple(_audit(row["payload_json"]) for row in rows)
-            previous = None
-            for item in trail:
-                if item.previous_audit_hash != previous:
-                    raise RuntimeContractError("Audit hash chain is broken")
-                previous = item.audit_hash
-            return trail
+            return self._validated_audit(self._conn, subject_id)
 
     def transitions(self, lease_id: str) -> tuple[CapabilityTransition, ...]:
         with self._lock:
@@ -885,10 +894,22 @@ class CapabilityRuntime:
         conn: sqlite3.Connection, lease_id: str
     ) -> tuple[CapabilityTransition, ...]:
         rows = conn.execute(
-            "SELECT payload_json FROM capability_transitions WHERE lease_id = ? ORDER BY fencing_epoch",
+            "SELECT * FROM capability_transitions WHERE lease_id = ? ORDER BY fencing_epoch",
             (lease_id,),
         ).fetchall()
-        transitions = tuple(_transition(row["payload_json"]) for row in rows)
+        transitions: list[CapabilityTransition] = []
+        for row in rows:
+            item = _transition(row["payload_json"])
+            if (
+                row["transition_id"] != item.transition_id
+                or row["lease_id"] != item.lease_id
+                or int(row["fencing_epoch"]) != item.fencing_epoch
+                or row["idempotency_key"] != item.idempotency_key
+                or row["transition_hash"] != item.transition_hash
+                or _time(row["occurred_at"]) != item.occurred_at
+            ):
+                raise RuntimeContractError("Transition storage record is inconsistent")
+            transitions.append(item)
         previous: CapabilityTransition | None = None
         for expected_fence, item in enumerate(transitions):
             if item.lease_id != lease_id or item.fencing_epoch != expected_fence:
@@ -907,7 +928,23 @@ class CapabilityRuntime:
             elif item.to_state != LeaseState.ACTIVE:
                 raise RuntimeContractError("Lease transition chain does not begin ACTIVE")
             previous = item
-        return transitions
+        return tuple(transitions)
+
+    @staticmethod
+    def _validated_audit(
+        conn: sqlite3.Connection, subject_id: str
+    ) -> tuple[AuditEvidence, ...]:
+        rows = conn.execute(
+            "SELECT payload_json FROM runtime_audit WHERE subject_id = ? ORDER BY rowid",
+            (subject_id,),
+        ).fetchall()
+        trail = tuple(_audit(row["payload_json"]) for row in rows)
+        previous = None
+        for item in trail:
+            if item.previous_audit_hash != previous:
+                raise RuntimeContractError("Audit hash chain is broken")
+            previous = item.audit_hash
+        return trail
 
     def _status(self, conn: sqlite3.Connection, lease_id: str) -> LeaseStatus:
         lease_row = conn.execute(
@@ -921,6 +958,24 @@ class CapabilityRuntime:
             raise RuntimeContractError("Lease has no initial transition")
         if transitions[0].policy_epoch != lease.policy_epoch:
             raise RuntimeContractError("Initial transition policy epoch does not match lease")
+        by_hash = {item.transition_hash: item for item in transitions}
+        audited_terminal_hashes: set[str] = set()
+        for evidence in self._validated_audit(conn, lease_id):
+            allowed_states = _TERMINAL_AUDIT_STATES.get(evidence.action)
+            if allowed_states is None:
+                continue
+            terminal = by_hash.get(evidence.output_hash)
+            if terminal is None or terminal.to_state not in allowed_states:
+                raise RuntimeContractError(
+                    "Terminal transition audit does not match reconstructed state"
+                )
+            audited_terminal_hashes.add(terminal.transition_hash)
+        for item in transitions:
+            if (
+                any(item.to_state in states for states in _TERMINAL_AUDIT_STATES.values())
+                and item.transition_hash not in audited_terminal_hashes
+            ):
+                raise RuntimeContractError("Terminal transition is missing audit evidence")
         transition = transitions[-1]
         return LeaseStatus(
             lease=lease,
