@@ -49,7 +49,7 @@ This matrix is the Agent 5 integration verdict for the accepted Agent 1–4 head
   uv run --locked python -m reglineage taxi-rehearse --cache-dir /private/tmp/reglineage-agent-02-fetched-cache --work-dir <fresh-temp>/runtime --evidence evidence/north-star/agent-05-rehearsal.json
   ```
 
-- Combined suites: 341 cases, 329 passed, 12 explicit provider/live skips across unit, capability, replay, monitoring, MCP runtime, integration, and e2e; the focused MCP adversarial module passed 4/4.
+- Combined suites: 342 cases, 330 passed, 12 explicit provider/live skips across unit, capability, replay, monitoring, MCP runtime, integration, and e2e; MCP runtime passed 14/14 and the focused MCP adversarial module passed 4/4.
 - Native-live command: the following passed 3/3 against local SDK/GMS. This is the `LIVE_DATAHUB` evidence for DEMO-09; the 22-step external-cache rehearsal itself uses the durable strict local adapter.
 
   ```text

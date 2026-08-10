@@ -12,7 +12,7 @@
 | Agent 1 capability runtime | `f59a1359611122ef8e8fe85a4177a5bb8cd57dc3` | integration base |
 | Agent 2 replay/tools/repair | `8183707205d5664ba97b9bcfbe77457c55e355b7` | no-ff merge `e1ffd3b`; exact event predicate patch `41457e54c585d9d8fceaf32d16bc3261e2e3f8c6` |
 | Agent 3 monitoring/ContextPatch | `60bcafca0792074b26647746b8bf485c4863c3cc` | no-ff merge `beb3615`; repair-validation naming patch `5ba6ef4e4b6a6f21fc92dc114ab9377e65d991e1` |
-| Agent 4 MCP terminal | `c40253876533d7552231fe7b6b48d9b784c58802` | no-ff merge `ea6d7b8`; accepted owner egress patch `14cdd770ebb4ad439b6612b0dc792cc0753c2e9c` through merge `de43da1` |
+| Agent 4 MCP terminal | `c40253876533d7552231fe7b6b48d9b784c58802` | no-ff merge `ea6d7b8`; raw-row owner patch `14cdd770ebb4ad439b6612b0dc792cc0753c2e9c` through `de43da1`; direct-identifier owner patch `fd07b7727a130082feae21035619e8524531fa2c` through `34338a8` after provenance revert `a6e763e` |
 | Agent 5 MCP fail-closed rework | `5b1ec78bf6253615d425e47bba00b5888cba2e13` | independently accepted and no-ff merged as `ce8a33e` |
 | Superseded prototype ancestry | `d08b1969a0fd49519e3720bf0ac0d3736dd2b9c5` | `git merge -s ours --no-ff`; ancestry only |
 
@@ -52,7 +52,7 @@
 |---|---|
 | `uv run --locked python -m unittest tests.integration.test_mcp_security_rework -v` | 4 passed; all 21 methods, nonexistent/foreign identifiers, exact retries/bindings, staged approval status, no MCP approval, and nested raw-row egress fail closed |
 | `uv run --locked python -m unittest tests.integration.test_north_star_vertical_slice -v` | 18 cases: 15 passed and 3 explicit live skips |
-| `uv run --locked python -m unittest discover -s tests/{unit,capability,replay,monitoring,mcp_runtime,integration,e2e} -q` (one directory per invocation) | 341 cases: 329 passed and 12 explicit provider/live skips; per-suite totals 207, 35, 26, 26, 13, 31, and 3 |
+| `uv run --locked python -m unittest discover -s tests/{unit,capability,replay,monitoring,mcp_runtime,integration,e2e} -q` (one directory per invocation) | 342 cases: 330 passed and 12 explicit provider/live skips; per-suite totals 207, 35, 26, 26, 14, 31, and 3 |
 | `RUN_TAXI_DATAHUB_INTEGRATION=1 ...` for the three named live vertical-slice tests | 3 passed in 27.947s against local DataHub GMS with `acryl-datahub==1.5.0.6`; native drift conflicted, corrupt document content was denied, exact republication/readback succeeded, and Settings propagated server/token |
 | external-cache `taxi-rehearse` using `/private/tmp/reglineage-agent-02-fetched-cache` | 22/22 PROVEN, no network, 2,964,606 historical rows, source SHA `c4d59da7bbc8abaeeeb1727947ee93d9891a71acb42854bd80db1571b2030510`, stage hash `a53da4e2c4d153872d697cb8d65aa10b0b3e6fa739f98076f0f4a087afff7377` |
 | `codex -c <project-scoped overrides> mcp list/get` | Codex CLI 0.147.0 listed `reglineage` enabled over STDIO; `CODEX_CONFIG_LISTING_ONLY`, not tool inheritance |
