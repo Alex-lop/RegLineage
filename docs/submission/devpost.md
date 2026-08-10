@@ -1,6 +1,6 @@
 # Devpost submission draft
 
-> Draft only. No video, hosted-demo, homepage, or named-client invocation is claimed until the exact artifact exists and is inspected. Current terminal evidence is reproducible locally; actual Claude Code/Codex tool inheritance and authenticated human participation remain `NOT_RUN`.
+> Draft only. No video, hosted-demo, homepage, or named-client invocation is claimed until the exact artifact exists and is inspected. The terminal and loopback Evidence Console are reproducible locally; actual Claude Code/Codex tool inheritance and authenticated human participation remain `NOT_RUN`.
 
 ## Title
 
@@ -25,6 +25,8 @@ exact original governance snapshot restored in finally
 ```
 
 This is an abridgment of `evidence/north-star/agent-05-rehearsal.json`. The source is real January 2024 TLC data replayed locally under an accelerated clock, not current traffic. The repaired-client step is a `CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST`, not an actual Claude Code or Codex invocation. Approval confirmations occurred through separate durable CLI/PTY processes but were automated; identity and human participation are not authenticated.
+
+The current one-command path presents each of the same 22 real steps, then pauses before restoration and serves the four-view loopback Evidence Console from the exact open rehearsal identity. The browser projects server-derived Session, Change, Repair, and Evidence state; it does not authorize or simulate lifecycle changes. The canonical full-row run uses a strict durable local semantic adapter, not live local DataHub GMS. Pressing Enter stops the server, restores exact governance, persists the evidence, and exits `0`.
 
 ## The adversarial gate
 
@@ -76,11 +78,11 @@ The Agent 6 benchmark used the smaller committed provenance fixture—35 exact t
 
 ## Current evidence
 
-- Integrated terminal rehearsal: **22/22 steps passed**, offline after verified provisioning, with a restoration receipt.
-- Final locked candidate suites: **331 passed, 12 explicit provider/live skips** across 343 cases; the added passing case is the benchmark smoke.
+- Fresh one-command terminal/UI rehearsal: **22/22 steps passed**, offline after verified provisioning, with HTTP root/status/console `200`, server shutdown, and a persisted restoration receipt.
+- Fresh UI-sprint focused gates: **25 UI/API**, **12 watcher**, and **16 presenter/runner** tests passed. The final frozen-SHA seven-suite total is pending clean review and is not inferred from older totals.
 - Local DataHub GMS native verification: **3/3 passed** against GMS 1.5.0.6.
 - Agent 6 adversarial benchmark: **24/24 cases, 30/30 timing runs, and 5/5 repairs passed**; all 12 zero-violation targets and functional determinism passed.
-- Actual Claude Code/Codex tool invocation, actual/authenticated human review, production identity, public links, screenshots, and video: **NOT_RUN**.
+- Rendered 1280×720/1440×900 interaction and screenshots are **BLOCKED** because browser tooling was unavailable. Actual Claude Code/Codex tool invocation, actual/authenticated human review, production identity, public links, and video are **NOT_RUN**.
 
 ## Accomplishments
 
