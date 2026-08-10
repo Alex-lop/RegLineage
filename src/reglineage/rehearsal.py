@@ -298,10 +298,17 @@ def run_rehearsal(
     restored: dict[str, object] | None = None
     capture_interrupted = False
 
-    def record(step: dict[str, object]) -> None:
+    def record(
+        step: dict[str, object],
+        *,
+        presentation: Mapping[str, object] | None = None,
+    ) -> None:
         steps.append(step)
         if step_observer is not None:
-            step_observer(deepcopy(step))
+            display = deepcopy(step)
+            if presentation is not None:
+                display.update(deepcopy(dict(presentation)))
+            step_observer(display)
 
     try:
         replay = service.replay.start(batch_size=500_000)
@@ -408,7 +415,12 @@ def run_rehearsal(
         else:
             raise RuntimeError("Repair mutated the candidate before human approval")
         proposal_record = service.records.load("repair_proposal", repair_wait.subject_id)
-        record({"step": 10, "status": "PROVEN", "fallback_release_hash": fallback["release_hash"], "overall_state": service.runtime.lease_status(overall_lease.lease_id).state.value, "fallback_plan_approval_hash": fallback["plan_approval_hash"], "fallback_plan_approval_process": fallback["plan_approval_process"], "fallback_plan_approval_precedes_authorized_action": fallback["plan_approval_precedes_authorized_action"], "fallback_result_approval_hash": fallback["result_approval_hash"], "fallback_result_approval_process": fallback["result_approval_process"], "fallback_result_approval_precedes_authorized_action": fallback["result_approval_precedes_authorized_action"]})
+        record(
+            {"step": 10, "status": "PROVEN", "fallback_release_hash": fallback["release_hash"], "overall_state": service.runtime.lease_status(overall_lease.lease_id).state.value, "fallback_plan_approval_hash": fallback["plan_approval_hash"], "fallback_plan_approval_process": fallback["plan_approval_process"], "fallback_plan_approval_precedes_authorized_action": fallback["plan_approval_precedes_authorized_action"], "fallback_result_approval_hash": fallback["result_approval_hash"], "fallback_result_approval_process": fallback["result_approval_process"], "fallback_result_approval_precedes_authorized_action": fallback["result_approval_precedes_authorized_action"]},
+            presentation={
+                "zone_state": service.runtime.lease_status(zone_lease.lease_id).state.value,
+            },
+        )
         record({"step": 11, "status": "PROVEN", "proposal_hash": proposal_record["proposal_hash"], "ddl_hash": proposal_record["ddl_hash"]})
         _approve_via_cli(str(work), repair_wait.request_id, "repair-reviewer", "Approve exact fixed borough repair proposal.")
         repair_approval = service.records.approval(repair_wait.subject_id, "repair")
@@ -437,8 +449,18 @@ def run_rehearsal(
         record({"step": 13, "status": "PROVEN", "validation_hash": validation.validation_hash, "candidate_status": validation.status})
         record({"step": 14, "status": "PROVEN", "candidate_manifest_hash": proposal.candidate_manifest.manifest_hash})
         record({"step": 15, "status": "PROVEN", "publication_approval_hash": publication_human.approval_hash, "channel": publication_human.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True, "manifest_hash": candidate["manifest_hash"]})
-        record({"step": 16, "status": "PROVEN", "publication_evidence_hash": publication.evidence_hash, "fresh_readback_hash": publication.fresh_readback_hash})
-        record({"step": 17, "status": "PROVEN", "replacement_lease_hash": replacement.lease_hash, "old_state": service.runtime.lease_status(zone_lease.lease_id).state.value})
+        record(
+            {"step": 16, "status": "PROVEN", "publication_evidence_hash": publication.evidence_hash, "fresh_readback_hash": publication.fresh_readback_hash},
+            presentation={"readback_status": "VERIFIED"},
+        )
+        record(
+            {"step": 17, "status": "PROVEN", "replacement_lease_hash": replacement.lease_hash, "old_state": service.runtime.lease_status(zone_lease.lease_id).state.value},
+            presentation={
+                "replacement_state": service.runtime.lease_status(
+                    replacement.lease_id
+                ).state.value
+            },
+        )
         if fail_after_step == 17:
             raise RuntimeError("Injected rehearsal failure after step 17")
         if service.runtime.lease_status(zone_lease.lease_id).state != LeaseState.SUPERSEDED:

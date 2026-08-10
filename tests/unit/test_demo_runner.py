@@ -10,7 +10,7 @@ from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from reglineage.demo_runner import _console_server, run_demo
+from reglineage.demo_runner import _console_server, _display_path, run_demo
 from reglineage.replay import CacheProvisionError
 
 
@@ -41,6 +41,12 @@ class DemoRunnerTest(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
+
+    def test_repository_paths_are_presented_without_the_private_prefix(self) -> None:
+        self.assertEqual(
+            _display_path(Path.cwd() / "var" / "demo-cache"),
+            "var/demo-cache",
+        )
 
     def test_refuses_unknown_nonempty_work_directory_without_deleting_it(self) -> None:
         self.work.mkdir()

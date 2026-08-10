@@ -18,6 +18,13 @@ from reglineage.rehearsal import run_rehearsal
 from reglineage.replay import CacheProvisionError, provision_cache
 
 
+def _display_path(path: Path) -> str:
+    try:
+        return str(path.resolve(strict=False).relative_to(Path.cwd().resolve()))
+    except ValueError:
+        return str(path)
+
+
 def _validate_empty_work(path: Path) -> None:
     if path.is_symlink():
         raise RuntimeError("Demo work directory must not be a symbolic link")
@@ -179,7 +186,7 @@ def run_demo(
         flush=True,
     )
     if prepare_only:
-        print(f"Prepared cache: {cache}", flush=True)
+        print(f"Prepared cache: {_display_path(cache)}", flush=True)
         return 0
 
     _create_empty_work(work)
@@ -200,8 +207,11 @@ def run_demo(
         try:
             with _console_server(service, host, port):
                 print(f"Console: {url}", flush=True)
-                print(f"Work directory: {work}", flush=True)
-                print(f"Evidence after restoration: {evidence}", flush=True)
+                print(f"Work directory: {_display_path(work)}", flush=True)
+                print(
+                    f"Evidence after restoration: {_display_path(evidence)}",
+                    flush=True,
+                )
                 print(
                     "Ctrl-C stops the console, restores governance, saves evidence, "
                     "and exits 130.",

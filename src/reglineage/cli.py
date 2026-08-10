@@ -68,9 +68,56 @@ def _require_live_loopback_write(settings: Settings, action: str) -> None:
         )
 
 
-def _watch_taxi(service: "TaxiSlice", *, interval: float, max_polls: int) -> int:
-    from reglineage.monitoring import PULOCATION_TARGET, PollDisposition
+def _watch_taxi(
+    service: "TaxiSlice",
+    *,
+    interval: float,
+    max_polls: int,
+    present: bool = False,
+    no_color: bool = False,
+) -> int:
+    from reglineage.monitoring import MonitoringConflict, PULOCATION_TARGET, PollDisposition
     from reglineage.monitoring.service import is_fixed_borough_event
+
+    def emit(record: dict[str, object], result: object | None = None) -> None:
+        if not present:
+            _print_record(record)
+            return
+        from reglineage.demo_presenter import render_watcher_record
+
+        display = dict(record)
+        display["max_polls"] = max_polls
+        display["recovery_command"] = (
+            "reglineage taxi-watcher watch "
+            f"--interval {interval:g} --max-polls {max_polls} --present"
+        )
+        if result is not None:
+            display["observation_truth_label"] = (
+                result.observation.truth_label.value  # type: ignore[attr-defined]
+            )
+        try:
+            overall = service.runtime.lease_status("lease:overall:v1")  # type: ignore[attr-defined]
+        except KeyError:
+            pass
+        else:
+            display["unaffected_capability_states"] = (
+                {"lease_id": overall.lease.lease_id, "state": overall.state.value},
+            )
+        if display.get("terminal_state") == "BOUNDED_TIMEOUT":
+            display["exit_code"] = 3
+        elif display.get("terminal_state") == "OBSERVATION_BIND_FAILED":
+            display["exit_code"] = 4
+        elif display.get("terminal_state") == "OBSERVED_DELIVERED_BOUND":
+            display["exit_code"] = 0
+        print(
+            render_watcher_record(
+                display,
+                presentation=True,
+                is_tty=sys.stdout.isatty(),
+                no_color=no_color,
+            ),
+            flush=True,
+        )
 
     cursor = {
         event.event_id for event, _ in service.monitoring.events()  # type: ignore[attr-defined]
@@ -151,7 +198,7 @@ def _watch_taxi(service: "TaxiSlice", *, interval: float, max_polls: int) -> int
         try:
             record, result, ready = poll_record(1)
         except ValueError as exc:
-            _print_record(
+            emit(
                 {
                     "record_type": "BASELINE_NOT_READY",
                     "poll_number": 1,
@@ -196,7 +243,7 @@ def _watch_taxi(service: "TaxiSlice", *, interval: float, max_polls: int) -> int
         if result.event is not None:
             cursor.add(result.event.event_id)
         observation_cursor.add(result.observation.observation_id)
-        _print_record(record)
+        emit(record, result)
         if not ready or max_polls == 1:
             return 3
         for poll_number in range(2, max_polls + 1):
@@ -230,9 +277,17 @@ def _watch_taxi(service: "TaxiSlice", *, interval: float, max_polls: int) -> int
                 and observation is not None
                 and service.monitoring.event_delivered(event.event_id)  # type: ignore[attr-defined]
             ):
-                service.mutator.bind_observation(  # type: ignore[attr-defined]
-                    "taxi-pulocation-borough-only", event.event_id
-                )
+                try:
+                    service.mutator.bind_observation(  # type: ignore[attr-defined]
+                        "taxi-pulocation-borough-only", event.event_id
+                    )
+                except (KeyError, MonitoringConflict, ValueError) as exc:
+                    record.update(
+                        terminal_state="OBSERVATION_BIND_FAILED",
+                        binding_error=type(exc).__name__,
+                    )
+                    emit(record, result)
+                    return 4
                 success = service.monitoring.event_delivered(event.event_id)  # type: ignore[attr-defined]
                 record.update(
                     observation_id=observation.observation_id,
@@ -257,11 +312,19 @@ def _watch_taxi(service: "TaxiSlice", *, interval: float, max_polls: int) -> int
                 if poll_number == max_polls
                 else None
             )
-            _print_record(record)
+            emit(record, result)
             if success:
                 return 0
         return 3
     except KeyboardInterrupt:
+        if present:
+            emit(
+                {
+                    "record_type": "INTERRUPTED",
+                    "terminal_state": "INTERRUPTED",
+                    "exit_code": 130,
+                }
+            )
         return 130
 
 
@@ -410,6 +473,12 @@ def main(argv: list[str] | None = None) -> int:
     watcher.add_argument(
         "--delivery", choices=("all", "pending", "delivered"), default="all"
     )
+    watcher.add_argument(
+        "--present",
+        action="store_true",
+        help="Render watcher records for a human while preserving default JSONL",
+    )
+    watcher.add_argument("--no-color", action="store_true")
     inject_taxi = sub.add_parser(
         "taxi-inject", help="Inject the fixed borough-only taxi governance change"
     )
@@ -426,10 +495,37 @@ def main(argv: list[str] | None = None) -> int:
     restore = sub.add_parser("taxi-restore", help="Restore exact injected governance aspects")
     restore.add_argument("mutation_id")
     restore.add_argument("--actor", required=True)
-    rehearsal = sub.add_parser("taxi-rehearse", help="Run the deterministic 22-step terminal rehearsal")
+    rehearsal = sub.add_parser(
+        "taxi-rehearse", help="Run the deterministic 22-step terminal rehearsal"
+    )
     rehearsal.add_argument("--cache-dir", required=True)
     rehearsal.add_argument("--work-dir", required=True)
     rehearsal.add_argument("--evidence", required=True)
+    rehearsal.add_argument(
+        "--present",
+        action="store_true",
+        help="Render each completed real step for a human",
+    )
+    rehearsal.add_argument("--no-color", action="store_true")
+    demo = sub.add_parser(
+        "demo", help="Prepare and run the terminal-first Evidence Console demo"
+    )
+    demo.add_argument("--cache-dir", required=True)
+    demo.add_argument("--work-dir", required=True)
+    demo.add_argument("--evidence", required=True)
+    demo.add_argument("--host", default="127.0.0.1")
+    demo.add_argument("--port", type=int, default=8000)
+    demo.add_argument(
+        "--offline",
+        action="store_true",
+        help="Require the pinned cache to exist; never fetch",
+    )
+    demo.add_argument(
+        "--prepare-only",
+        action="store_true",
+        help="Verify/provision the pinned cache and exit",
+    )
+    demo.add_argument("--no-color", action="store_true")
 
     args = parser.parse_args(argv)
     if args.command == "mcp":
@@ -437,15 +533,146 @@ def main(argv: list[str] | None = None) -> int:
 
         run_mcp_stdio()
         return 0
-    if args.command == "taxi-rehearse":
-        from reglineage.rehearsal import run_rehearsal
+    if args.command == "demo":
+        from reglineage.demo_presenter import (
+            render_rehearsal_footer,
+            render_rehearsal_header,
+            render_rehearsal_step,
+        )
+        from reglineage.demo_runner import run_demo
 
-        _print(
-            run_rehearsal(
+        if not args.prepare_only:
+            print(
+                render_rehearsal_header(
+                    presentation=True,
+                    is_tty=sys.stdout.isatty(),
+                    no_color=args.no_color,
+                ),
+                flush=True,
+            )
+        observed_steps: list[dict[str, object]] = []
+
+        def present_step(step: dict[str, object]) -> None:
+            observed_steps.append(dict(step))
+            print(
+                render_rehearsal_step(
+                    step,
+                    presentation=True,
+                    is_tty=sys.stdout.isatty(),
+                    no_color=args.no_color,
+                ),
+                flush=True,
+            )
+
+        try:
+            status = run_demo(
                 cache_dir=args.cache_dir,
                 work_dir=args.work_dir,
                 evidence_path=args.evidence,
+                host=args.host,
+                port=args.port,
+                offline=args.offline,
+                prepare_only=args.prepare_only,
+                step_observer=None if args.prepare_only else present_step,
             )
+        except Exception as exc:
+            if not args.prepare_only:
+                print(
+                    render_rehearsal_footer(
+                        {
+                            "status": "FAILED",
+                            "steps": observed_steps,
+                            "error_type": type(exc).__name__,
+                        },
+                        presentation=True,
+                        is_tty=sys.stdout.isatty(),
+                        no_color=args.no_color,
+                    ),
+                    flush=True,
+                )
+            raise
+        if not args.prepare_only and Path(args.evidence).is_file():
+            evidence = json.loads(Path(args.evidence).read_text(encoding="utf-8"))
+            print(
+                render_rehearsal_footer(
+                    evidence,
+                    presentation=True,
+                    is_tty=sys.stdout.isatty(),
+                    no_color=args.no_color,
+                ),
+                flush=True,
+            )
+        return status
+    if args.command == "taxi-rehearse":
+        from reglineage.rehearsal import run_rehearsal
+
+        if not args.present:
+            _print(
+                run_rehearsal(
+                    cache_dir=args.cache_dir,
+                    work_dir=args.work_dir,
+                    evidence_path=args.evidence,
+                )
+            )
+            return 0
+        from reglineage.demo_presenter import (
+            render_rehearsal_footer,
+            render_rehearsal_header,
+            render_rehearsal_step,
+        )
+
+        print(
+            render_rehearsal_header(
+                presentation=True,
+                is_tty=sys.stdout.isatty(),
+                no_color=args.no_color,
+            ),
+            flush=True,
+        )
+        observed_steps: list[dict[str, object]] = []
+
+        def present_step(step: dict[str, object]) -> None:
+            observed_steps.append(dict(step))
+            print(
+                render_rehearsal_step(
+                    step,
+                    presentation=True,
+                    is_tty=sys.stdout.isatty(),
+                    no_color=args.no_color,
+                ),
+                flush=True,
+            )
+
+        try:
+            evidence = run_rehearsal(
+                cache_dir=args.cache_dir,
+                work_dir=args.work_dir,
+                evidence_path=args.evidence,
+                step_observer=present_step,
+            )
+        except Exception as exc:
+            print(
+                render_rehearsal_footer(
+                    {
+                        "status": "FAILED",
+                        "steps": observed_steps,
+                        "error_type": type(exc).__name__,
+                    },
+                    presentation=True,
+                    is_tty=sys.stdout.isatty(),
+                    no_color=args.no_color,
+                ),
+                flush=True,
+            )
+            raise
+        print(
+            render_rehearsal_footer(
+                evidence,
+                presentation=True,
+                is_tty=sys.stdout.isatty(),
+                no_color=args.no_color,
+            ),
+            flush=True,
         )
         return 0
     if args.command == "taxi-approve":
@@ -488,6 +715,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 _print(value)
             elif args.command == "taxi-watcher":
+                if args.action != "watch" and (args.present or args.no_color):
+                    parser.error("--present/--no-color apply only to taxi-watcher watch")
                 if args.action == "poll":
                     _print(service.poller.poll_and_assess(service.runtime))
                 elif args.action == "events":
@@ -519,6 +748,8 @@ def main(argv: list[str] | None = None) -> int:
                         service,
                         interval=args.interval,
                         max_polls=args.max_polls,
+                        present=args.present,
+                        no_color=args.no_color,
                     )
             elif args.command == "taxi-inject":
                 mutation_id = "taxi-pulocation-borough-only"

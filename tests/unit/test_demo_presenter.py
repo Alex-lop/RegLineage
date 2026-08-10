@@ -331,6 +331,24 @@ class DemoPresenterTest(unittest.TestCase):
         self.assertIn("exit 130", interrupted)
         self.assertIn("no success claimed", interrupted)
 
+        bind_failed = render_watcher_record(
+            {
+                "record_type": "POLL",
+                "terminal_state": "OBSERVATION_BIND_FAILED",
+                "binding_error": "MonitoringConflict",
+                "exit_code": 4,
+                "recovery_command": "reglineage taxi-watcher watch --present",
+            },
+            presentation=True,
+            is_tty=False,
+            environ={},
+        )
+        self.assertIn("[BIND FAILED]", bind_failed)
+        self.assertIn("exit 4", bind_failed)
+        self.assertIn("MonitoringConflict", bind_failed)
+        self.assertIn("[RECOVER]", bind_failed)
+        self.assertIn("not success", bind_failed)
+
     def test_secret_raw_row_and_control_fields_are_never_rendered(self) -> None:
         sentinel_values = (
             "raw-trip-identifier-999",

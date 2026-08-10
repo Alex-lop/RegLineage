@@ -569,6 +569,19 @@ def render_watcher_record(
                     color=color,
                 )
             )
+    elif terminal_state == "OBSERVATION_BIND_FAILED":
+        parts = ["Durable observation binding failed", "exit 4", "not success"]
+        _add_value(parts, record, "binding_error", label="error")
+        lines.append(_watch_line("BIND FAILED", parts, "red", color=color))
+        if _present(record, "recovery_command"):
+            lines.append(
+                _watch_line(
+                    "RECOVER",
+                    [_safe_text(record["recovery_command"])],
+                    "yellow",
+                    color=color,
+                )
+            )
 
     return "\n".join(lines) if lines else _watch_line(
         "WATCHER", ["NOT_AVAILABLE"], "gray", color=color

@@ -177,10 +177,10 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             root = Path(temporary)
             cache, _ = fixture_cache(root)
             evidence_path = root / "evidence.json"
-            observed_steps: list[int] = []
+            observed_steps: list[dict[str, object]] = []
 
             def observe(step) -> None:
-                observed_steps.append(int(step["step"]))
+                observed_steps.append(dict(step))
                 step["status"] = "TAMPERED_PRESENTER_COPY"
 
             def capture(service: TaxiSlice, steps) -> None:
@@ -210,8 +210,16 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                 step_observer=observe,
                 before_restore=capture,
             )
-            self.assertEqual(observed_steps, list(range(1, 23)))
+            self.assertEqual(
+                [item["step"] for item in observed_steps], list(range(1, 23))
+            )
+            self.assertEqual(observed_steps[9]["zone_state"], "SUSPENDED")
+            self.assertEqual(observed_steps[9]["overall_state"], "ACTIVE")
+            self.assertEqual(observed_steps[15]["readback_status"], "VERIFIED")
+            self.assertEqual(observed_steps[16]["replacement_state"], "ACTIVE")
             self.assertTrue(all(item["status"] == "PROVEN" for item in evidence["steps"]))
+            self.assertNotIn("zone_state", evidence["steps"][9])
+            self.assertNotIn("replacement_state", evidence["steps"][16])
             self.assertTrue(evidence["capture_interrupted"])
             self.assertIsNotNone(evidence["restoration"])
             self.assertEqual(

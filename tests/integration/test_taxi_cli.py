@@ -20,7 +20,7 @@ from reglineage.canonical import canonical_sha256
 from reglineage.cli import _require_live_loopback_write, _watch_taxi, main
 from reglineage.composition import TaxiSlice
 from reglineage.config import Settings
-from reglineage.monitoring import AspectSnapshot, PULOCATION_TARGET
+from reglineage.monitoring import AspectSnapshot, MonitoringConflict, PULOCATION_TARGET
 from reglineage.replay import ZONE_TOOL_ID, ZONE_VERSION
 from reglineage.runtime import LeaseState
 from tests.replay.support import fixture_cache
@@ -177,8 +177,28 @@ class TaxiCLITest(unittest.TestCase):
                             "--max-polls",
                             "1",
                         )
-                    )
+                )
                 self.assertEqual(caught.exception.code, 2)
+
+    def test_watch_presentation_is_opt_in_plain_text_with_timeout_recovery(self) -> None:
+        output = io.StringIO()
+        with redirect_stdout(output), patch("reglineage.cli.time.sleep", return_value=None):
+            status = _watch_taxi(
+                self.service,
+                interval=0.01,
+                max_polls=2,
+                present=True,
+                no_color=True,
+            )
+        rendered = output.getvalue()
+        self.assertEqual(status, 3)
+        self.assertIn("[READY]", rendered)
+        self.assertIn("[TIMEOUT]", rendered)
+        self.assertIn("exit 3", rendered)
+        self.assertIn("taxi-watcher watch --interval 0.01 --max-polls 2 --present", rendered)
+        self.assertNotIn("\x1b", rendered)
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(rendered.splitlines()[0])
 
     def test_watch_interruption_uses_conventional_status(self) -> None:
         with patch.object(
@@ -281,6 +301,22 @@ class TaxiCLITest(unittest.TestCase):
         self.assertEqual(status, 3)
         self.assertFalse(records[-1]["delivered"])
         self.assertEqual(records[-1]["terminal_state"], "BOUNDED_TIMEOUT")
+
+    def test_observation_binding_failure_is_structured_and_distinct(self) -> None:
+        output = io.StringIO()
+        with redirect_stdout(output), patch(
+            "reglineage.cli.time.sleep", side_effect=lambda _: self._inject()
+        ), patch.object(
+            self.service.mutator,
+            "bind_observation",
+            side_effect=MonitoringConflict("substituted durable observation"),
+        ):
+            status = _watch_taxi(self.service, interval=0.01, max_polls=2)
+        record = self._records(output.getvalue())[-1]
+        self.assertEqual(status, 4)
+        self.assertEqual(record["terminal_state"], "OBSERVATION_BIND_FAILED")
+        self.assertEqual(record["binding_error"], "MonitoringConflict")
+        self.assertNotIn("substituted durable observation", output.getvalue())
 
     def test_taxi_inject_requires_actor_and_interactive_tty(self) -> None:
         with self.assertRaises(SystemExit) as missing_actor:
