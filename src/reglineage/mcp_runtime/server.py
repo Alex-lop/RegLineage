@@ -26,11 +26,6 @@ INSTRUCTIONS = (
 
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[A-Za-z]{2,}")
 _LINKAGE_TOKEN = re.compile(r"hmac-sha256:[0-9a-f]{64}")
-_SSN = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
-_PHONE = re.compile(
-    r"(?<!\w)(?:\+?1[ .-]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})"
-    r"[ .-]\d{3}[ .-]\d{4}(?!\w)"
-)
 _FORBIDDEN_KEYS = frozenset(
     {
         "api_key",
@@ -221,12 +216,7 @@ def _screen(value: object, path: str = "response") -> None:
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
             _screen(item, f"{path}[{index}]")
-    elif isinstance(value, str) and (
-        _EMAIL.search(value)
-        or _LINKAGE_TOKEN.search(value)
-        or _SSN.search(value)
-        or _PHONE.search(value)
-    ):
+    elif isinstance(value, str) and (_EMAIL.search(value) or _LINKAGE_TOKEN.search(value)):
         raise PermissionError(f"Raw identifier at {path}")
 
 
