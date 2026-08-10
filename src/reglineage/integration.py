@@ -220,6 +220,11 @@ class IntegrationStore:
         now: datetime,
     ) -> HumanApproval:
         request = self.load("approval_request", request_id)
+        if reviewer == request["client_id"]:
+            raise PermissionError("A client cannot approve its own request")
+        requested_at = datetime.fromisoformat(str(request["requested_at"]))
+        if now <= requested_at:
+            raise PermissionError("Approval must follow the durable approval request")
         approval_id = f"{request['approval_kind']}-approval:{request['subject_id']}"
         try:
             prior = self.load("human_approval", approval_id)

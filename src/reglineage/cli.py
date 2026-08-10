@@ -199,6 +199,10 @@ def main(argv: list[str] | None = None) -> int:
     approve_taxi.add_argument("request_id")
     approve_taxi.add_argument("--reviewer", required=True)
     approve_taxi.add_argument("--rationale", required=True)
+    repair_taxi = sub.add_parser(
+        "taxi-repair", help="Start or resume the fixed staged taxi repair"
+    )
+    repair_taxi.add_argument("lease_id")
     restore = sub.add_parser("taxi-restore", help="Restore exact injected governance aspects")
     restore.add_argument("mutation_id")
     restore.add_argument("--actor", required=True)
@@ -224,8 +228,27 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
-    if args.command in {"taxi-replay", "taxi-watcher", "taxi-approve", "taxi-restore"}:
-        from reglineage.composition import TaxiSlice
+    if args.command == "taxi-approve":
+        from reglineage.integration import IntegrationStore
+
+        settings = Settings.from_env()
+        _confirm("APPROVE", args.request_id)
+        _print(
+            IntegrationStore(settings.taxi_root / "integration.sqlite").approve(
+                args.request_id,
+                reviewer=args.reviewer,
+                rationale=args.rationale,
+                now=datetime.now(timezone.utc),
+            )
+        )
+        return 0
+    if args.command in {
+        "taxi-replay",
+        "taxi-watcher",
+        "taxi-repair",
+        "taxi-restore",
+    }:
+        from reglineage.composition import RepairAwaitingApproval, TaxiSlice
 
         settings = Settings.from_env()
         service = TaxiSlice(
@@ -249,16 +272,38 @@ def main(argv: list[str] | None = None) -> int:
                     if args.action == "poll"
                     else service.monitoring.pending_events()
                 )
-            elif args.command == "taxi-approve":
-                _confirm("APPROVE", args.request_id)
-                _print(
-                    service.approve_request(
-                        args.request_id,
-                        reviewer=args.reviewer,
-                        rationale=args.rationale,
+            elif args.command == "taxi-repair":
+                if settings.live_datahub:
+                    _require_live_loopback_write(settings, "Governed taxi repair")
+                lease = service.runtime.lease_status(args.lease_id).lease
+                try:
+                    proposal, validation, publication, replacement = service.repair(
+                        lease,
                         now=datetime.now(timezone.utc),
                     )
-                )
+                except RepairAwaitingApproval as pending:
+                    _print(
+                        {
+                            "state": pending.state,
+                            "approval_kind": pending.approval_kind,
+                            "approval_request_id": pending.request_id,
+                            "subject_id": pending.subject_id,
+                            "subject_hash": pending.subject_hash,
+                            "next_action": (
+                                "reglineage taxi-approve " + pending.request_id
+                            ),
+                        }
+                    )
+                else:
+                    _print(
+                        {
+                            "state": "COMPLETED",
+                            "proposal_hash": proposal.proposal_hash,
+                            "validation_hash": validation.validation_hash,
+                            "publication_evidence_hash": publication.evidence_hash,
+                            "replacement_lease_hash": replacement.lease_hash,
+                        }
+                    )
             else:
                 _confirm("RESTORE GOVERNANCE", args.mutation_id)
                 if settings.live_datahub:

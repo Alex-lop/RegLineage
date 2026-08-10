@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -10,7 +11,13 @@ from typing import Callable, Mapping
 import duckdb
 
 from reglineage.canonical import canonical_data, canonical_sha256
-from reglineage.integration import AnalysisPlan, HumanApproval, IntegrationStore, hashed
+from reglineage.integration import (
+    AnalysisPlan,
+    ApprovalRequest,
+    HumanApproval,
+    IntegrationStore,
+    hashed,
+)
 from reglineage.monitoring import (
     ContextPatch,
     ContextPatchService,
@@ -64,6 +71,18 @@ DEFAULT_WINDOW = {
     "start_at": "2024-01-01T00:00:00",
     "end_at": "2024-02-01T00:00:00",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class RepairAwaitingApproval(RuntimeError):
+    approval_kind: str
+    request_id: str
+    subject_id: str
+    subject_hash: str
+    state: str = "AWAITING_HUMAN_APPROVAL"
+
+    def __str__(self) -> str:
+        return f"{self.state}: {self.approval_kind} {self.request_id}"
 
 
 class GovernedToolRegistry:
@@ -212,6 +231,69 @@ class TaxiSlice:
             raise PermissionError("Approval is not the authoritative durable human record")
         return persisted
 
+    def _authoritative_plan(
+        self,
+        plan: AnalysisPlan,
+        approval: HumanApproval,
+        *,
+        require_current_authorization: bool = True,
+    ) -> tuple[HumanApproval, object]:
+        if self.records.load("analysis_plan", plan.plan_id) != canonical_data(plan):
+            raise PermissionError("Plan is not the authoritative durable record")
+        approval = self._persisted_approval(
+            approval,
+            subject_id=plan.plan_id,
+            approval_kind="plan",
+        )
+        if approval.subject_hash != plan.plan_hash or approval.approval_kind != "plan":
+            raise PermissionError("Plan approval does not bind this exact plan")
+        request = self.records.load("approval_request", f"plan-request:{plan.plan_id}")
+        if (
+            request["approval_kind"] != "plan"
+            or request["subject_id"] != plan.plan_id
+            or request["subject_hash"] != plan.plan_hash
+            or request["client_id"] != plan.client_id
+            or approval.client_id != plan.client_id
+            or approval.approved_at <= datetime.fromisoformat(str(request["requested_at"]))
+        ):
+            raise PermissionError("Plan approval does not follow the exact durable request")
+        registry = self.registry if require_current_authorization else self.registry._registry
+        manifest = registry.resolve(plan.tool_id, plan.tool_version)
+        if manifest.manifest_hash != plan.manifest_hash:
+            raise PermissionError("Plan does not bind the current registered manifest")
+        return approval, manifest
+
+    def _approval_for_request(
+        self,
+        request: ApprovalRequest,
+        *,
+        subject_kind: str,
+        subject: object,
+    ) -> HumanApproval | None:
+        if self.records.load("approval_request", request.request_id) != canonical_data(
+            request
+        ):
+            raise PermissionError("Approval request is not the authoritative durable record")
+        if self.records.load(subject_kind, request.subject_id) != canonical_data(subject):
+            raise PermissionError("Approval subject is not the authoritative durable record")
+        try:
+            approval = self.records.approval(request.subject_id, request.approval_kind)
+        except KeyError:
+            return None
+        if (
+            approval.approval_kind != request.approval_kind
+            or approval.subject_id != request.subject_id
+            or approval.subject_hash != request.subject_hash
+            or approval.client_id != request.client_id
+        ):
+            raise PermissionError("Approval does not bind the exact durable request")
+        if approval.approved_at <= request.requested_at:
+            raise PermissionError("Approval does not follow the durable request")
+        proposed_at = getattr(subject, "proposed_at", None)
+        if proposed_at is not None and approval.approved_at <= proposed_at:
+            raise PermissionError("Approval does not follow durable subject creation")
+        return approval
+
     def _fresh_governance_check(self, lease: CapabilityLease) -> None:
         if lease.tool_id == OVERALL_TOOL_ID:
             return
@@ -235,26 +317,13 @@ class TaxiSlice:
             raise BoundaryDenied("Fresh DataHub lineage differs from the capability")
 
     def request_plan_approval(self, plan: AnalysisPlan, *, now: datetime):
+        if now < plan.created_at:
+            raise ValueError("Plan approval request predates the durable plan")
         return self.records.request_approval(
             "plan",
             plan.plan_id,
             plan.plan_hash,
             client_id=plan.client_id,
-            now=now,
-        )
-
-    def approve_request(
-        self,
-        request_id: str,
-        *,
-        reviewer: str,
-        rationale: str,
-        now: datetime,
-    ) -> HumanApproval:
-        return self.records.approve(
-            request_id,
-            reviewer=reviewer,
-            rationale=rationale,
             now=now,
         )
 
@@ -325,17 +394,9 @@ class TaxiSlice:
         lease_id: str,
         now: datetime,
     ) -> CapabilityLease:
-        persisted_plan = self.records.load("analysis_plan", plan.plan_id)
-        if persisted_plan != canonical_data(plan):
-            raise PermissionError("Plan is not the authoritative durable record")
-        approval = self._persisted_approval(
-            approval,
-            subject_id=plan.plan_id,
-            approval_kind="plan",
-        )
-        manifest = self.registry.resolve(plan.tool_id, plan.tool_version)
-        if approval.subject_hash != plan.plan_hash or approval.approval_kind != "plan":
-            raise PermissionError("Plan approval does not bind this exact plan")
+        approval, manifest = self._authoritative_plan(plan, approval)
+        if now <= approval.approved_at:
+            raise PermissionError("Plan approval must precede lease issuance")
         lease = self._lease(
             lease_id=lease_id,
             tool_id=plan.tool_id,
@@ -369,6 +430,27 @@ class TaxiSlice:
         result_id: str,
         now: datetime,
     ) -> ResultCandidate:
+        approval, manifest = self._authoritative_plan(
+            plan, approval, require_current_authorization=False
+        )
+        expected_lease = self._lease(
+            lease_id=lease.lease_id,
+            tool_id=plan.tool_id,
+            tool_version=plan.tool_version,
+            scope=manifest.lease_scope,
+            source_watermark=plan.source_watermark,
+            approval_hashes=(approval.approval_hash,),
+            policy_hash=plan.policy_hash,
+            permission_hash=plan.permission_hash,
+            metadata_hashes=plan.metadata_hashes,
+            lineage_hashes=plan.lineage_hashes,
+            policy_epoch=plan.policy_epoch,
+            client_id=plan.client_id,
+            client_kind=plan.client_kind,
+            issued_at=lease.issued_at,
+        )
+        if lease != expected_lease:
+            raise PermissionError("Lease does not bind the authoritative approved plan")
         status = self.runtime.lease_status(lease.lease_id)
         self._fresh_governance_check(lease)
         source = self.runtime.enforce_boundary(
@@ -414,6 +496,8 @@ class TaxiSlice:
         return result
 
     def request_result_approval(self, result: ResultCandidate, *, client_id: str, now: datetime):
+        if now < result.created_at:
+            raise ValueError("Result approval request predates the sealed candidate")
         return self.records.request_approval(
             "result", result.result_id, result.result_hash, client_id=client_id, now=now
         )
@@ -437,6 +521,18 @@ class TaxiSlice:
             subject_id=result.result_id,
             approval_kind="result",
         )
+        request = self.records.load(
+            "approval_request", f"result-request:{result.result_id}"
+        )
+        if (
+            request["approval_kind"] != "result"
+            or request["subject_id"] != result.result_id
+            or request["subject_hash"] != result.result_hash
+            or approval.client_id != request["client_id"]
+            or approval.approved_at <= datetime.fromisoformat(str(request["requested_at"]))
+            or now <= approval.approved_at
+        ):
+            raise PermissionError("Result approval does not precede this exact release")
         plan_approval = self._persisted_approval(
             plan_approval,
             subject_id=plan_approval.subject_id,
@@ -475,7 +571,6 @@ class TaxiSlice:
         self,
         zone_lease: CapabilityLease,
         *,
-        actor: str,
         now: datetime,
         on_suspended: Callable[[], None] | None = None,
     ) -> tuple[RepairProposal, CandidateValidation, PublicationReadbackEvidence, CapabilityLease]:
@@ -494,6 +589,7 @@ class TaxiSlice:
         )
         event = self.monitoring.event(event_id)
         pending = self.runtime.lease_status(zone_lease.lease_id)
+        newly_pending = pending.state == LeaseState.PENDING_REVALIDATION
         try:
             self.runtime.enforce_boundary(
                 zone_lease.lease_id,
@@ -502,7 +598,7 @@ class TaxiSlice:
                 approval_hash=zone_lease.approval_hashes[0],
                 expected_fencing_epoch=pending.fencing_epoch,
                 expected_policy_epoch=pending.policy_epoch,
-                now=now + timedelta(milliseconds=1),
+                now=now,
             )
         except BoundaryDenied:
             pass
@@ -519,29 +615,57 @@ class TaxiSlice:
                 self.datahub.read_governance_snapshot(PULOCATION_TARGET).snapshot_hash
                 == mutation.injected_snapshot_hash
             ),
-            now=now + timedelta(seconds=1),
+            now=now,
         )
-        if on_suspended is not None:
+        if newly_pending and on_suspended is not None:
             on_suspended()
-        proposal = propose_borough_repair(
-            event,
-            source_snapshot_hashes=self.source_snapshot_hashes(),
-            proposed_at=now + timedelta(seconds=2),
+        prior_proposal = next(
+            (
+                item
+                for item in self.records.list("repair_proposal")
+                if item["event_id"] == event_id
+            ),
+            None,
         )
-        self.records.save("repair_proposal", proposal, actor="fixed-repair-recipe", created_at=proposal.proposed_at)
+        if prior_proposal is None:
+            proposal = propose_borough_repair(
+                event,
+                source_snapshot_hashes=self.source_snapshot_hashes(),
+                proposed_at=now,
+            )
+            self.records.save(
+                "repair_proposal",
+                proposal,
+                actor="fixed-repair-recipe",
+                created_at=proposal.proposed_at,
+            )
+        else:
+            proposal = propose_borough_repair(
+                event,
+                source_snapshot_hashes=tuple(prior_proposal["source_snapshot_hashes"]),
+                proposed_at=datetime.fromisoformat(str(prior_proposal["proposed_at"])),
+            )
+            if canonical_data(proposal) != prior_proposal:
+                raise RuntimeError("Durable repair proposal reconstruction differs")
         request = self.records.request_approval(
             "repair",
             proposal.proposal_id,
             proposal.proposal_hash,
             client_id="repair-orchestrator",
-            now=now + timedelta(seconds=3),
+            now=proposal.proposed_at + timedelta(microseconds=1),
         )
-        approval = self.records.approve(
-            request.request_id,
-            reviewer=actor,
-            rationale="Approve exact fixed borough repair proposal.",
-            now=now + timedelta(seconds=4),
+        approval = self._approval_for_request(
+            request,
+            subject_kind="repair_proposal",
+            subject=proposal,
         )
+        if approval is None:
+            raise RepairAwaitingApproval(
+                "repair",
+                request.request_id,
+                proposal.proposal_id,
+                proposal.proposal_hash,
+            )
         repair_approval = replay_hashed(
             RepairApprovalEvidence,
             approval_id=approval.approval_id,
@@ -565,11 +689,11 @@ class TaxiSlice:
             policy_epoch=snapshot.source_version,
             client_id="repair-orchestrator",
             client_kind="reglineage-terminal",
-            issued_at=now + timedelta(seconds=5),
+            issued_at=approval.approved_at + timedelta(microseconds=1),
         )
         repair_status = self.runtime.issue_lease(
             repair_lease,
-            actor=actor,
+            actor=approval.reviewer_attribution,
             idempotency_key="issue:lease:borough-repair:v1",
         )
         self._fresh_governance_check(repair_lease)
@@ -580,7 +704,7 @@ class TaxiSlice:
             approval_hash=repair_approval.approval_hash,
             expected_fencing_epoch=repair_status.fencing_epoch,
             expected_policy_epoch=repair_status.policy_epoch,
-            now=now + timedelta(seconds=6),
+            now=approval.approved_at + timedelta(microseconds=2),
         )
         validation = create_borough_candidate(
             self.replay_db,
@@ -589,7 +713,7 @@ class TaxiSlice:
             database_commit_grant=database_grant,
             runtime=self.runtime,
             repair_lease=repair_lease,
-            validated_at=now + timedelta(seconds=7),
+            validated_at=approval.approved_at + timedelta(microseconds=3),
         )
         observed_validation = monitoring_hashed(
             RepairValidationEvidence,
@@ -610,8 +734,8 @@ class TaxiSlice:
             observed_validation.evidence_hash,
             reviewer="context-reviewer",
             rationale="Accept observed candidate validation for ContextPatch review.",
-            approved_at=now + timedelta(seconds=8),
-            expires_at=now + timedelta(hours=1),
+            approved_at=validation.validated_at + timedelta(microseconds=1),
+            expires_at=validation.validated_at + timedelta(hours=1),
         )
         patch = monitoring_hashed(
             ContextPatch,
@@ -628,8 +752,8 @@ class TaxiSlice:
             confidence=1.0,
             submitter_attribution="repair-orchestrator",
             owner="urn:li:corpuser:reglineage_probe_data_owner",
-            effective_at=now + timedelta(seconds=8),
-            expires_at=now + timedelta(days=30),
+            effective_at=validation.validated_at + timedelta(microseconds=1),
+            expires_at=validation.validated_at + timedelta(days=30),
             prior_behavior="Group approved aggregate by pickup zone.",
             proposed_behavior="Group approved aggregate by borough with cohort suppression.",
             tool_versions=((ZONE_TOOL_ID, "v1"), (BOROUGH_TOOL_ID, "v2")),
@@ -641,31 +765,66 @@ class TaxiSlice:
             patch,
             actor=patch.submitter_attribution,
             idempotency_key=f"draft:{patch.patch_hash}",
-            now=now + timedelta(seconds=9),
+            now=validation.validated_at + timedelta(microseconds=2),
         )
-        self.patches.validate_patch(patch.patch_hash, actor="context-validator", now=now + timedelta(seconds=10))
-        self.patches.request_review(patch.patch_hash, actor="context-validator", now=now + timedelta(seconds=11))
+        self.patches.validate_patch(
+            patch.patch_hash,
+            actor="context-validator",
+            now=validation.validated_at + timedelta(microseconds=3),
+        )
+        self.patches.request_review(
+            patch.patch_hash,
+            actor="context-validator",
+            now=validation.validated_at + timedelta(microseconds=4),
+        )
         manifest = build_publication_manifest(patch, observed_validation, validation_approval)
+        self.records.save(
+            "publication_manifest",
+            manifest,
+            actor="repair-orchestrator",
+            created_at=validation.validated_at + timedelta(microseconds=5),
+        )
+        publication_binding = {
+            "binding_id": proposal.proposal_id,
+            "proposal_hash": proposal.proposal_hash,
+            "publication_id": manifest.manifest_id,
+            "publication_hash": manifest.manifest_hash,
+        }
+        self.records.save(
+            "repair_publication_binding",
+            {
+                **publication_binding,
+                "stage_hash": canonical_sha256(publication_binding),
+            },
+            actor="repair-orchestrator",
+            created_at=validation.validated_at + timedelta(microseconds=5),
+        )
         publication_request = self.records.request_approval(
             "publication",
             manifest.manifest_id,
             manifest.manifest_hash,
             client_id="repair-orchestrator",
-            now=now + timedelta(seconds=12),
+            now=validation.validated_at + timedelta(microseconds=6),
         )
-        publication_human = self.records.approve(
-            publication_request.request_id,
-            reviewer="publication-reviewer",
-            rationale="Approve exact ContextPatch and publication manifest.",
-            now=now + timedelta(seconds=13),
+        publication_human = self._approval_for_request(
+            publication_request,
+            subject_kind="publication_manifest",
+            subject=manifest,
         )
+        if publication_human is None:
+            raise RepairAwaitingApproval(
+                "publication",
+                publication_request.request_id,
+                manifest.manifest_id,
+                manifest.manifest_hash,
+            )
         publication_approval = self.patches.approve_publication(
             patch.patch_hash,
             manifest,
             reviewer=publication_human.reviewer_attribution,
             rationale=publication_human.rationale,
             approved_at=publication_human.approved_at,
-            expires_at=now + timedelta(hours=1),
+            expires_at=publication_human.approved_at + timedelta(hours=1),
         )
         publication_lease = self._lease(
             lease_id="lease:borough-publication:v1",
@@ -681,7 +840,7 @@ class TaxiSlice:
             policy_epoch=snapshot.source_version,
             client_id="publication-boundary",
             client_kind="reglineage-terminal",
-            issued_at=now + timedelta(seconds=14),
+            issued_at=publication_human.approved_at + timedelta(microseconds=1),
         )
         publication_status = self.runtime.issue_lease(
             publication_lease,
@@ -696,12 +855,12 @@ class TaxiSlice:
             approval_hash=publication_approval.approval_hash,
             expected_fencing_epoch=publication_status.fencing_epoch,
             expected_policy_epoch=publication_status.policy_epoch,
-            now=now + timedelta(seconds=15),
+            now=publication_human.approved_at + timedelta(microseconds=2),
         )
         receipt = self.patches.publish(
             manifest,
             publication_approval.approval_hash,
-            now=now + timedelta(seconds=16),
+            now=publication_human.approved_at + timedelta(microseconds=3),
         )
         if not receipt.verified:
             raise RuntimeError("Database success plus DataHub failure cannot activate")
@@ -714,7 +873,7 @@ class TaxiSlice:
             publication_grant_hash=canonical_sha256(publication_grant),
             publication_receipt_hash=receipt.receipt_hash,
             fresh_readback_hash=readback_hash,
-            verified_at=now + timedelta(seconds=17),
+            verified_at=publication_human.approved_at + timedelta(microseconds=4),
         )
         self.datahub.authorize_publication_evidence(publication, manifest)
         replacement = self._lease(
@@ -731,7 +890,7 @@ class TaxiSlice:
             policy_epoch=snapshot.source_version,
             client_id="replacement-registration",
             client_kind="reglineage-runtime",
-            issued_at=now + timedelta(seconds=18),
+            issued_at=publication_human.approved_at + timedelta(microseconds=5),
             replacement_for=zone_lease.lease_id,
         )
         replacement_status = self.runtime.issue_lease(
@@ -762,7 +921,7 @@ class TaxiSlice:
             idempotency_key="supersede:zone-v1:borough-v2",
             expected_fencing_epoch=old.fencing_epoch,
             datahub_readback_verified=self.datahub.verify_publication_evidence(publication),
-            now=now + timedelta(seconds=19),
+            now=publication_human.approved_at + timedelta(microseconds=6),
         )
         return proposal, validation, publication, replacement
 

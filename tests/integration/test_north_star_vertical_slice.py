@@ -10,13 +10,21 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import anyio
+import duckdb
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from reglineage.agent.egress import EgressBoundary, EgressViolation, screen
-from reglineage.composition import TaxiSlice, create_mcp_backend
+from reglineage.composition import RepairAwaitingApproval, TaxiSlice, create_mcp_backend
 from reglineage.canonical import canonical_json, canonical_sha256
-from reglineage.integration import HumanApproval, IntegrationStore, hashed as integration_hashed
+from reglineage.integration import (
+    AnalysisPlan,
+    HumanApproval,
+    IntegrationStore,
+    hashed as integration_hashed,
+)
+from reglineage.mcp_backend import ComposedTerminalBackend
+from reglineage.mcp_runtime.server import TOOLS
 from reglineage.monitoring import AspectSnapshot, PULOCATION_TARGET
 from reglineage.rehearsal import run_rehearsal
 from reglineage.replay import BOROUGH_TOOL_ID, ZONE_TOOL_ID, ZONE_VERSION
@@ -26,6 +34,11 @@ from tests.replay.support import FIXTURES, fixture_cache
 
 
 class NorthStarVerticalSliceTest(unittest.TestCase):
+    def test_orchestrator_and_mcp_expose_no_approval_mutation(self) -> None:
+        self.assertFalse(hasattr(TaxiSlice, "approve_request"))
+        self.assertFalse(hasattr(ComposedTerminalBackend, "approve_request"))
+        self.assertFalse(any(item.handler.startswith("approve") for item in TOOLS))
+
     @staticmethod
     def _zone_execution(root: Path) -> tuple[TaxiSlice, object, object, object]:
         _, info = fixture_cache(root)
@@ -45,7 +58,7 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             },
         )
         request = service.request_plan_approval(plan, now=now + timedelta(milliseconds=1))
-        approval = service.approve_request(
+        approval = service.records.approve(
             request.request_id,
             reviewer="race-plan-reviewer",
             rationale="Approve exact fixture race plan.",
@@ -68,6 +81,36 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
         )
         service.mutator.await_observation(mutation.mutation_id, service.poller, service.runtime)
 
+    @staticmethod
+    def _complete_repair(
+        service: TaxiSlice,
+        lease: object,
+        now: datetime,
+        *,
+        on_suspended=None,
+    ):
+        with unittest.TestCase().assertRaises(RepairAwaitingApproval) as first:
+            service.repair(lease, now=now, on_suspended=on_suspended)
+        if first.exception.approval_kind != "repair":
+            raise AssertionError("repair did not pause for repair approval")
+        service.records.approve(
+            first.exception.request_id,
+            reviewer="repair-reviewer",
+            rationale="Approve exact fixed borough repair proposal.",
+            now=now + timedelta(seconds=4),
+        )
+        with unittest.TestCase().assertRaises(RepairAwaitingApproval) as second:
+            service.repair(lease, now=now + timedelta(seconds=10))
+        if second.exception.approval_kind != "publication":
+            raise AssertionError("repair did not pause for publication approval")
+        service.records.approve(
+            second.exception.request_id,
+            reviewer="publication-reviewer",
+            rationale="Approve exact ContextPatch and publication manifest.",
+            now=now + timedelta(seconds=14),
+        )
+        return service.repair(lease, now=now + timedelta(seconds=20))
+
     def test_complete_22_step_fixture_rehearsal_and_fresh_process(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -86,6 +129,28 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             self.assertEqual(tuple(item["step"] for item in evidence["steps"]), tuple(range(1, 23)))
             self.assertFalse(evidence["network_used"])
             self.assertIsNotNone(evidence["restoration"])
+            self.assertEqual(
+                evidence["steps"][1]["evidence_mode"],
+                "CLIENT_NEUTRAL_IN_PROCESS_PROTOCOL_TEST",
+            )
+            for step in (4, 6, 12, 15, 20, 21):
+                approval = evidence["steps"][step - 1]
+                self.assertEqual(
+                    approval["approval_process"],
+                    "SEPARATE_TAXI_APPROVE_CLI_PTY",
+                )
+                self.assertTrue(approval["approval_precedes_authorized_action"])
+            fallback = evidence["steps"][9]
+            self.assertEqual(
+                fallback["fallback_plan_approval_process"],
+                "SEPARATE_TAXI_APPROVE_CLI_PTY",
+            )
+            self.assertEqual(
+                fallback["fallback_result_approval_process"],
+                "SEPARATE_TAXI_APPROVE_CLI_PTY",
+            )
+            self.assertTrue(fallback["fallback_plan_approval_precedes_authorized_action"])
+            self.assertTrue(fallback["fallback_result_approval_precedes_authorized_action"])
             self.assertEqual(evidence["steps"][16]["old_state"], "SUPERSEDED")
             self.assertEqual(evidence["steps"][17]["evidence_mode"], "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST")
 
@@ -150,7 +215,7 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                         client_id=plan.client_id,
                         now=now + timedelta(seconds=4),
                     )
-                    result_approval = service.approve_request(
+                    result_approval = service.records.approve(
                         request.request_id,
                         reviewer="race-result-reviewer",
                         rationale="Approve exact fixture race result.",
@@ -184,7 +249,9 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             try:
                 with patch.object(service.patches, "publish", side_effect=RuntimeError("DataHub unavailable")):
                     with self.assertRaisesRegex(RuntimeError, "DataHub unavailable"):
-                        service.repair(lease, actor="repair-reviewer", now=now + timedelta(seconds=10))
+                        self._complete_repair(
+                            service, lease, now + timedelta(seconds=10)
+                        )
                 discovered = {
                     (item.manifest.tool_id, item.lifecycle.value)
                     for item in service.registry.discover()
@@ -232,10 +299,10 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             service, _, _, zone_lease = self._zone_execution(Path(temporary))
             mutation = None
             try:
-                _, _, _, borough_lease = service.repair(
+                _, _, _, borough_lease = self._complete_repair(
+                    service,
                     zone_lease,
-                    actor="repair-reviewer",
-                    now=now + timedelta(seconds=10),
+                    now + timedelta(seconds=10),
                 )
                 discovered = {item.manifest.tool_id for item in service.registry.discover()}
                 self.assertNotIn(ZONE_TOOL_ID, discovered)
@@ -329,6 +396,159 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             finally:
                 service.close()
 
+    def test_changed_window_plan_is_denied_before_execution(self) -> None:
+        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temporary:
+            service, plan, approval, lease = self._zone_execution(Path(temporary))
+            try:
+                forged = integration_hashed(
+                    AnalysisPlan,
+                    plan_id=plan.plan_id,
+                    tool_id=plan.tool_id,
+                    tool_version=plan.tool_version,
+                    manifest_hash=plan.manifest_hash,
+                    parameters=(
+                        ("end_at", "2024-01-01T00:10:00"),
+                        ("start_at", "2024-01-01T00:00:00"),
+                    ),
+                    source_watermark=plan.source_watermark,
+                    policy_hash=plan.policy_hash,
+                    permission_hash=plan.permission_hash,
+                    metadata_hashes=plan.metadata_hashes,
+                    lineage_hashes=plan.lineage_hashes,
+                    policy_epoch=plan.policy_epoch,
+                    client_id=plan.client_id,
+                    client_kind=plan.client_kind,
+                    created_at=plan.created_at,
+                )
+                with self.assertRaisesRegex(PermissionError, "authoritative durable"):
+                    service.execute_and_seal(
+                        forged,
+                        approval,
+                        lease,
+                        execution_id="execution:forged-window",
+                        result_id="result:forged-window",
+                        now=now + timedelta(seconds=1),
+                    )
+                self.assertEqual(service.records.list("pending_execution"), ())
+                self.assertEqual(service.records.list("result_candidate"), ())
+                exact = service.execute_and_seal(
+                    plan,
+                    approval,
+                    lease,
+                    execution_id="execution:exact-window",
+                    result_id="result:exact-window",
+                    now=now + timedelta(seconds=2),
+                )
+                self.assertEqual(exact.result_id, "result:exact-window")
+            finally:
+                service.close()
+
+    def test_repair_restarts_at_both_approval_pauses_and_converges(self) -> None:
+        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            service, _, _, zone_lease = self._zone_execution(root)
+            stage = str(service.replay.stage_path)
+            try:
+                with self.assertRaises(RepairAwaitingApproval) as first:
+                    service.repair(zone_lease, now=now + timedelta(seconds=10))
+                self.assertEqual(first.exception.approval_kind, "repair")
+                with duckdb.connect(str(service.replay_db), read_only=True) as connection:
+                    self.assertEqual(
+                        connection.execute("SELECT COUNT(*) FROM repair_candidates").fetchone()[0],
+                        0,
+                    )
+                self.assertEqual(service.records.list("publication_manifest"), ())
+            finally:
+                service.close()
+
+            service = TaxiSlice(root / "run", stage_path=stage, clock_started_at=now)
+            try:
+                with self.assertRaises(RepairAwaitingApproval) as first_retry:
+                    service.repair(zone_lease, now=now + timedelta(seconds=30))
+                self.assertEqual(first_retry.exception, first.exception)
+                first_request = service.records.load(
+                    "approval_request", first_retry.exception.request_id
+                )
+                with self.assertRaisesRegex(PermissionError, "must follow"):
+                    service.records.approve(
+                        first_retry.exception.request_id,
+                        reviewer="backdated-repair-reviewer",
+                        rationale="Must not authorize before the request exists.",
+                        now=datetime.fromisoformat(str(first_request["requested_at"])),
+                    )
+                service.records.approve(
+                    first_retry.exception.request_id,
+                    reviewer="repair-reviewer",
+                    rationale="Approve exact fixed borough repair proposal.",
+                    now=now + timedelta(seconds=34),
+                )
+                with self.assertRaises(RepairAwaitingApproval) as second:
+                    service.repair(zone_lease, now=now + timedelta(seconds=40))
+                self.assertEqual(second.exception.approval_kind, "publication")
+                with duckdb.connect(str(service.replay_db), read_only=True) as connection:
+                    self.assertEqual(
+                        connection.execute(
+                            "SELECT status FROM repair_candidates"
+                        ).fetchall(),
+                        [("QUARANTINED",)],
+                    )
+                self.assertNotIn(
+                    BOROUGH_TOOL_ID,
+                    {
+                        item.manifest.tool_id
+                        for item in service.registry._registry.discover()
+                        if item.lifecycle.value == "ACTIVE"
+                    },
+                )
+                with self.assertRaises(KeyError):
+                    service.datahub.read_context_patch(second.exception.subject_id)
+                with self.assertRaises(KeyError):
+                    service.runtime.lease_status("lease:borough-registration:v2")
+            finally:
+                service.close()
+
+            service = TaxiSlice(root / "run", stage_path=stage, clock_started_at=now)
+            try:
+                with self.assertRaises(RepairAwaitingApproval) as second_retry:
+                    service.repair(zone_lease, now=now + timedelta(seconds=60))
+                self.assertEqual(second_retry.exception, second.exception)
+                second_request = service.records.load(
+                    "approval_request", second_retry.exception.request_id
+                )
+                with self.assertRaisesRegex(PermissionError, "must follow"):
+                    service.records.approve(
+                        second_retry.exception.request_id,
+                        reviewer="backdated-publication-reviewer",
+                        rationale="Must not publish before the request exists.",
+                        now=datetime.fromisoformat(str(second_request["requested_at"])),
+                    )
+                service.records.approve(
+                    second_retry.exception.request_id,
+                    reviewer="publication-reviewer",
+                    rationale="Approve exact ContextPatch and publication manifest.",
+                    now=now + timedelta(seconds=64),
+                )
+                completed = service.repair(
+                    zone_lease, now=now + timedelta(seconds=70)
+                )
+                retried = service.repair(
+                    zone_lease, now=now + timedelta(seconds=90)
+                )
+                self.assertEqual(completed, retried)
+                self.assertEqual(
+                    service.runtime.lease_status(zone_lease.lease_id).state,
+                    LeaseState.SUPERSEDED,
+                )
+            finally:
+                service.mutator.emergency_restore(
+                    "taxi-pulocation-borough-only",
+                    actor="staged-repair-finally",
+                    now=now + timedelta(minutes=3),
+                )
+                service.close()
+
     def test_hash_valid_but_unpersisted_result_approval_is_rejected(self) -> None:
         now = datetime(2026, 8, 9, tzinfo=timezone.utc)
         with TemporaryDirectory() as temporary:
@@ -379,10 +599,10 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                     side_effect=RuntimeError("crash before supersede"),
                 ):
                     with self.assertRaisesRegex(RuntimeError, "crash before supersede"):
-                        service.repair(
+                        self._complete_repair(
+                            service,
                             zone_lease,
-                            actor="repair-reviewer",
-                            now=now + timedelta(seconds=10),
+                            now + timedelta(seconds=10),
                         )
                 self.assertIn(
                     BOROUGH_TOOL_ID,
@@ -401,7 +621,6 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             try:
                 resumed.repair(
                     zone_lease,
-                    actor="different-retry-actor",
                     now=now + timedelta(minutes=2),
                 )
                 self.assertEqual(
@@ -454,7 +673,7 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                     },
                 )
                 request = service.request_plan_approval(plan, now=now + timedelta(seconds=1))
-                approval = service.approve_request(
+                approval = service.records.approve(
                     request.request_id,
                     reviewer="live-plan-reviewer",
                     rationale="Approve exact local live DataHub test plan.",
@@ -467,10 +686,10 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                     now=now + timedelta(seconds=3),
                 )
                 with patch.object(service.datahub, "publish_context_patch", side_effect=capture):
-                    _, _, publication, replacement = service.repair(
+                    _, _, publication, replacement = self._complete_repair(
+                        service,
                         lease,
-                        actor="live-repair-reviewer",
-                        now=now + timedelta(seconds=10),
+                        now + timedelta(seconds=10),
                     )
                 self.assertTrue(service.datahub.verify_publication_evidence(publication))
                 self.assertEqual(

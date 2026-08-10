@@ -12,7 +12,8 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from reglineage.mcp_runtime.server import TOOLS, _screen
-from reglineage.composition import TaxiSlice
+from reglineage.composition import RepairAwaitingApproval, TaxiSlice
+from reglineage.mcp_backend import ComposedTerminalBackend
 from reglineage.replay import OVERALL_TOOL_ID, OVERALL_VERSION, ZONE_TOOL_ID, ZONE_VERSION
 from tests.replay.support import fixture_cache
 
@@ -26,6 +27,115 @@ class MCPSecurityReworkTest(unittest.TestCase):
         ):
             with self.subTest(payload=payload), self.assertRaises(PermissionError):
                 _screen(payload)
+
+    def test_mcp_observes_staged_approvals_but_cannot_grant_them(self) -> None:
+        start = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _, info = fixture_cache(root)
+            service = TaxiSlice(
+                root / "run", stage_path=info["stage_path"], clock_started_at=start
+            )
+            try:
+                service.replay.start(batch_size=500_000)
+                service.poller.poll()
+                plan = service.create_plan(
+                    ZONE_TOOL_ID,
+                    ZONE_VERSION,
+                    client_id="mcp-stage-seed",
+                    client_kind="test",
+                    now=start,
+                )
+                request = service.request_plan_approval(
+                    plan, now=start + timedelta(seconds=1)
+                )
+                approval = service.records.approve(
+                    request.request_id,
+                    reviewer="mcp-stage-plan-reviewer",
+                    rationale="Approve exact staged MCP seed plan.",
+                    now=start + timedelta(seconds=2),
+                )
+                lease = service.issue_plan_lease(
+                    plan,
+                    approval,
+                    lease_id="lease:mcp-stage-seed",
+                    now=start + timedelta(seconds=3),
+                )
+                with self.assertRaises(RepairAwaitingApproval) as repair_wait:
+                    service.repair(lease, now=start + timedelta(seconds=10))
+                event_id = service.monitoring.mutation_event(
+                    "taxi-pulocation-borough-only"
+                )
+                self.assertIsNotNone(event_id)
+                backend = ComposedTerminalBackend(service)
+                backend.propose_safe_repair(
+                    {"event_id": event_id, "lease_id": lease.lease_id}
+                )
+                repair_args = {
+                    "repair_proposal_id": repair_wait.exception.subject_id,
+                    "proposal_hash": repair_wait.exception.subject_hash,
+                    "idempotency_key": "mcp-stage-repair-request",
+                }
+                self.assertEqual(
+                    backend.request_repair_approval(repair_args).state,
+                    "AWAITING_HUMAN_APPROVAL",
+                )
+                self.assertEqual(
+                    backend.repair_status(
+                        {"repair_proposal_id": repair_wait.exception.subject_id}
+                    ).state,
+                    "AWAITING_HUMAN_APPROVAL",
+                )
+                self.assertEqual(service.records.list("human_approval")[-1]["approval_kind"], "plan")
+                service.records.approve(
+                    repair_wait.exception.request_id,
+                    reviewer="mcp-stage-repair-reviewer",
+                    rationale="Approve exact staged repair.",
+                    now=start + timedelta(seconds=12),
+                )
+                self.assertEqual(
+                    backend.repair_status(
+                        {"repair_proposal_id": repair_wait.exception.subject_id}
+                    ).state,
+                    "APPROVED",
+                )
+                with self.assertRaises(RepairAwaitingApproval) as publication_wait:
+                    service.repair(lease, now=start + timedelta(seconds=20))
+                self.assertEqual(
+                    backend.repair_status(
+                        {"repair_proposal_id": repair_wait.exception.subject_id}
+                    ).state,
+                    "AWAITING_PUBLICATION_APPROVAL",
+                )
+                publication_args = {
+                    "publication_id": publication_wait.exception.subject_id,
+                    "publication_hash": publication_wait.exception.subject_hash,
+                    "idempotency_key": "mcp-stage-publication-request",
+                }
+                self.assertEqual(
+                    backend.request_publication_approval(publication_args).state,
+                    "AWAITING_HUMAN_APPROVAL",
+                )
+                service.records.approve(
+                    publication_wait.exception.request_id,
+                    reviewer="mcp-stage-publication-reviewer",
+                    rationale="Approve exact staged publication.",
+                    now=start + timedelta(seconds=22),
+                )
+                self.assertEqual(
+                    backend.repair_status(
+                        {"repair_proposal_id": repair_wait.exception.subject_id}
+                    ).state,
+                    "PUBLICATION_APPROVED",
+                )
+                self.assertFalse(hasattr(backend, "approve_request"))
+            finally:
+                service.mutator.emergency_restore(
+                    "taxi-pulocation-borough-only",
+                    actor="mcp-stage-finally",
+                    now=start + timedelta(minutes=1),
+                )
+                service.close()
 
     def test_official_sdk_exercises_all_21_and_denies_unknown_ids(self) -> None:
         bad_hash = "a" * 64
@@ -136,7 +246,7 @@ class MCPSecurityReworkTest(unittest.TestCase):
                 seed_request = service.request_plan_approval(
                     seed_plan, now=start + timedelta(seconds=2)
                 )
-                seed_approval = service.approve_request(
+                seed_approval = service.records.approve(
                     seed_request.request_id,
                     reviewer="seed-reviewer",
                     rationale="Approve the exact repair seed plan.",
@@ -148,10 +258,24 @@ class MCPSecurityReworkTest(unittest.TestCase):
                     lease_id="lease:repair-seed",
                     now=start + timedelta(seconds=4),
                 )
+                with self.assertRaises(RepairAwaitingApproval) as repair_pending:
+                    service.repair(seed_lease, now=start + timedelta(seconds=20))
+                service.records.approve(
+                    repair_pending.exception.request_id,
+                    reviewer="repair-reviewer",
+                    rationale="Approve exact fixed borough repair proposal.",
+                    now=start + timedelta(seconds=24),
+                )
+                with self.assertRaises(RepairAwaitingApproval) as publication_pending:
+                    service.repair(seed_lease, now=start + timedelta(seconds=30))
+                service.records.approve(
+                    publication_pending.exception.request_id,
+                    reviewer="publication-reviewer",
+                    rationale="Approve exact ContextPatch and publication manifest.",
+                    now=start + timedelta(seconds=34),
+                )
                 proposal, _, _, replacement = service.repair(
-                    seed_lease,
-                    actor="repair-reviewer",
-                    now=start + timedelta(seconds=20),
+                    seed_lease, now=start + timedelta(seconds=40)
                 )
                 publication_request = next(
                     item
@@ -216,7 +340,7 @@ class MCPSecurityReworkTest(unittest.TestCase):
                             self.assertEqual(
                                 conflict.structured_content["reason"], "IDEMPOTENCY_KEY_REUSED"
                             )
-                            service.approve_request(
+                            service.records.approve(
                                 requested.structured_content["payload"]["approval_request_id"],
                                 reviewer="external-plan-reviewer",
                                 rationale="Approve exact retry plan.",

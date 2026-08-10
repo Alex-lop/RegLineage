@@ -546,33 +546,42 @@ class ComposedTerminalBackend:
             if proposal["proposal_hash"] != arguments["proposal_hash"]:
                 raise ToolDenied("PROPOSAL_HASH_MISMATCH")
             request_id = f"repair-request:{arguments['repair_proposal_id']}"
-            try:
-                approval_request = self.service.records.load("approval_request", request_id)
-            except KeyError:
-                created = self.service.records.request_approval(
-                    "repair",
-                    str(arguments["repair_proposal_id"]),
-                    str(arguments["proposal_hash"]),
-                    client_id="mcp-client",
-                    now=datetime.now(timezone.utc),
-                )
-                approval_request = {
-                    "request_id": created.request_id,
-                    "request_hash": created.request_hash,
-                }
+            approval_request = self._load(
+                "approval_request", request_id, "REPAIR_NOT_STAGED"
+            )
             if (
-                approval_request.get("approval_kind", "repair") != "repair"
-                or approval_request.get("subject_id", arguments["repair_proposal_id"])
-                != arguments["repair_proposal_id"]
-                or approval_request.get("subject_hash", arguments["proposal_hash"])
-                != arguments["proposal_hash"]
+                approval_request["approval_kind"] != "repair"
+                or approval_request["subject_id"] != arguments["repair_proposal_id"]
+                or approval_request["subject_hash"] != arguments["proposal_hash"]
+            ):
+                raise ToolDenied("FOREIGN_REPAIR_APPROVAL")
+            try:
+                approval = self.service.records.approval(
+                    str(arguments["repair_proposal_id"]), "repair"
+                )
+            except KeyError:
+                approval = None
+            if approval is not None and (
+                approval.subject_hash != arguments["proposal_hash"]
+                or approval.client_id != approval_request["client_id"]
             ):
                 raise ToolDenied("FOREIGN_REPAIR_APPROVAL")
             return self._response(
-                state="AWAITING_HUMAN_APPROVAL",
-                reason="MCP_CANNOT_APPROVE",
+                state="APPROVED" if approval is not None else "AWAITING_HUMAN_APPROVAL",
+                reason=(
+                    "EXACT_EXTERNAL_APPROVAL_OBSERVED"
+                    if approval is not None
+                    else "MCP_CANNOT_APPROVE"
+                ),
                 payload={"approval_request_id": approval_request["request_id"]},
-                hashes={"request_hash": str(approval_request["request_hash"])},
+                hashes={
+                    "request_hash": str(approval_request["request_hash"]),
+                    **(
+                        {"approval_hash": approval.approval_hash}
+                        if approval is not None
+                        else {}
+                    ),
+                },
             )
 
         return self._idempotent("request_repair_approval", arguments, request)
@@ -584,10 +593,63 @@ class ComposedTerminalBackend:
         self._load(
             "mcp_repair_binding", arguments["repair_proposal_id"], "REPAIR_SCOPE_NOT_BOUND"
         )
+        request = self._load(
+            "approval_request",
+            f"repair-request:{arguments['repair_proposal_id']}",
+            "REPAIR_NOT_STAGED",
+        )
+        try:
+            approval = self.service.records.approval(
+                str(arguments["repair_proposal_id"]), "repair"
+            )
+        except KeyError:
+            approval = None
+        if approval is not None and (
+            approval.subject_hash != proposal["proposal_hash"]
+            or approval.client_id != request["client_id"]
+        ):
+            raise ToolDenied("FOREIGN_REPAIR_APPROVAL")
+        state = "APPROVED" if approval is not None else "AWAITING_HUMAN_APPROVAL"
+        try:
+            binding = self.service.records.load(
+                "repair_publication_binding", str(arguments["repair_proposal_id"])
+            )
+        except KeyError:
+            binding = None
+        if binding is not None:
+            if binding["proposal_hash"] != proposal["proposal_hash"]:
+                raise ToolDenied("FOREIGN_PUBLICATION")
+            publication = self._load(
+                "approval_request",
+                f"publication-request:{binding['publication_id']}",
+                "PUBLICATION_NOT_FOUND",
+            )
+            if publication["subject_hash"] != binding["publication_hash"]:
+                raise ToolDenied("FOREIGN_PUBLICATION")
+            try:
+                publication_approval = self.service.records.approval(
+                    str(publication["subject_id"]), "publication"
+                )
+            except KeyError:
+                state = "AWAITING_PUBLICATION_APPROVAL"
+            else:
+                if (
+                    publication_approval.subject_hash != publication["subject_hash"]
+                    or publication_approval.client_id != publication["client_id"]
+                ):
+                    raise ToolDenied("FOREIGN_PUBLICATION")
+                state = "PUBLICATION_APPROVED"
         return self._response(
-            state="PROPOSED",
-            reason="FIXED_REPAIR_EVIDENCE",
-            hashes={"proposal_hash": str(proposal["proposal_hash"])},
+            state=state,
+            reason="EXTERNAL_APPROVAL_STATUS_ONLY",
+            hashes={
+                "proposal_hash": str(proposal["proposal_hash"]),
+                **(
+                    {"approval_hash": approval.approval_hash}
+                    if approval is not None
+                    else {"request_hash": str(request["request_hash"])}
+                ),
+            },
         )
 
     def submit_context_patch(self, arguments: Mapping[str, object]) -> GovernedResponse:
@@ -652,11 +714,33 @@ class ComposedTerminalBackend:
                 or approval_request["subject_hash"] != arguments["publication_hash"]
             ):
                 raise ToolDenied("FOREIGN_PUBLICATION")
+            try:
+                approval = self.service.records.approval(
+                    str(arguments["publication_id"]), "publication"
+                )
+            except KeyError:
+                approval = None
+            if approval is not None and (
+                approval.subject_hash != arguments["publication_hash"]
+                or approval.client_id != approval_request["client_id"]
+            ):
+                raise ToolDenied("FOREIGN_PUBLICATION")
             return self._response(
-                state="AWAITING_HUMAN_APPROVAL",
-                reason="MCP_CANNOT_APPROVE_OR_PUBLISH",
+                state="APPROVED" if approval is not None else "AWAITING_HUMAN_APPROVAL",
+                reason=(
+                    "EXACT_EXTERNAL_APPROVAL_OBSERVED"
+                    if approval is not None
+                    else "MCP_CANNOT_APPROVE_OR_PUBLISH"
+                ),
                 payload={"approval_request_id": approval_request["request_id"]},
-                hashes={"request_hash": str(approval_request["request_hash"])},
+                hashes={
+                    "request_hash": str(approval_request["request_hash"]),
+                    **(
+                        {"approval_hash": approval.approval_hash}
+                        if approval is not None
+                        else {}
+                    ),
+                },
             )
 
         return self._idempotent("request_publication_approval", arguments, request)

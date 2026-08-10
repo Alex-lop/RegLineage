@@ -5,7 +5,11 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
+import pty
+import select
+import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Mapping
@@ -15,8 +19,7 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from reglineage.canonical import canonical_json, canonical_sha256
-from reglineage.composition import TaxiSlice
-from reglineage.integration import IntegrationStore
+from reglineage.composition import RepairAwaitingApproval, TaxiSlice
 from reglineage.mcp_backend import ComposedTerminalBackend
 from reglineage.mcp_runtime import MCPServer
 from reglineage.replay import (
@@ -34,26 +37,77 @@ from reglineage.runtime import LeaseState
 START = datetime(2026, 8, 9, 12, tzinfo=timezone.utc)
 
 
-def _external_approve(root: str, request_id: str, reviewer: str, rationale: str) -> None:
-    IntegrationStore(Path(root) / "integration.sqlite").approve(
-        request_id,
-        reviewer=reviewer,
-        rationale=rationale,
-        now=datetime.now(timezone.utc),
-    )
+def _now_after(*values: datetime) -> datetime:
+    current = datetime.now(timezone.utc)
+    latest = max(values, default=current)
+    return current if current > latest else latest + timedelta(microseconds=1)
 
 
-def _approve_in_separate_process(
+def _approve_via_cli(
     root: str, request_id: str, reviewer: str, rationale: str
 ) -> None:
-    process = multiprocessing.get_context("spawn").Process(
-        target=_external_approve,
-        args=(root, request_id, reviewer, rationale),
+    environment = dict(os.environ)
+    environment.update(
+        REGLINEAGE_TAXI_ROOT=root,
+        REGLINEAGE_DATAHUB_MODE="synthetic",
     )
-    process.start()
-    process.join(15)
-    if process.exitcode != 0:
-        raise RuntimeError("Separate approval process failed")
+    master, slave = pty.openpty()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "reglineage",
+            "taxi-approve",
+            request_id,
+            "--reviewer",
+            reviewer,
+            "--rationale",
+            rationale,
+        ],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        env=environment,
+        cwd=Path.cwd(),
+        close_fds=True,
+    )
+    os.close(slave)
+    output = bytearray()
+    deadline = time.monotonic() + 15
+    try:
+        os.write(master, f"APPROVE {request_id}\n".encode())
+        while process.poll() is None:
+            if time.monotonic() >= deadline:
+                process.kill()
+                process.wait()
+                raise RuntimeError("taxi-approve CLI timed out")
+            readable, _, _ = select.select((master,), (), (), 0.1)
+            if readable:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output.extend(chunk)
+        process.wait(timeout=max(0.1, deadline - time.monotonic()))
+        while True:
+            try:
+                chunk = os.read(master, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            output.extend(chunk)
+    except subprocess.TimeoutExpired as exc:
+        process.kill()
+        raise RuntimeError("taxi-approve CLI timed out") from exc
+    finally:
+        os.close(master)
+    if process.returncode != 0:
+        raise RuntimeError(
+            "taxi-approve CLI failed: " + output.decode(errors="replace")[-1000:]
+        )
 
 
 def _second_client(
@@ -127,7 +181,7 @@ def _second_client(
                     },
                 )
                 plan_request_id = str(requested["payload"]["approval_request_id"])
-                _approve_in_separate_process(
+                _approve_via_cli(
                     root,
                     plan_request_id,
                     "second-client-plan-reviewer",
@@ -161,7 +215,7 @@ def _second_client(
                 result_request_id = str(
                     result_requested["payload"]["approval_request_id"]
                 )
-                _approve_in_separate_process(
+                _approve_via_cli(
                     root,
                     result_request_id,
                     "second-client-result-reviewer",
@@ -183,9 +237,13 @@ def _second_client(
                     "discovered": discovered,
                     "plan_id": analysis_id,
                     "plan_hash": plan_hash,
+                    "lease_id": "lease:borough-analysis:fresh-client",
                     "plan_approval_hash": plan_status["evidence_hashes"]["approval_hash"],
+                    "plan_approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY",
                     "result_hash": candidate_status["evidence_hashes"]["result_hash"],
+                    "result_id": result_id,
                     "result_approval_hash": result_status["evidence_hashes"]["approval_hash"],
+                    "result_approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY",
                     "release_hash": released["evidence_hashes"]["release_hash"],
                     "aggregate": released["payload"]["aggregate"],
                 }
@@ -240,48 +298,101 @@ def run_rehearsal(
         listed = protocol.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         if not listed or len(listed["result"]["tools"]) != 21:
             raise RuntimeError("MCP discovery did not expose the exact tool set")
-        steps.append({"step": 2, "status": "PROVEN", "evidence_mode": "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST", "tool_count": 21})
+        steps.append({"step": 2, "status": "PROVEN", "evidence_mode": "CLIENT_NEUTRAL_IN_PROCESS_PROTOCOL_TEST", "tool_count": 21})
 
         zone_plan = service.create_plan(ZONE_TOOL_ID, ZONE_VERSION, client_id="claude-facing-rehearsal", client_kind="claude-code", now=START + timedelta(seconds=1), parameters=selected_window)
         steps.append({"step": 3, "status": "PROVEN", "plan_hash": zone_plan.plan_hash})
         zone_request = service.request_plan_approval(zone_plan, now=START + timedelta(seconds=2))
-        zone_approval = service.approve_request(zone_request.request_id, reviewer="zone-plan-reviewer", rationale="Approve exact zone-v1 plan.", now=START + timedelta(seconds=3))
-        zone_lease = service.issue_plan_lease(zone_plan, zone_approval, lease_id="lease:zone:v1", now=START + timedelta(seconds=4))
-        steps.append({"step": 4, "status": "PROVEN", "approval_hash": zone_approval.approval_hash, "channel": zone_approval.channel})
-        zone_result = service.execute_and_seal(zone_plan, zone_approval, zone_lease, execution_id="execution:zone:v1", result_id="result:zone:v1", now=START + timedelta(seconds=5))
+        _approve_via_cli(str(work), zone_request.request_id, "zone-plan-reviewer", "Approve exact zone-v1 plan.")
+        zone_approval = service.records.approval(zone_plan.plan_id, "plan")
+        zone_lease = service.issue_plan_lease(zone_plan, zone_approval, lease_id="lease:zone:v1", now=_now_after(zone_approval.approved_at))
+        if not zone_approval.approved_at < zone_lease.issued_at:
+            raise RuntimeError("Plan approval did not precede lease issuance")
+        steps.append({"step": 4, "status": "PROVEN", "approval_hash": zone_approval.approval_hash, "channel": zone_approval.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True})
+        zone_result = service.execute_and_seal(zone_plan, zone_approval, zone_lease, execution_id="execution:zone:v1", result_id="result:zone:v1", now=_now_after(zone_lease.issued_at))
         steps.append({"step": 5, "status": "PROVEN", "result_hash": zone_result.result_hash})
-        zone_result_request = service.request_result_approval(zone_result, client_id=zone_plan.client_id, now=START + timedelta(seconds=6))
-        zone_result_approval = service.approve_request(zone_result_request.request_id, reviewer="zone-result-reviewer", rationale="Approve exact sealed zone aggregate.", now=START + timedelta(seconds=7))
-        steps.append({"step": 6, "status": "PROVEN", "approval_hash": zone_result_approval.approval_hash})
-        zone_release = service.release_result(zone_result, zone_result_approval, zone_approval, zone_lease, now=START + timedelta(seconds=8))
+        zone_result_request = service.request_result_approval(zone_result, client_id=zone_plan.client_id, now=_now_after(zone_result.created_at))
+        _approve_via_cli(str(work), zone_result_request.request_id, "zone-result-reviewer", "Approve exact sealed zone aggregate.")
+        zone_result_approval = service.records.approval(zone_result.result_id, "result")
+        steps.append({"step": 6, "status": "PROVEN", "approval_hash": zone_result_approval.approval_hash, "channel": zone_result_approval.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True})
+        zone_release_time = _now_after(zone_result_approval.approved_at)
+        if not zone_result_approval.approved_at < zone_release_time:
+            raise RuntimeError("Result approval did not precede release")
+        zone_release = service.release_result(zone_result, zone_result_approval, zone_approval, zone_lease, now=zone_release_time)
         steps.append({"step": 7, "status": "PROVEN", "release_hash": zone_release.release_hash})
 
         overall_plan = service.create_plan(OVERALL_TOOL_ID, OVERALL_VERSION, client_id="claude-facing-rehearsal", client_kind="claude-code", now=START + timedelta(seconds=9), parameters=selected_window)
         overall_request = service.request_plan_approval(overall_plan, now=START + timedelta(seconds=10))
-        overall_approval = service.approve_request(overall_request.request_id, reviewer="overall-plan-reviewer", rationale="Approve unaffected fallback.", now=START + timedelta(seconds=11))
-        overall_lease = service.issue_plan_lease(overall_plan, overall_approval, lease_id="lease:overall:v1", now=START + timedelta(seconds=12))
+        _approve_via_cli(str(work), overall_request.request_id, "overall-plan-reviewer", "Approve unaffected fallback.")
+        overall_approval = service.records.approval(overall_plan.plan_id, "plan")
+        overall_lease = service.issue_plan_lease(overall_plan, overall_approval, lease_id="lease:overall:v1", now=_now_after(overall_approval.approved_at))
+        if not overall_approval.approved_at < overall_lease.issued_at:
+            raise RuntimeError("Fallback plan approval did not precede lease issuance")
 
-        fallback: dict[str, object] = {}
+        fallback: dict[str, object] = {
+            "plan_approval_hash": overall_approval.approval_hash,
+            "plan_approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY",
+            "plan_approval_precedes_authorized_action": True,
+        }
         def run_fallback() -> None:
-            result = service.execute_and_seal(overall_plan, overall_approval, overall_lease, execution_id="execution:overall:v1", result_id="result:overall:v1", now=START + timedelta(seconds=40))
-            request = service.request_result_approval(result, client_id=overall_plan.client_id, now=START + timedelta(seconds=41))
-            approval = service.approve_request(request.request_id, reviewer="overall-result-reviewer", rationale="Approve unaffected fallback result.", now=START + timedelta(seconds=42))
-            released = service.release_result(result, approval, overall_approval, overall_lease, now=START + timedelta(seconds=43))
-            fallback.update(release_hash=released.release_hash, aggregate=released.output)
+            result = service.execute_and_seal(overall_plan, overall_approval, overall_lease, execution_id="execution:overall:v1", result_id="result:overall:v1", now=_now_after(overall_lease.issued_at))
+            request = service.request_result_approval(result, client_id=overall_plan.client_id, now=_now_after(result.created_at))
+            _approve_via_cli(str(work), request.request_id, "overall-result-reviewer", "Approve unaffected fallback result.")
+            approval = service.records.approval(result.result_id, "result")
+            release_time = _now_after(approval.approved_at)
+            if not approval.approved_at < release_time:
+                raise RuntimeError("Fallback result approval did not precede release")
+            released = service.release_result(result, approval, overall_approval, overall_lease, now=release_time)
+            fallback.update(
+                release_hash=released.release_hash,
+                aggregate=released.output,
+                result_approval_hash=approval.approval_hash,
+                result_approval_process="SEPARATE_TAXI_APPROVE_CLI_PTY",
+                result_approval_precedes_authorized_action=True,
+            )
 
-        proposal, validation, publication, replacement = service.repair(zone_lease, actor="repair-reviewer", now=START + timedelta(seconds=20), on_suspended=run_fallback)
+        try:
+            service.repair(zone_lease, now=_now_after(overall_lease.issued_at), on_suspended=run_fallback)
+        except RepairAwaitingApproval as pending:
+            if pending.approval_kind != "repair":
+                raise RuntimeError("Repair did not pause for its exact approval") from pending
+            repair_wait = pending
+        else:
+            raise RuntimeError("Repair mutated the candidate before human approval")
+        proposal_record = service.records.load("repair_proposal", repair_wait.subject_id)
         mutation = service.monitoring.mutation("taxi-pulocation-borough-only")
         steps.append({"step": 8, "status": "PROVEN", "mutation_hash": mutation.mutation_hash, "evidence_mode": "INJECTED_GOVERNANCE_EVENT"})
         transitions = service.runtime.transitions(zone_lease.lease_id)
         steps.append({"step": 9, "status": "PROVEN", "states": tuple(item.to_state.value for item in transitions)})
-        steps.append({"step": 10, "status": "PROVEN", "fallback_release_hash": fallback["release_hash"], "overall_state": service.runtime.lease_status(overall_lease.lease_id).state.value})
-        steps.append({"step": 11, "status": "PROVEN", "proposal_hash": proposal.proposal_hash, "ddl_hash": proposal.ddl_hash})
-        repair_approval = service.records.approval(proposal.proposal_id, "repair")
-        steps.append({"step": 12, "status": "PROVEN", "repair_approval_hash": repair_approval.approval_hash, "channel": repair_approval.channel})
+        steps.append({"step": 10, "status": "PROVEN", "fallback_release_hash": fallback["release_hash"], "overall_state": service.runtime.lease_status(overall_lease.lease_id).state.value, "fallback_plan_approval_hash": fallback["plan_approval_hash"], "fallback_plan_approval_process": fallback["plan_approval_process"], "fallback_plan_approval_precedes_authorized_action": fallback["plan_approval_precedes_authorized_action"], "fallback_result_approval_hash": fallback["result_approval_hash"], "fallback_result_approval_process": fallback["result_approval_process"], "fallback_result_approval_precedes_authorized_action": fallback["result_approval_precedes_authorized_action"]})
+        steps.append({"step": 11, "status": "PROVEN", "proposal_hash": proposal_record["proposal_hash"], "ddl_hash": proposal_record["ddl_hash"]})
+        _approve_via_cli(str(work), repair_wait.request_id, "repair-reviewer", "Approve exact fixed borough repair proposal.")
+        repair_approval = service.records.approval(repair_wait.subject_id, "repair")
+        steps.append({"step": 12, "status": "PROVEN", "repair_approval_hash": repair_approval.approval_hash, "channel": repair_approval.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True})
+        try:
+            service.repair(zone_lease, now=_now_after(repair_approval.approved_at))
+        except RepairAwaitingApproval as publication_pending:
+            if publication_pending.approval_kind != "publication":
+                raise RuntimeError("Repair did not pause for publication approval") from publication_pending
+            publication_wait = publication_pending
+        else:
+            raise RuntimeError("Repair published before human publication approval")
+        candidate = service.records.load("publication_manifest", publication_wait.subject_id)
+        candidate_rows = service.records.list("repair_proposal")
+        if len(candidate_rows) != 1:
+            raise RuntimeError("Repair retry did not converge on one durable proposal")
+        _approve_via_cli(str(work), publication_wait.request_id, "publication-reviewer", "Approve exact ContextPatch and publication manifest.")
+        publication_human = service.records.approval(publication_wait.subject_id, "publication")
+        proposal, validation, publication, replacement = service.repair(zone_lease, now=_now_after(publication_human.approved_at))
+        if not repair_approval.approved_at < validation.validated_at:
+            raise RuntimeError("Repair approval did not precede candidate mutation")
+        if not publication_human.approved_at < publication.verified_at:
+            raise RuntimeError("Publication approval did not precede publication readback")
+        if not publication_human.approved_at < replacement.issued_at:
+            raise RuntimeError("Publication approval did not precede replacement issuance")
         steps.append({"step": 13, "status": "PROVEN", "validation_hash": validation.validation_hash, "candidate_status": validation.status})
         steps.append({"step": 14, "status": "PROVEN", "candidate_manifest_hash": proposal.candidate_manifest.manifest_hash})
-        publication_approval = service.records.list("human_approval")[-1]
-        steps.append({"step": 15, "status": "PROVEN", "publication_approval_hash": publication_approval["approval_hash"]})
+        steps.append({"step": 15, "status": "PROVEN", "publication_approval_hash": publication_human.approval_hash, "channel": publication_human.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True, "manifest_hash": candidate["manifest_hash"]})
         steps.append({"step": 16, "status": "PROVEN", "publication_evidence_hash": publication.evidence_hash, "fresh_readback_hash": publication.fresh_readback_hash})
         steps.append({"step": 17, "status": "PROVEN", "replacement_lease_hash": replacement.lease_hash, "old_state": service.runtime.lease_status(zone_lease.lease_id).state.value})
         if fail_after_step == 17:
@@ -299,10 +410,20 @@ def run_rehearsal(
         if process.exitcode != 0 or not second_output.is_file():
             raise RuntimeError("Fresh second client process failed")
         second = json.loads(second_output.read_text(encoding="utf-8"))
+        second_plan_approval = service.records.approval(str(second["plan_id"]), "plan")
+        second_lease = service.runtime.lease_status(str(second["lease_id"])).lease
+        second_result_approval = service.records.approval(str(second["result_id"]), "result")
+        second_release = service.records.load("released_result", str(second["result_id"]))
+        if not second_plan_approval.approved_at < second_lease.issued_at:
+            raise RuntimeError("Fresh-client plan approval did not precede lease issuance")
+        if not second_result_approval.approved_at < datetime.fromisoformat(
+            str(second_release["released_at"])
+        ):
+            raise RuntimeError("Fresh-client result approval did not precede release")
         steps.append({"step": 18, "status": "PROVEN", "evidence_mode": second["evidence_mode"], "discovered": second["discovered"]})
         steps.append({"step": 19, "status": "PROVEN", "plan_hash": second["plan_hash"]})
-        steps.append({"step": 20, "status": "PROVEN", "plan_approval_hash": second["plan_approval_hash"]})
-        steps.append({"step": 21, "status": "PROVEN", "result_hash": second["result_hash"], "result_approval_hash": second["result_approval_hash"]})
+        steps.append({"step": 20, "status": "PROVEN", "plan_approval_hash": second["plan_approval_hash"], "approval_process": second["plan_approval_process"], "approval_precedes_authorized_action": True})
+        steps.append({"step": 21, "status": "PROVEN", "result_hash": second["result_hash"], "result_approval_hash": second["result_approval_hash"], "approval_process": second["result_approval_process"], "approval_precedes_authorized_action": True})
         steps.append({"step": 22, "status": "PROVEN", "release_hash": second["release_hash"], "aggregate": second["aggregate"], "evidence_mode": "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST"})
     finally:
         try:
@@ -310,7 +431,7 @@ def run_rehearsal(
         except KeyError:
             pass
         else:
-            receipt = service.mutator.emergency_restore("taxi-pulocation-borough-only", actor="rehearsal-finally", now=START + timedelta(minutes=3))
+            receipt = service.mutator.emergency_restore("taxi-pulocation-borough-only", actor="rehearsal-finally", now=datetime.now(timezone.utc))
             restored = {"receipt_hash": receipt.receipt_hash, "snapshot_hash": receipt.restored_snapshot_hash}
         service.close()
     evidence = {
