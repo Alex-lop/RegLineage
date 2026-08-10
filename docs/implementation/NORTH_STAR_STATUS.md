@@ -1,6 +1,6 @@
 # North-Star Integration Status
 
-This matrix combines the accepted Agent 5 integration verdict with the Agent 6 adversarial benchmark at candidate `fdff02727844f63e911a42ffa061c550d14602a7`. `PROVEN` means the behavior is exercised by committed code and a reproducible passing command. `NOT_RUN` means the exact claim was not observed; nearby protocol evidence does not upgrade it. No requirement is marked `FAILED`.
+This matrix combines the accepted Agent 5 integration verdict, the Agent 6 adversarial benchmark measured at `fdff02727844f63e911a42ffa061c550d14602a7`, the optional Agent 7 console, and Agent 8 reproduction of release candidate `ea2edf0618dd83f26a90a9171c7c2bed87702ed8`. `PROVEN` means the behavior is exercised by committed code and a reproducible passing command. `NOT_RUN` means the exact claim was not observed; nearby protocol evidence does not upgrade it. No demo or invariant is marked `FAILED`, but required exact observations remain `NOT_RUN` and the release gates below fail.
 
 ## Agent 6 benchmark addendum
 
@@ -57,7 +57,7 @@ The 30 timings use an in-memory governance gateway plus durable poll/observation
 - Rehearsal command:
 
   ```text
-  uv run --locked python -m reglineage taxi-rehearse --cache-dir /private/tmp/reglineage-agent-02-fetched-cache --work-dir <fresh-temp>/runtime --evidence evidence/north-star/agent-05-rehearsal.json
+  uv run --locked python -m reglineage taxi-rehearse --cache-dir /absolute/path/to/taxi-cache --work-dir /absolute/path/to/taxi-runtime --evidence /absolute/path/to/rehearsal.json
   ```
 
 - Accepted Agent 5 baseline suites: 342 cases, 330 passed, 12 explicit provider/live skips across unit, capability, replay, monitoring, MCP runtime, integration, and e2e; MCP runtime passed 14/14 and the focused MCP adversarial module passed 4/4.
@@ -82,3 +82,9 @@ The 30 timings use an in-memory governance gateway plus durable poll/observation
 Overall Agent 5 vertical-slice verdict: **PASS**, with DEMO-01, DEMO-07, DEMO-10, and NS-13 conservatively `NOT_RUN` for their exact external human/named-client observations.
 
 Agent 6 benchmark and final locked-verification verdict: **PASS / ALIGNED**. DEMO-01, DEMO-07, DEMO-10, and NS-13 remain `NOT_RUN` for the exact named-client/actual-human observations; public URLs, screenshots, and video also remain `NOT_RUN` outside this matrix.
+
+## Agent 7 and Agent 8 release status
+
+- Agent 7 optional console: **PASS / ALIGNED** at candidate `ea2edf0618dd83f26a90a9171c7c2bed87702ed8`; focused console/API/static gate 37/37 and full locked candidate 353 cases: 341 passed, 12 explicit provider/live skips.
+- Agent 8 clean-clone reproduction: locked install, fresh 2,964,606-row provision and offline verification, fresh 22/22 rehearsal with `network_used=false`, live-local GMS 3/3, benchmark twice with matching candidate functional hash `c6921e7e238c16eee45c910eef6ddc916527bb11671516ef83e87217ea25682b`, Agent 7 gates, targeted race/restart/approval/partial-failure reruns, container smoke, evidence regeneration, protected-blob, link, license, attribution, and secret checks all passed within their stated boundaries.
+- Agent 8 strict release verdict: **NO_GO**. DEMO-01, DEMO-07, DEMO-10, and NS-13 remain `NOT_RUN`; the exact candidate is absent from the public repository; homepage, hosted demo, screenshots, public video URL, and inspected under-three-minute video are absent; and unresolved documentation truth/path defects remain. See [Agent 8 release verdict](north-star/agent-08-release-verdict.md).
