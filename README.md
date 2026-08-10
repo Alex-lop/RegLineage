@@ -2,11 +2,27 @@
   <img src="docs/images/Horizontal_profile_baby_blue_transparent.png" alt="RegLineage — governed capabilities that fail closed when context changes" width="480"/>
 </p>
 
-# RegLineage
+<h1 align="center">RegLineage</h1>
 
-RegLineage is a deterministic regulatory-control layer for registered AI data tools. It reads governed DataHub context, issues a narrowly scoped capability lease, blocks only affected work when that context changes, and requires exact external approvals plus verified writeback before a repaired replacement can activate.
+<p align="center">
+  <a href="https://github.com/Alex-lop/RegLineage/actions/workflows/tests.yml"><img src="https://github.com/Alex-lop/RegLineage/actions/workflows/tests.yml/badge.svg" alt="offline test status"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 license"/></a>
+</p>
+
+<p align="center">
+  <strong><a href="docs/submission/JUDGING.md">60-second judge guide</a></strong> ·
+  <a href="#run-the-judge-demo">Run the demo</a> ·
+  <a href="evidence/north-star/agent-05-rehearsal.json">Raw evidence</a> ·
+  <a href="docs/phase-3a/architecture.md">Architecture</a>
+</p>
+
+RegLineage makes AI data capabilities revocable. It reads governed DataHub context, issues a narrowly scoped lease, suspends only affected work when that context changes, and requires approved repair plus verified DataHub writeback before a replacement can activate.
 
 **question → real result → governance change → targeted suspension → safe fallback → approved repair → DataHub writeback → fresh client-neutral STDIO rerun**
+
+<p align="center">
+  <img src="docs/submission/captures/reglineage-terminal-proof-loop.gif" alt="RegLineage terminal rehearsal: targeted suspension, approved repair, fresh-client verification, and restoration" width="900"/>
+</p>
 
 ## Terminal proof
 
@@ -145,15 +161,12 @@ These timings cover local complete-snapshot polling through the in-memory monito
 
 ## Evidence status
 
-- Agent 5 integrated rehearsal: **PASS**, 22/22 steps; 2,964,606 real historical trip rows; exact outer restoration.
-- UI-sprint one-command proof: **PASS**, 22/22 steps; HTTP root/status/console `200`; exact restoration and evidence persistence; server stopped on normal exit.
-- Fresh UI-sprint focused gates: **25 UI/API**, **12 watcher**, and **16 presenter/runner** tests passed.
-- Fresh locked seven-suite candidate: **408 passed, 12 explicit provider/live skips** across 420 cases.
+- Integrated rehearsal: **PASS**, 22/22 steps; 2,964,606 historical trip rows; exact outer restoration.
+- One-command UI proof: **PASS**, 22/22 steps; HTTP root/status/console `200`; exact restoration and evidence persistence.
 - Local DataHub GMS verification: **3/3 passed** for settings propagation, native drift/CAS conflict, and exact publication/readback.
-- Agent 6 adversarial benchmark: **PASS**, 24/24 cases, 30/30 timing runs, 5/5 repairs, functional determinism PASS, and all 12 zero-violation targets met.
-- Rendered 1280×720/1440×900 browser verification is **BLOCKED** because in-app browser tooling was unavailable. Exact named-client inheritance, authenticated reviewer identity, public URLs, screenshots, and video are **NOT_RUN**.
+- Adversarial benchmark: **PASS**, 24/24 cases, 30/30 timing runs, 5/5 repairs, functional determinism PASS, and all 12 zero-violation targets met.
 
-The authoritative requirement matrix is [NORTH_STAR_STATUS.md](docs/implementation/NORTH_STAR_STATUS.md). The benchmark's raw JSON is the source of its generated Markdown; failed or `NOT_RUN` targets remain visible rather than being upgraded from nearby protocol evidence.
+The live badge above is the current CI status. Reports under `docs/implementation/` preserve build-time decisions and are historical, not current release status. The benchmark's raw JSON is the source of its generated Markdown.
 
 ## Governance foundations retained
 

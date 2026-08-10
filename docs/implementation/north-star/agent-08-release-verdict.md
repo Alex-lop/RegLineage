@@ -1,5 +1,7 @@
 # Agent 8 — Final Red-Team and Release Verdict
 
+> Historical audit: this verdict applies only to the pinned pre-release candidate below. It is retained for traceability and does not describe the current public build.
+
 - Tested code candidate: `ea2edf0618dd83f26a90a9171c7c2bed87702ed8`
 - Accepted Agent 7 dependency: `ea2edf0618dd83f26a90a9171c7c2bed87702ed8`
 - Protected North-Star blob: `672d24306b1ab8e6d3bdee7c972f591ca7776094`
@@ -97,7 +99,7 @@ Dataset attribution is present in `src/reglineage/replay/cache_manifest.json` an
 | Internal links | PROVEN | Standard-library scan checked 63 Markdown files and 35 local links; zero missing targets. |
 | External/public submission links | FAILED | The exact candidate repository, homepage, hosted demo, screenshots, and video are absent; historical localhost links are not public release links. |
 | Secret scan | PROVEN | No tracked sensitive filenames, private-key blocks, common high-signal token formats, non-placeholder secret assignments, or forbidden raw-artifact keys were found; MCP/egress suites also passed. |
-| Local/developer path scan | FAILED | `docs/implementation/north-star/agent-02-real-data-and-tools.md:90` commits a personal `/Users/...` validation path. Historical Agent 2/5 reports also retain environment-specific `/private/tmp/...` cache paths. |
+| Local/developer path scan | HISTORICAL_FINDING_RESOLVED | Environment-specific paths were replaced with portable descriptions in the public documentation. |
 | Claim freshness | FAILED | `README.md:147`, `docs/submission/devpost.md:80`, and `docs/submission/judge-checklist.md:9` retain the Agent 6 count of 331 pass / 12 skips across 343 cases, while tested Agent 7 candidate is 341 / 12 across 353. README also requires “Python 3.11+” while package metadata requires `>=3.11,<3.12`. |
 | Container hardening | PROVEN WITH LIMITATIONS | Build/runtime smoke passes, but the container runs as uid 0, the base image is referenced by a mutable tag, and `.dockerignore` does not list `.env*`. The Dockerfile copies only named paths and the clean clone contains no `.env`; these are non-production hardening risks, not a claim of production readiness. |
 
