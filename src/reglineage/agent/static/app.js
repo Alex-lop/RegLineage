@@ -1,8 +1,15 @@
 const params = new URLSearchParams(location.search);
 const presenter = params.get('demo') === '1';
 const tabs = ['session', 'change', 'repair', 'evidence'];
+const POLL_MS = 1000;
 let activeTab = tabs.includes(params.get('view')) ? params.get('view') : 'session';
 let consoleState = null;
+let stateRevision = '';
+let pollTimer = null;
+let pollController = null;
+let pollFailures = 0;
+let decisionInFlight = false;
+let unloading = false;
 
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>'"]/g, char => ({
@@ -10,15 +17,23 @@ const esc = value => String(value ?? '').replace(/[&<>'"]/g, char => ({
 }[char]));
 const short = value => value ? `${String(value).slice(0, 10)}…${String(value).slice(-6)}` : '—';
 const fact = (label, value, className = '') =>
-  `<div><span>${esc(label)}</span><strong class="${className}">${esc(value)}</strong></div>`;
-const hash = (label, value) => value
+  `<div><span>${esc(label)}</span><strong class="${className}">${esc(value ?? '—')}</strong></div>`;
+const fullHash = (label, value) => value
   ? `<div class="evidence-item"><strong>${esc(label)}</strong><div class="hash-row"><code>${esc(value)}</code><button class="copy-button" data-copy="${esc(value)}" type="button">Copy</button></div></div>`
   : '';
+const stageHash = (label, value) => value
+  ? `<div class="stage-hash"><span>${esc(label)}</span><code title="${esc(value)}">${esc(presenter ? short(value) : value)}</code><button class="copy-button" data-copy="${esc(value)}" type="button">Copy full</button></div>`
+  : '';
+const statusClass = value => {
+  if (['ACTIVE', 'APPROVED', 'BOUND', 'COMPLETE', 'VERIFIED', 'PASS'].includes(value)) return 'status-verified';
+  if (['SUSPENDED', 'REJECTED', 'FAILED', 'INCOHERENT', 'MISMATCH'].includes(value)) return 'status-invalid';
+  return 'status-pending';
+};
+const dialogsOpen = () => Boolean(document.querySelector('dialog[open]'));
 
 if (presenter) document.body.classList.add('presenter');
 
 async function api(path, options = {}) {
-  $('#error').textContent = '';
   const response = await fetch(path, {headers: {'Content-Type': 'application/json'}, ...options});
   const data = await response.json();
   if (!response.ok) throw new Error(data.detail || response.statusText);
@@ -60,106 +75,145 @@ function renderTabs() {
   });
 }
 
+function readinessList(readiness) {
+  return (readiness?.checks || []).map(item =>
+    `<li><strong class="${statusClass(item.status)}">${esc(item.status)}</strong><span>${esc(item.name)}</span></li>`
+  ).join('');
+}
+
 function unconfigured() {
-  return `<div class="scene fail-closed">
-    <p class="kicker status-invalid">North-Star console unavailable</p>
-    <h1>No staged durable TaxiSlice is configured.</h1>
-    <p class="lede">${esc(consoleState?.reason || 'Configure the terminal runtime before opening this secondary human surface.')}</p>
-    <div class="facts">
-      ${fact('Live session state', 'NOT_AVAILABLE')}
-      ${fact('Approval actions', 'Disabled')}
-      ${fact('Recorded artifacts', 'Links only · not live state')}
+  const preparation = consoleState?.preparation || {};
+  return `<div class="scene fail-closed unconfigured-scene">
+    <p class="kicker status-invalid">Durable console ${esc(consoleState?.status || 'UNAVAILABLE')}</p>
+    <h1>The demo runtime is not ready.</h1>
+    <p class="lede">${esc(consoleState?.reason || 'Prepare the deterministic taxi runtime before opening this secondary surface.')}</p>
+    <div class="unconfigured-grid">
+      <div><span>Exact preparation</span><pre>${esc(preparation.command || '')}</pre><button class="copy-button" data-copy="${esc(preparation.command || '')}" type="button">Copy command</button></div>
+      <div><span>Required durable state</span><ul class="readiness-list">${readinessList(consoleState?.readiness)}</ul></div>
     </div>
+    <p class="truth-note">${esc(preparation.result || '')} Local console polling is not DataHub CDC.</p>
   </div>`;
 }
 
 function renderSession(view) {
-  const rows = (view.capabilities || []).map(item => `
-    <tr><td>${esc(item.capability)}</td><td><strong>${esc(item.affected)}</strong></td><td>${esc(item.unrelated_control)}</td></tr>`).join('');
-  return `<div class="scene">
+  const affected = view.capabilities?.[0]?.affected || 'NOT_ISSUED';
+  const unrelated = view.capabilities?.[0]?.unrelated_control || 'NOT_ISSUED';
+  const client = view.analysis_client_attribution;
+  const orchestrator = view.repair_orchestrator_attribution;
+  const dataset = view.dataset || {};
+  return `<div class="scene session-scene">
     <p class="kicker">Terminal-first governed session</p>
     <h1>${esc(view.question)}</h1>
-    <p class="lede">This browser is only the separate human review and evidence surface. The MCP terminal remains the product workflow.</p>
-    <div class="facts">
-      ${fact('Client', view.client_attribution)}
-      ${fact('Registered tool', view.registered_tool)}
-      ${fact('Unrelated control', view.unrelated_tool)}
+    <p class="lede">The MCP terminal remains the product workflow. This browser is its read-only evidence projection and separate decision boundary.</p>
+    <div class="controls-grid session-controls">
+      <div class="control-card" data-tone="verified"><span>Historical replay</span><strong>${esc(Number(dataset.row_count || 0).toLocaleString())} trips</strong><p>${esc(dataset.source_truth)} source · ${esc(dataset.emission_truth)} emissions</p></div>
+      <div class="control-card" data-tone="${affected === 'ACTIVE' ? 'verified' : 'invalid'}"><span>Zone capability</span><strong>zone-v1 · ${esc(affected)}</strong><p>${esc(view.registered_tool)}</p></div>
+      <div class="control-card" data-tone="verified"><span>Overall fallback</span><strong>overall-v1 · ${esc(unrelated)}</strong><p>${esc(view.unrelated_tool)}</p></div>
     </div>
-    <div class="backend-table"><table><thead><tr><th>Capability</th><th>Affected lease</th><th>Unrelated lease</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="facts session-facts">
+      ${fact('Analysis / MCP client', client ? `${client.client_kind} · ${client.client_id}` : 'NOT_AVAILABLE')}
+      ${fact('Repair orchestrator', orchestrator?.client_id || 'NOT_ACTIVE')}
+      ${fact('DataHub mode', view.modes?.datahub_mode)}
+      ${fact('Evidence mode', view.modes?.evidence_mode)}
+    </div>
+    <div class="stage-hashes">${stageHash('Source checksum', dataset.source_sha256)}${stageHash('Run identity', view.run_identity)}</div>
     <p class="truth-labels">${(view.truth_labels || []).map(item => `<span>${esc(item)}</span>`).join('')}</p>
   </div>`;
 }
 
+function snapshotCard(snapshot, tone) {
+  if (!snapshot) return '';
+  return `<div class="snapshot-card" data-tone="${tone}"><span>${esc(snapshot.label)}</span><strong>${esc(snapshot.processing_modes?.join(', ') || 'NOT_AVAILABLE')}</strong><p>${esc(short(snapshot.snapshot_hash))} · ${esc(snapshot.truth_label)}</p></div>`;
+}
+
 function renderChange(view) {
   const blast = view.blast_radius || {};
-  return `<div class="scene ${view.state === 'OBSERVED' ? '' : 'fail-closed'}">
-    <p class="kicker ${view.state === 'OBSERVED' ? 'status-verified' : 'status-pending'}">${esc(view.state)}</p>
-    <h1>One affected capability stopped. The unrelated control remained available.</h1>
-    <p class="lede">The exact impact below is reconstructed by the backend from the accepted polling event and immutable lease states.</p>
-    <div class="controls-grid">
-      <div class="control-card" data-tone="pending"><span>Before</span><strong>${esc(view.before?.processing_modes?.join(', ') || 'Not observed')}</strong><p>${esc(short(view.before?.snapshot_hash))}</p></div>
-      <div class="control-card" data-tone="invalid"><span>After</span><strong>${esc(view.after?.processing_modes?.join(', ') || 'Not observed')}</strong><p>${esc(short(view.after?.snapshot_hash))}</p></div>
-      <div class="control-card" data-tone="verified"><span>Unaffected control</span><strong>${esc(view.unrelated_lease?.state)}</strong><p>${esc(view.unrelated_lease?.lease_id)}</p></div>
-    </div>
-    <div class="facts">
-      ${fact('Affected state', view.affected_lease?.state)}
+  const stop = view.selective_stop || {};
+  const affected = stop.affected || view.affected_lease || {};
+  const unrelated = stop.unrelated || view.unrelated_lease || {};
+  const chronology = (view.chronology || []).map(item => `
+    <div class="chronology-step"><span>${esc(item.label)}</span><strong class="${statusClass(item.state)}">${esc(item.state)}</strong><code title="${esc(item.id || '')}">${esc(short(item.id))}</code></div>`).join('');
+  return `<div class="scene change-scene ${view.state === 'OBSERVED' ? '' : 'fail-closed'}">
+    <p class="kicker status-invalid">PULocationID restriction ${esc(view.state)} · ${esc(stop.label)}</p>
+    <h1 class="selective-stop"><span>${esc(affected.label)} → ${esc(affected.state)}</span><span>${esc(unrelated.label)} → ${esc(unrelated.state)}</span></h1>
+    <p class="lede">${esc(view.message)} Current zone lifecycle state: ${esc(stop.current_affected_state || affected.state)}.</p>
+    <div class="chronology" aria-label="Observed delivered bound chronology">${chronology || '<p>No durable event chronology is available.</p>'}</div>
+    <div class="facts change-facts">
       ${fact('Affected tool', blast.affected_tools?.join(', ') || '—')}
       ${fact('Field', blast.affected_fields?.join(', ') || '—')}
       ${fact('Boundaries', blast.affected_boundaries?.join(', ') || '—')}
-      ${fact('Policy epoch', blast.policy_epoch || '—')}
+      ${fact('Source / effect', blast.source ? `${blast.source} · ${blast.effect}` : '—')}
     </div>
-    ${hash('Event hash', blast.event_hash)}
+    <div class="snapshot-grid">
+      ${snapshotCard(view.injected_before, 'neutral')}
+      ${snapshotCard(view.observed_restriction, 'invalid')}
+      ${snapshotCard(view.current_governance, view.current_governance?.label === 'RESTRICTED_CURRENT' ? 'invalid' : 'verified')}
+    </div>
+    <div class="stage-hashes">${stageHash('Event hash', blast.event_hash)}${stageHash('Restoration receipt', view.restoration?.receipt_hash)}</div>
   </div>`;
 }
 
 function renderRepair(view) {
   const proposal = view.proposal;
-  const incomplete = view.state === 'REPAIR_INCOMPLETE';
-  const rejected = view.state === 'REJECTED';
   const review = view.review;
-  return `<div class="scene ${incomplete || rejected ? 'fail-closed' : ''}">
-    <p class="kicker ${view.state === 'ACTIVE' ? 'status-verified' : incomplete || rejected ? 'status-invalid' : 'status-pending'}">${esc(view.state)}</p>
-    <h1>${incomplete ? 'Database candidate exists. DataHub verification failed. No replacement activated.' : rejected ? 'Repair rejected. The affected capability remains suspended.' : 'A fixed borough repair waits at exact human boundaries.'}</h1>
-    <p class="lede">${proposal ? 'The backend owns this reviewed recipe, validation, publication, and activation sequence. The browser can record only an exact approval or rejection.' : 'No backend proposal is available.'}</p>
-    <div class="controls-grid">
-      <div class="control-card" data-tone="pending"><span>Candidate</span><strong>${esc(view.candidate_status)}</strong><p>${esc(proposal?.candidate_view || 'Not created')}</p></div>
-      <div class="control-card" data-tone="invalid"><span>Removed / transformed</span><strong>${esc(proposal?.removed_fields?.join(', ') || '—')}</strong><p>${esc(proposal?.transformed_fields?.join(', ') || '—')}</p></div>
-      <div class="control-card" data-tone="verified"><span>Replacement</span><strong>${esc(view.replacement?.state || 'NOT_ACTIVE')}</strong><p>${esc(view.replacement?.tool_id || 'Activation requires verified readback')}</p></div>
+  const gates = (view.gates || []).map(item => `
+    <div class="gate"><span>${esc(item.label)}</span><strong class="${statusClass(item.state)}">${esc(item.state)}</strong><p>${esc(item.detail)}</p></div>`).join('');
+  const action = view.next_terminal_action || {};
+  return `<div class="scene repair-scene ${['REPAIR_INCOMPLETE', 'REJECTED'].includes(view.state) ? 'fail-closed' : ''}">
+    <p class="kicker ${statusClass(view.state)}">${esc(view.state)}</p>
+    <h1>${esc(view.headline)}</h1>
+    <p class="lede">The browser records one exact decision only. Repair, database mutation, publication, readback, and activation stay in the governed terminal.</p>
+    <div class="gate-sequence" aria-label="Repair and publication gates">${gates}</div>
+    <div class="repair-brief">
+      ${fact('Candidate', view.candidate_status)}
+      ${fact('Current decision', review ? `${review.approval_kind} · ${review.decision?.state}` : 'NOT_REACHED')}
+      ${fact('Replacement', view.replacement ? `${view.replacement.tool_id} · ${view.replacement.state}` : 'NOT_ACTIVE')}
+      ${fact('Current governance', view.capture_state)}
     </div>
-    <div class="brief-grid">
-      <article><span>Validation plan</span><strong>${esc(proposal?.validation_plan?.length || 0)} fixed checks</strong><p>${esc(proposal?.validation_plan?.join(' · ') || 'Not available')}</p></article>
-      <article><span>Rollback plan</span><strong>Fail closed</strong><p>${esc(proposal?.rollback_plan || 'Not available')}</p></article>
-      <article><span>Current review</span><strong>${esc(review?.approval_kind || 'None')}</strong><p>${esc(review?.decision?.state || 'No durable request')}</p></article>
-    </div>
-    ${hash('Proposal hash', proposal?.proposal_hash)}
-    ${hash('DDL hash', proposal?.ddl_hash)}
-    ${hash('Approval request hash', review?.request_hash)}
-    ${hash('Bound subject hash', review?.subject_hash)}
-    ${hash('Decision hash', review?.decision?.decision_hash)}
+    <div class="stage-hashes">${stageHash('Proposal', proposal?.proposal_hash)}${stageHash('DDL', proposal?.ddl_hash)}${stageHash('Decision', review?.decision?.decision_hash)}</div>
+    ${action.command ? `<div class="terminal-action"><span>Exact next terminal action</span><code>${esc(action.command)}</code><button class="copy-button" data-copy="${esc(action.command)}" type="button">Copy command</button></div>` : ''}
+  </div>`;
+}
+
+function evidenceCounts(publication) {
+  return `<div class="evidence-counts">
+    ${fact('Entities', publication.entities || 0)}
+    ${fact('Memberships', publication.memberships || 0)}
+    ${fact('Dataset lineage', publication.dataset_lineage || 0)}
+    ${fact('Field lineage', publication.field_lineage || 0)}
+    ${fact('Documents', publication.documents || 0)}
+    ${fact('Readback', publication.readback_status || 'NOT_RUN')}
   </div>`;
 }
 
 function evidenceBody(view) {
   const publication = view.publication || {};
   const binding = view.approval_binding;
+  const hashes = view.hashes || {};
   const artifacts = (view.recorded_artifacts || []).map(item => `
     <div class="evidence-item"><strong>${esc(item.label)}</strong><code>${esc(item.path)}</code><p>${esc(item.status)} · not substituted for current live state</p></div>`).join('');
   const audit = (view.audit_events || []).map(item => `
     <div class="evidence-item"><strong>${esc(item.action)}</strong><p>${esc(item.actor)} · ${esc(item.occurred_at)}</p><code>${esc(item.output_hash)}</code></div>`).join('');
   return `<div class="evidence-body">
-    <h3>Exact approval and policy binding</h3>
-    ${hash('Approval request', binding?.request_hash)}
-    ${hash('Subject', binding?.subject_hash)}
-    ${hash('Decision', binding?.decision?.decision_hash)}
-    <h3>DataHub publication and fresh readback</h3>
+    <h3>Configured modes and coherent run</h3>
     <div class="evidence-counts">
-      ${fact('Entities', publication.entities || 0)}
-      ${fact('Memberships', publication.memberships || 0)}
-      ${fact('Dataset lineage', publication.dataset_lineage || 0)}
-      ${fact('Field lineage', publication.field_lineage || 0)}
-      ${fact('Documents', publication.documents || 0)}
-      ${fact('Readback', publication.readback_status || 'NOT_RUN')}
+      ${fact('DataHub', consoleState?.modes?.datahub_mode)}
+      ${fact('Evidence', consoleState?.modes?.evidence_mode)}
+      ${fact('Refresh', consoleState?.modes?.refresh_mode)}
     </div>
+    ${fullHash('Run identity', view.run_identity?.run_identity)}
+    <h3>Exact approval and lifecycle hashes</h3>
+    ${fullHash('Approval request', binding?.request_hash)}
+    ${fullHash('Bound subject', binding?.subject_hash)}
+    ${fullHash('Decision', hashes.decision)}
+    ${fullHash('Event', hashes.event)}
+    ${fullHash('Observation', hashes.observation)}
+    ${fullHash('Proposal', hashes.proposal)}
+    ${fullHash('Publication manifest', hashes.manifest)}
+    ${fullHash('ContextPatch', hashes.context_patch)}
+    ${fullHash('Readback receipt', hashes.readback_receipt)}
+    <h3>DataHub publication and fresh readback</h3>
+    ${evidenceCounts(publication)}
     <h3>ContextPatch</h3><pre>${esc(JSON.stringify(publication.context_patch || null, null, 2))}</pre>
     <h3>Capability audit</h3>${audit || '<p>No audit events are available.</p>'}
     <h3>Recorded benchmark artifacts</h3>${artifacts}
@@ -167,61 +221,68 @@ function evidenceBody(view) {
 }
 
 function renderEvidence(view) {
+  const publication = view.publication || {};
+  const summary = publication.context_patch_summary;
+  const hashes = view.hashes || {};
   return `<div class="scene evidence-scene">
-    <p class="kicker">Reconstructable evidence</p>
-    <h1>Approvals, lineage, ContextPatch, audit, and readback stay bound.</h1>
-    <p class="lede">Recorded artifacts are clearly separated from the currently configured TaxiSlice.</p>
-    ${evidenceBody(view)}
+    <p class="kicker ${statusClass(publication.readback_status)}">DataHub readback · ${esc(publication.readback_status)}</p>
+    <h1>Institutional evidence is hash-bound and freshly verified.</h1>
+    <p class="lede">${esc(summary?.correction || 'The durable proof remains available even before publication.')}</p>
+    ${evidenceCounts(publication)}
+    <div class="context-summary">
+      ${fact('ContextPatch', summary?.status || 'NOT_RUN')}
+      ${fact('Affected fields', summary?.affected_fields?.join(', ') || '—')}
+      ${fact('Affected tools', summary?.affected_tools?.join(', ') || '—')}
+    </div>
+    <div class="stage-hashes evidence-hashes">
+      ${stageHash('Event', hashes.event)}${stageHash('Proposal', hashes.proposal)}${stageHash('Manifest', hashes.manifest)}${stageHash('Readback', hashes.readback_receipt)}
+    </div>
+    <p class="truth-note">Full ContextPatch, hashes, audit events, and recorded-artifact labels remain in the Evidence drawer.</p>
   </div>`;
 }
 
 function renderControls() {
   const label = $('#next-action-label');
   const controls = $('#controls');
-  const repair = consoleState?.views?.repair;
-  if (consoleState?.status !== 'READY') {
-    label.textContent = 'Configure a staged durable TaxiSlice';
-    controls.replaceChildren();
-  } else if (repair?.state === 'AWAITING_LOCAL_DEMO_APPROVAL') {
-    label.textContent = `Review exact ${repair.review.approval_kind} binding`;
-    controls.innerHTML = '<button class="primary" data-dialog="review-dialog" type="button">Open local demo gate <span aria-hidden="true">→</span></button>';
+  const action = consoleState?.next_terminal_action || {};
+  label.textContent = action.label || 'Wait for backend state';
+  if (action.kind === 'BROWSER_REVIEW') {
+    controls.innerHTML = '<button class="primary" data-dialog="review-dialog" type="button">Open exact decision <span aria-hidden="true">→</span></button>';
+  } else if (action.command) {
+    controls.innerHTML = `<button class="primary" data-copy="${esc(action.command)}" type="button">Copy exact command</button>`;
   } else {
-    label.textContent = repair?.state === 'REPAIR_INCOMPLETE'
-      ? 'Keep affected capability suspended'
-      : 'Continue in the governed terminal';
     controls.replaceChildren();
   }
 }
 
 function render() {
   renderTabs();
+  const mode = consoleState?.modes?.datahub_mode || 'NOT_CONFIGURED';
   $('#workflow-state').textContent = consoleState?.status === 'READY'
-    ? `${consoleState.views.repair.state} · local demo approval gate`
-    : 'North-Star console unconfigured';
+    ? `${consoleState.views.repair.state} · ${mode}`
+    : `Console ${consoleState?.status || 'LOADING'}`;
   $('#analysis-id').textContent = consoleState?.status === 'READY'
-    ? consoleState.views.session.registered_tool
+    ? `${consoleState.views.session.registered_tool} · ${consoleState.readiness.run_identity}`
     : 'No configured TaxiSlice';
   const stage = $('#stage');
   stage.setAttribute('aria-busy', 'false');
-  if (consoleState?.status !== 'READY') stage.innerHTML = unconfigured();
-  else stage.innerHTML = ({
-    session: renderSession,
-    change: renderChange,
-    repair: renderRepair,
-    evidence: renderEvidence,
-  })[activeTab](consoleState.views[activeTab]);
+  stage.innerHTML = consoleState?.status === 'READY'
+    ? ({session: renderSession, change: renderChange, repair: renderRepair, evidence: renderEvidence})[activeTab](consoleState.views[activeTab])
+    : unconfigured();
   renderControls();
   preserveUrl();
   emitVisualState();
 }
 
 function selectTab(tab, focus = true) {
+  if (!tabs.includes(tab)) return;
   activeTab = tab;
   render();
   if (focus) document.querySelector(`[data-tab="${tab}"]`)?.focus({preventScroll: true});
 }
 
 function openEvidence() {
+  pollController?.abort();
   const view = consoleState?.views?.evidence || {recorded_artifacts: []};
   $('#evidence-sections').innerHTML = evidenceBody(view);
   $('#open-evidence').setAttribute('aria-expanded', 'true');
@@ -235,37 +296,99 @@ function toast(message) {
   setTimeout(() => node.classList.remove('show'), 1400);
 }
 
+function updateConnection(failed = false) {
+  const node = $('#connection-status');
+  node.classList.toggle('connection-warning', failed);
+  node.textContent = failed
+    ? 'Local console polling · connection interrupted · last good state retained'
+    : `Local console polling · updated ${new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'})}`;
+}
+
+function schedulePoll(delay = POLL_MS) {
+  clearTimeout(pollTimer);
+  if (!unloading && !document.hidden) pollTimer = setTimeout(pollConsole, delay);
+}
+
+async function pollConsole() {
+  if (unloading || pollController) return;
+  if (document.hidden || dialogsOpen() || decisionInFlight) return schedulePoll();
+  pollController = new AbortController();
+  try {
+    const data = await api('/api/north-star/console', {signal: pollController.signal});
+    pollFailures = 0;
+    updateConnection();
+    const revision = data.revision || JSON.stringify(data);
+    if (revision !== stateRevision) {
+      stateRevision = revision;
+      consoleState = data;
+      render();
+    }
+  } catch (error) {
+    if (error.name !== 'AbortError') {
+      pollFailures += 1;
+      updateConnection(true);
+    }
+  } finally {
+    pollController = null;
+    schedulePoll(pollFailures ? Math.min(5000, POLL_MS * (2 ** pollFailures)) : POLL_MS);
+  }
+}
+
+function populateReviewDialog() {
+  const review = consoleState?.views?.repair?.review;
+  if (!review) return false;
+  const copy = review.copy || {};
+  $('#review-dialog-kicker').textContent = copy.kicker || 'Exact durable decision';
+  $('#review-dialog-title').textContent = copy.title || 'Review exact durable binding';
+  $('#review-summary').textContent = `${copy.summary || review.approval_kind} · request ${short(review.request_hash)} · subject ${short(review.subject_hash)}`;
+  $('#rationale').value = copy.rationale || '';
+  $('#approve-decision').textContent = copy.approve_label || 'Approve exact binding';
+  $('#reject-decision').textContent = copy.reject_label || 'Reject exact binding';
+  return true;
+}
+
 document.addEventListener('click', async event => {
   const dialogId = event.target.closest('[data-dialog]')?.dataset.dialog;
   if (dialogId) {
-    const review = consoleState.views.repair.review;
-    $('#review-summary').textContent = `${review.approval_kind} · ${short(review.request_hash)} · subject ${short(review.subject_hash)}`;
+    pollController?.abort();
+    if (dialogId === 'review-dialog' && !populateReviewDialog()) return;
     return document.getElementById(dialogId).showModal();
   }
   const closeId = event.target.closest('[data-close]')?.dataset.close;
   if (closeId) return document.getElementById(closeId).close();
   const copy = event.target.closest('[data-copy]')?.dataset.copy;
   if (copy) {
-    try { await navigator.clipboard.writeText(copy); toast('Copied'); }
+    try { await navigator.clipboard.writeText(copy); toast('Copied full value'); }
     catch { toast('Copy unavailable'); }
   }
 });
 
-document.querySelectorAll('[role="tab"]').forEach((button, index) => {
+document.querySelectorAll('[role="tab"]').forEach(button => {
   button.onclick = () => selectTab(button.dataset.tab, false);
   button.onkeydown = event => {
-    let next = null;
-    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
-    if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
-    if (event.key === 'Home') next = 0;
-    if (event.key === 'End') next = tabs.length - 1;
-    if (next === null) return;
+    if (!['Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    selectTab(tabs[next]);
+    selectTab(event.key === 'Home' ? tabs[0] : tabs.at(-1));
   };
 });
 
+document.addEventListener('keydown', event => {
+  if (dialogsOpen() || event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target;
+  if (target.matches('input, textarea, select') || target.isContentEditable) return;
+  let next = null;
+  if (/^[1-4]$/.test(event.key)) next = Number(event.key) - 1;
+  if (event.key === 'ArrowRight') next = (tabs.indexOf(activeTab) + 1) % tabs.length;
+  if (event.key === 'ArrowLeft') next = (tabs.indexOf(activeTab) - 1 + tabs.length) % tabs.length;
+  if (next === null) return;
+  event.preventDefault();
+  selectTab(tabs[next]);
+});
+
 $('#open-evidence').onclick = openEvidence;
+for (const dialog of document.querySelectorAll('dialog')) {
+  dialog.addEventListener('close', () => schedulePoll(0));
+}
 $('#evidence-drawer').addEventListener('close', () => {
   $('#evidence-sections').replaceChildren();
   $('#open-evidence').setAttribute('aria-expanded', 'false');
@@ -274,32 +397,45 @@ $('#review-form').onsubmit = async event => {
   event.preventDefault();
   const submitter = event.submitter;
   const buttons = event.currentTarget.querySelectorAll('button');
+  decisionInFlight = true;
   buttons.forEach(button => button.disabled = true);
+  $('#error').textContent = '';
   try {
-    consoleState = await api('/api/north-star/decision', {
+    const review = consoleState.views.repair.review;
+    const data = await api('/api/north-star/decision', {
       method: 'POST',
       body: JSON.stringify({
-        request_id: consoleState.views.repair.review.request_id,
-        request_hash: consoleState.views.repair.review.request_hash,
+        request_id: review.request_id,
+        request_hash: review.request_hash,
         decision: submitter.value,
         reviewer: $('#reviewer').value,
         rationale: $('#rationale').value,
       }),
     });
+    consoleState = data;
+    stateRevision = data.revision || JSON.stringify(data);
     $('#review-dialog').close();
     activeTab = 'repair';
+    updateConnection();
     render();
   } catch (error) {
     $('#error').textContent = error.message;
   } finally {
+    decisionInFlight = false;
     buttons.forEach(button => button.disabled = false);
+    schedulePoll(0);
   }
 };
 
-api('/api/north-star/console').then(data => {
-  consoleState = data;
-  render();
-}).catch(error => {
-  consoleState = {status: 'UNCONFIGURED', reason: error.message, views: {repair: {}, evidence: {recorded_artifacts: []}}};
-  render();
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(pollTimer);
+  if (document.hidden) pollController?.abort();
+  else schedulePoll(0);
 });
+addEventListener('pagehide', () => {
+  unloading = true;
+  clearTimeout(pollTimer);
+  pollController?.abort();
+});
+
+pollConsole();

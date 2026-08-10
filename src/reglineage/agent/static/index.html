@@ -15,7 +15,10 @@
   <div class="app-shell">
     <header class="topbar">
       <a class="wordmark" href="/" aria-label="RegLineage home">RegLineage<span>.</span></a>
-      <p id="workflow-state" class="workflow-state" aria-live="polite">Loading durable state</p>
+      <div class="state-stack">
+        <p id="workflow-state" class="workflow-state">Loading durable state</p>
+        <p id="connection-status" class="connection-status" role="status" aria-live="polite">Local console polling · connecting</p>
+      </div>
       <button id="open-evidence" class="text-button" type="button" aria-haspopup="dialog" aria-expanded="false">Evidence <span aria-hidden="true">↗</span></button>
     </header>
 
@@ -45,17 +48,17 @@
   <dialog id="review-dialog" class="sheet" aria-labelledby="review-dialog-title">
     <form id="review-form">
       <button class="icon-button close" data-close="review-dialog" type="button" aria-label="Close review">×</button>
-      <p class="kicker">Local demo approval gate</p>
-      <h2 id="review-dialog-title">Review the exact repair binding</h2>
+      <p id="review-dialog-kicker" class="kicker">Local demo approval gate</p>
+      <h2 id="review-dialog-title">Review the exact durable binding</h2>
       <p id="review-summary" class="review-summary" aria-live="polite"></p>
       <label class="field-label" for="reviewer">Reviewer attribution</label>
       <input id="reviewer" name="reviewer" value="local-demo-reviewer" maxlength="300" required>
       <label class="field-label" for="rationale">Rationale</label>
-      <textarea id="rationale" name="rationale" maxlength="2000" required>Reviewed the exact bound repair and publication evidence.</textarea>
+      <textarea id="rationale" name="rationale" maxlength="2000" required></textarea>
       <p class="identity-note">This is an unauthenticated local demo approval gate. Attribution is recorded; identity is not authenticated.</p>
       <div class="decision-buttons">
-        <button class="secondary danger" name="decision" value="reject" type="submit">Reject repair</button>
-        <button class="primary" name="decision" value="approve" type="submit">Approve exact binding</button>
+        <button id="reject-decision" class="secondary danger" name="decision" value="reject" type="submit">Reject exact binding</button>
+        <button id="approve-decision" class="primary" name="decision" value="approve" type="submit">Approve exact binding</button>
       </div>
     </form>
   </dialog>
