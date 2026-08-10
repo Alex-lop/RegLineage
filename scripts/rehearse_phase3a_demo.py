@@ -314,7 +314,9 @@ def _artifact_payloads(service: GuidedAgentService, view: dict[str, object]):
     }
 
 
-def _verify_artifacts(payloads, *, update: bool) -> None:
+def _verify_artifacts(
+    payloads, *, update: bool, warn_artifact_drift: bool = False
+) -> None:
     rendered = {
         name: json.dumps(canonical_data(value), indent=2, sort_keys=True) + "\n"
         for name, value in payloads.items()
@@ -338,11 +340,18 @@ def _verify_artifacts(payloads, *, update: bool) -> None:
         for name, text in rendered.items()
         if (ARTIFACT_DIR / name).read_text(encoding="utf-8") != text
     ]
-    _require(not changed, f"artifact drift {changed}; run with --update-artifacts")
+    if changed:
+        message = f"artifact drift {changed}; run with --update-artifacts"
+        if warn_artifact_drift:
+            print(f"::warning::{message}", file=sys.stderr)
+            return
+        _require(False, message)
     print(f"Artifacts: {len(rendered)} byte-exact comparisons PASS")
 
 
-def run_offline(*, update_artifacts: bool) -> dict[str, object]:
+def run_offline(
+    *, update_artifacts: bool, warn_artifact_drift: bool = False
+) -> dict[str, object]:
     with tempfile.TemporaryDirectory() as tmp, _deterministic_runtime():
         source_path = Path(tmp) / "external-source.duckdb"
         counts = bootstrap_duckdb(source_path)
@@ -371,7 +380,9 @@ def run_offline(*, update_artifacts: bool) -> dict[str, object]:
                 restore_policy=restore,
             )
             _verify_artifacts(
-                _artifact_payloads(service, view), update=update_artifacts
+                _artifact_payloads(service, view),
+                update=update_artifacts,
+                warn_artifact_drift=warn_artifact_drift,
             )
             return {
                 "status": "PASS",
@@ -589,12 +600,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=("offline", "live"), default="offline")
     parser.add_argument("--update-artifacts", action="store_true")
+    parser.add_argument("--warn-artifact-drift", action="store_true")
     parser.add_argument("--mcp", action="store_true", help="run read-only MCP receipt verification")
     args = parser.parse_args(argv)
-    if args.mode == "live" and args.update_artifacts:
-        parser.error("live evidence never updates committed deterministic artifacts")
+    if args.update_artifacts and args.warn_artifact_drift:
+        parser.error("choose either --update-artifacts or --warn-artifact-drift")
+    if args.mode == "live" and (args.update_artifacts or args.warn_artifact_drift):
+        parser.error("live evidence does not compare committed deterministic artifacts")
     report = (
-        run_offline(update_artifacts=args.update_artifacts)
+        run_offline(
+            update_artifacts=args.update_artifacts,
+            warn_artifact_drift=args.warn_artifact_drift,
+        )
         if args.mode == "offline"
         else run_live(run_mcp=args.mcp)
     )

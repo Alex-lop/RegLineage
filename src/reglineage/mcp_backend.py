@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
 
-from reglineage.canonical import canonical_sha256
+from reglineage.canonical import canonical_data, canonical_sha256
 from reglineage.composition import TaxiSlice
 from reglineage.integration import AnalysisPlan, HumanApproval
 from reglineage.mcp_runtime import EvidenceStatement, GovernedResponse, ToolDenied
@@ -504,14 +504,24 @@ class ComposedTerminalBackend:
         )
 
     def list_change_events(self, arguments: Mapping[str, object]) -> GovernedResponse:
-        events = self.service.monitoring.pending_events()
+        events = self.service.monitoring.events()
         if "lease_id" in arguments:
             lease = self._lease(arguments["lease_id"]).lease
-            events = tuple(item for item in events if self._event_binds_lease(item, lease))
+            events = tuple(
+                (item, delivered)
+                for item, delivered in events
+                if self._event_binds_lease(item, lease)
+            )
         return self._response(
             state="AVAILABLE",
             reason="DURABLE_POLLING_EVENTS",
-            payload={"event_ids": tuple(item.event_id for item in events)},
+            payload={
+                "event_ids": tuple(item.event_id for item, _ in events),
+                "events": tuple(
+                    {**canonical_data(item), "delivered": delivered}
+                    for item, delivered in events
+                ),
+            },
         )
 
     def propose_safe_repair(self, arguments: Mapping[str, object]) -> GovernedResponse:
@@ -519,15 +529,26 @@ class ComposedTerminalBackend:
         lease = self._lease(arguments["lease_id"]).lease
         if not self._event_binds_lease(event, lease):
             raise ToolDenied("FOREIGN_EVENT_LEASE")
-        proposals = tuple(
-            item
-            for item in self.service.records.list("repair_proposal")
-            if item["event_id"] == event.event_id and item["event_hash"] == event.event_hash
-        )
-        if not proposals:
+        try:
+            item = self.service.records.load(
+                "repair_proposal", f"borough-repair:{event.event_id}:v1"
+            )
+        except KeyError:
             raise ToolDenied("REPAIR_NOT_PROPOSED")
-        item = proposals[-1]
-        binding = {
+        if item["event_id"] != event.event_id or item["event_hash"] != event.event_hash:
+            raise ToolDenied("FOREIGN_REPAIR_SCOPE")
+        repair_binding = self._load(
+            "repair_event_binding", item["proposal_id"], "REPAIR_SCOPE_NOT_BOUND"
+        )
+        if (
+            repair_binding["event_id"] != event.event_id
+            or repair_binding["event_hash"] != event.event_hash
+            or repair_binding["lease_id"] != lease.lease_id
+            or repair_binding["lease_hash"] != lease.lease_hash
+            or repair_binding["proposal_hash"] != item["proposal_hash"]
+        ):
+            raise ToolDenied("FOREIGN_REPAIR_SCOPE")
+        mcp_binding = {
             "repair_binding_id": str(item["proposal_id"]),
             "event_ref": event.event_id,
             "lease_ref": lease.lease_id,
@@ -535,7 +556,7 @@ class ComposedTerminalBackend:
         try:
             self.service.records.save(
                 "mcp_repair_binding",
-                {**binding, "binding_hash": canonical_sha256(binding)},
+                {**mcp_binding, "binding_hash": canonical_sha256(mcp_binding)},
                 actor="mcp-client",
                 created_at=datetime.now(timezone.utc),
             )
@@ -545,7 +566,10 @@ class ComposedTerminalBackend:
             state="AWAITING_REPAIR_APPROVAL",
             reason="FIXED_REVIEWED_RECIPE_ONLY",
             payload={"repair_proposal_id": item["proposal_id"]},
-            hashes={"proposal_hash": str(item["proposal_hash"])},
+            hashes={
+                "proposal_hash": str(item["proposal_hash"]),
+                "binding_hash": str(repair_binding["binding_hash"]),
+            },
             repair_id=str(item["proposal_id"]),
             next_actions=("request_repair_approval",),
         )
@@ -555,13 +579,23 @@ class ComposedTerminalBackend:
             proposal = self._load(
                 "repair_proposal", arguments["repair_proposal_id"], "REPAIR_NOT_FOUND"
             )
-            self._load(
+            binding = self._load(
+                "repair_event_binding",
+                arguments["repair_proposal_id"],
+                "REPAIR_SCOPE_NOT_BOUND",
+            )
+            mcp_binding = self._load(
                 "mcp_repair_binding",
                 arguments["repair_proposal_id"],
                 "REPAIR_SCOPE_NOT_BOUND",
             )
             if proposal["proposal_hash"] != arguments["proposal_hash"]:
                 raise ToolDenied("PROPOSAL_HASH_MISMATCH")
+            if (
+                mcp_binding["event_ref"] != binding["event_id"]
+                or mcp_binding["lease_ref"] != binding["lease_id"]
+            ):
+                raise ToolDenied("FOREIGN_REPAIR_SCOPE")
             request_id = f"repair-request:{arguments['repair_proposal_id']}"
             approval_request = self._load(
                 "approval_request", request_id, "REPAIR_NOT_STAGED"
@@ -569,7 +603,8 @@ class ComposedTerminalBackend:
             if (
                 approval_request["approval_kind"] != "repair"
                 or approval_request["subject_id"] != arguments["repair_proposal_id"]
-                or approval_request["subject_hash"] != arguments["proposal_hash"]
+                or approval_request["subject_hash"] != binding["binding_hash"]
+                or binding["proposal_hash"] != arguments["proposal_hash"]
             ):
                 raise ToolDenied("FOREIGN_REPAIR_APPROVAL")
             try:
@@ -592,6 +627,7 @@ class ComposedTerminalBackend:
                 payload={"approval_request_id": approval_request["request_id"]},
                 hashes={
                     "request_hash": str(approval_request["request_hash"]),
+                    "binding_hash": str(binding["binding_hash"]),
                     **(
                         {"approval_hash": approval.approval_hash}
                         if approval is not None
@@ -614,6 +650,16 @@ class ComposedTerminalBackend:
             f"repair-request:{arguments['repair_proposal_id']}",
             "REPAIR_NOT_STAGED",
         )
+        binding = self._load(
+            "repair_event_binding",
+            arguments["repair_proposal_id"],
+            "REPAIR_SCOPE_NOT_BOUND",
+        )
+        if (
+            binding["proposal_hash"] != proposal["proposal_hash"]
+            or request["subject_hash"] != binding["binding_hash"]
+        ):
+            raise ToolDenied("FOREIGN_REPAIR_APPROVAL")
         try:
             approval = self.service.records.approval(
                 str(arguments["repair_proposal_id"]), "repair"

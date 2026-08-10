@@ -40,9 +40,11 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
         self.assertFalse(any(item.handler.startswith("approve") for item in TOOLS))
 
     @staticmethod
-    def _zone_execution(root: Path) -> tuple[TaxiSlice, object, object, object]:
+    def _zone_execution(
+        root: Path, *, now: datetime | None = None
+    ) -> tuple[TaxiSlice, object, object, object]:
         _, info = fixture_cache(root)
-        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        now = now or datetime(2026, 8, 9, tzinfo=timezone.utc)
         service = TaxiSlice(root / "run", stage_path=str(info["stage_path"]), clock_started_at=now)
         service.replay.start(batch_size=500_000)
         service.poller.poll()
@@ -73,13 +75,15 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
         return service, plan, approval, lease
 
     @staticmethod
-    def _inject(service: TaxiSlice, now: datetime) -> None:
+    def _inject(service: TaxiSlice, now: datetime) -> str:
         mutation = service.mutator.inject_borough_only(
             "taxi-pulocation-borough-only",
             actor="external-datahub-admin",
             now=now,
         )
-        service.mutator.await_observation(mutation.mutation_id, service.poller, service.runtime)
+        return service.mutator.await_observation(
+            mutation.mutation_id, service.poller, service.runtime
+        )
 
     @staticmethod
     def _complete_repair(
@@ -89,8 +93,18 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
         *,
         on_suspended=None,
     ):
+        event_id = service.monitoring.mutation_event("taxi-pulocation-borough-only")
+        if event_id is None:
+            event_id = NorthStarVerticalSliceTest._inject(service, now)
+        now = max(
+            now,
+            service.monitoring.event(event_id).observed_at
+            + timedelta(microseconds=1),
+        )
         with unittest.TestCase().assertRaises(RepairAwaitingApproval) as first:
-            service.repair(lease, now=now, on_suspended=on_suspended)
+            service.repair(
+                lease, event_id=event_id, now=now, on_suspended=on_suspended
+            )
         if first.exception.approval_kind != "repair":
             raise AssertionError("repair did not pause for repair approval")
         service.records.approve(
@@ -100,7 +114,9 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             now=now + timedelta(seconds=4),
         )
         with unittest.TestCase().assertRaises(RepairAwaitingApproval) as second:
-            service.repair(lease, now=now + timedelta(seconds=10))
+            service.repair(
+                lease, event_id=event_id, now=now + timedelta(seconds=10)
+            )
         if second.exception.approval_kind != "publication":
             raise AssertionError("repair did not pause for publication approval")
         service.records.approve(
@@ -109,7 +125,9 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             rationale="Approve exact ContextPatch and publication manifest.",
             now=now + timedelta(seconds=14),
         )
-        return service.repair(lease, now=now + timedelta(seconds=20))
+        return service.repair(
+            lease, event_id=event_id, now=now + timedelta(seconds=20)
+        )
 
     def test_complete_22_step_fixture_rehearsal_and_fresh_process(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -243,9 +261,9 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                     service.close()
 
     def test_database_success_datahub_failure_never_activates_borough(self) -> None:
-        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
         with TemporaryDirectory() as temporary:
-            service, _, _, lease = self._zone_execution(Path(temporary))
+            service, _, _, lease = self._zone_execution(Path(temporary), now=now)
             try:
                 with patch.object(service.patches, "publish", side_effect=RuntimeError("DataHub unavailable")):
                     with self.assertRaisesRegex(RuntimeError, "DataHub unavailable"):
@@ -294,9 +312,11 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                 service.close()
 
     def test_repair_hides_zone_and_later_event_targets_borough_dependency(self) -> None:
-        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
         with TemporaryDirectory() as temporary:
-            service, _, _, zone_lease = self._zone_execution(Path(temporary))
+            service, _, _, zone_lease = self._zone_execution(
+                Path(temporary), now=now
+            )
             mutation = None
             try:
                 _, _, _, borough_lease = self._complete_repair(
@@ -447,14 +467,25 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                 service.close()
 
     def test_repair_restarts_at_both_approval_pauses_and_converges(self) -> None:
-        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        clock_started_at = now
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
-            service, _, _, zone_lease = self._zone_execution(root)
+            service, _, _, zone_lease = self._zone_execution(root, now=now)
             stage = str(service.replay.stage_path)
             try:
+                event_id = self._inject(service, now + timedelta(seconds=1))
+                now = max(
+                    now,
+                    service.monitoring.event(event_id).observed_at
+                    + timedelta(microseconds=1),
+                )
                 with self.assertRaises(RepairAwaitingApproval) as first:
-                    service.repair(zone_lease, now=now + timedelta(seconds=10))
+                    service.repair(
+                        zone_lease,
+                        event_id=event_id,
+                        now=now + timedelta(seconds=10),
+                    )
                 self.assertEqual(first.exception.approval_kind, "repair")
                 with duckdb.connect(str(service.replay_db), read_only=True) as connection:
                     self.assertEqual(
@@ -465,10 +496,18 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             finally:
                 service.close()
 
-            service = TaxiSlice(root / "run", stage_path=stage, clock_started_at=now)
+            service = TaxiSlice(
+                root / "run",
+                stage_path=stage,
+                clock_started_at=clock_started_at,
+            )
             try:
                 with self.assertRaises(RepairAwaitingApproval) as first_retry:
-                    service.repair(zone_lease, now=now + timedelta(seconds=30))
+                    service.repair(
+                        zone_lease,
+                        event_id=event_id,
+                        now=now + timedelta(seconds=30),
+                    )
                 self.assertEqual(first_retry.exception, first.exception)
                 first_request = service.records.load(
                     "approval_request", first_retry.exception.request_id
@@ -487,7 +526,11 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                     now=now + timedelta(seconds=34),
                 )
                 with self.assertRaises(RepairAwaitingApproval) as second:
-                    service.repair(zone_lease, now=now + timedelta(seconds=40))
+                    service.repair(
+                        zone_lease,
+                        event_id=event_id,
+                        now=now + timedelta(seconds=40),
+                    )
                 self.assertEqual(second.exception.approval_kind, "publication")
                 with duckdb.connect(str(service.replay_db), read_only=True) as connection:
                     self.assertEqual(
@@ -511,10 +554,18 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             finally:
                 service.close()
 
-            service = TaxiSlice(root / "run", stage_path=stage, clock_started_at=now)
+            service = TaxiSlice(
+                root / "run",
+                stage_path=stage,
+                clock_started_at=clock_started_at,
+            )
             try:
                 with self.assertRaises(RepairAwaitingApproval) as second_retry:
-                    service.repair(zone_lease, now=now + timedelta(seconds=60))
+                    service.repair(
+                        zone_lease,
+                        event_id=event_id,
+                        now=now + timedelta(seconds=60),
+                    )
                 self.assertEqual(second_retry.exception, second.exception)
                 second_request = service.records.load(
                     "approval_request", second_retry.exception.request_id
@@ -533,10 +584,14 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                     now=now + timedelta(seconds=64),
                 )
                 completed = service.repair(
-                    zone_lease, now=now + timedelta(seconds=70)
+                    zone_lease,
+                    event_id=event_id,
+                    now=now + timedelta(seconds=70),
                 )
                 retried = service.repair(
-                    zone_lease, now=now + timedelta(seconds=90)
+                    zone_lease,
+                    event_id=event_id,
+                    now=now + timedelta(seconds=90),
                 )
                 self.assertEqual(completed, retried)
                 self.assertEqual(
@@ -591,10 +646,11 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                 service.close()
 
     def test_restart_converges_after_activation_before_supersede_crash(self) -> None:
-        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        clock_started_at = now
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
-            service, _, _, zone_lease = self._zone_execution(root)
+            service, _, _, zone_lease = self._zone_execution(root, now=now)
             stage = str(service.replay.stage_path)
             try:
                 with patch.object(
@@ -608,6 +664,15 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                             zone_lease,
                             now + timedelta(seconds=10),
                         )
+                event_id = service.monitoring.mutation_event(
+                    "taxi-pulocation-borough-only"
+                )
+                self.assertIsNotNone(event_id)
+                now = max(
+                    now,
+                    service.monitoring.event(str(event_id)).observed_at
+                    + timedelta(microseconds=1),
+                )
                 self.assertIn(
                     BOROUGH_TOOL_ID,
                     {
@@ -621,12 +686,23 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                 )
             finally:
                 service.close()
-            resumed = TaxiSlice(root / "run", stage_path=stage, clock_started_at=now)
+            with duckdb.connect(str(root / "run" / "taxi-replay.duckdb")) as connection:
+                connection.execute(
+                    "INSERT INTO repair_candidates VALUES (?, ?, ?, 'QUARANTINED', ?)",
+                    ["b" * 64, "c" * 64, "d" * 64, "{}"],
+                )
+            resumed = TaxiSlice(
+                root / "run",
+                stage_path=stage,
+                clock_started_at=clock_started_at,
+            )
             try:
-                resumed.repair(
+                completed = resumed.repair(
                     zone_lease,
+                    event_id=event_id,
                     now=now + timedelta(minutes=2),
                 )
+                self.assertNotEqual(completed[0].proposal_hash, "b" * 64)
                 self.assertEqual(
                     resumed.runtime.lease_status(zone_lease.lease_id).state,
                     LeaseState.SUPERSEDED,
@@ -644,7 +720,7 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
         "Set RUN_TAXI_DATAHUB_INTEGRATION=1 for local live SDK/GMS verification",
     )
     def test_live_datahub_manifest_is_freshly_verified_before_activation(self) -> None:
-        now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             _, info = fixture_cache(root)

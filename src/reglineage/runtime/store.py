@@ -228,6 +228,21 @@ def _event(payload: str) -> ChangeEvent:
     )
 
 
+def _validated_event_row(row: sqlite3.Row) -> ChangeEvent:
+    event = _event(row["payload_json"])
+    if (
+        row["event_id"] != event.event_id
+        or row["event_hash"] != event.event_hash
+        or row["stream_id"] != event.stream_id
+        or int(row["policy_epoch"]) != event.policy_epoch
+        or _time(row["observed_at"]) != event.observed_at
+    ):
+        raise RuntimeContractError(
+            "Durable accepted event row differs from its payload"
+        )
+    return event
+
+
 def _assessment(payload: str) -> ImpactAssessment:
     value = json.loads(payload)
     return ImpactAssessment(
@@ -364,11 +379,13 @@ class CapabilityRuntime:
                     raise IdempotencyConflict("Lease identity reused with changed content")
                 return self._status(conn, lease.lease_id)
             newer_events = conn.execute(
-                "SELECT payload_json FROM change_events WHERE policy_epoch > ? ORDER BY policy_epoch",
+                "SELECT event_id, event_hash, stream_id, policy_epoch, observed_at, "
+                "payload_json FROM change_events WHERE policy_epoch > ? "
+                "ORDER BY policy_epoch",
                 (lease.policy_epoch,),
             ).fetchall()
             for row in newer_events:
-                accepted_event = _event(row["payload_json"])
+                accepted_event = _validated_event_row(row)
                 if self._build_assessment(lease, accepted_event, False).relevant:
                     raise BoundaryDenied(
                         "Lease policy epoch is stale for an accepted relevant event"
@@ -415,6 +432,17 @@ class CapabilityRuntime:
     def lease_status(self, lease_id: str) -> LeaseStatus:
         with self._lock:
             return self._status(self._conn, lease_id)
+
+    def accepted_event(self, event_id: str) -> ChangeEvent:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT event_id, event_hash, stream_id, policy_epoch, "
+                "observed_at, payload_json FROM change_events WHERE event_id = ?",
+                (event_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(event_id)
+            return _validated_event_row(row)
 
     def assess_event(
         self, event: ChangeEvent, *, actor: str = "change-monitor"
@@ -571,9 +599,11 @@ class CapabilityRuntime:
             if not assessment_row or not _assessment(assessment_row["payload_json"]).relevant:
                 raise RuntimeContractError("Revalidation requires a relevant accepted event")
             event_row = conn.execute(
-                "SELECT payload_json FROM change_events WHERE event_id = ?", (event_id,)
+                "SELECT event_id, event_hash, stream_id, policy_epoch, observed_at, "
+                "payload_json FROM change_events WHERE event_id = ?",
+                (event_id,),
             ).fetchone()
-            event = _event(event_row["payload_json"])
+            event = _validated_event_row(event_row)
             target = LeaseState.REVOKED if (
                 event.effect.hard_denial
                 or outcome == RevalidationOutcome.HARD_DENIAL_CONFIRMED

@@ -300,12 +300,15 @@ class RepairProposal:
 class RepairApprovalEvidence:
     approval_id: str
     proposal_hash: str
+    repair_binding_hash: str
     reviewer_id: str
     rationale: str
     approved_at: datetime
     approval_hash: str
 
     def __post_init__(self) -> None:
+        if not _SHA256.fullmatch(self.repair_binding_hash):
+            raise ValueError("repair_binding_hash must be SHA-256 hex")
         _aware(self.approved_at, "approved_at")
         _validate_hash(self, "approval_hash")
 

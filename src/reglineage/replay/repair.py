@@ -228,6 +228,7 @@ def create_borough_candidate(
     proposal: RepairProposal,
     *,
     approval: RepairApprovalEvidence,
+    repair_binding_hash: str,
     database_commit_grant: BoundaryGrant,
     runtime: CapabilityRuntime,
     repair_lease: CapabilityLease,
@@ -241,6 +242,7 @@ def create_borough_candidate(
         raise RepairError("Repair proposal is not the reviewed fixed DDL")
     if (
         approval.proposal_hash != proposal.proposal_hash
+        or approval.repair_binding_hash != repair_binding_hash
         or approval.approved_at < proposal.proposed_at
     ):
         raise RepairError("Human repair approval is for another proposal")

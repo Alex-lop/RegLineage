@@ -48,6 +48,19 @@ class NorthStarConsoleTest(unittest.TestCase):
         self.service.poller.poll()
         self.zone = self._lease(ZONE_TOOL_ID, ZONE_VERSION, "zone")
         self.overall = self._lease(OVERALL_TOOL_ID, OVERALL_VERSION, "overall")
+        mutation = self.service.mutator.inject_borough_only(
+            "taxi-pulocation-borough-only",
+            actor="external-datahub-admin",
+            now=self.now + timedelta(milliseconds=4),
+        )
+        self.event_id = self.service.mutator.await_observation(
+            mutation.mutation_id, self.service.poller, self.service.runtime
+        )
+        self.repair_now = max(
+            datetime.now(timezone.utc),
+            self.service.monitoring.event(self.event_id).observed_at
+            + timedelta(microseconds=1),
+        )
 
     def tearDown(self) -> None:
         self.service.close()
@@ -83,7 +96,11 @@ class NorthStarConsoleTest(unittest.TestCase):
 
     def _stage_repair(self):
         with self.assertRaises(RepairAwaitingApproval) as caught:
-            self.service.repair(self.zone, now=self.now + timedelta(seconds=1))
+            self.service.repair(
+                self.zone,
+                event_id=self.event_id,
+                now=self.repair_now,
+            )
         self.assertEqual(caught.exception.approval_kind, "repair")
         return caught.exception
 
@@ -93,11 +110,13 @@ class NorthStarConsoleTest(unittest.TestCase):
             repair.request_id,
             reviewer="repair-reviewer",
             rationale="Approve exact fixed repair.",
-            now=self.now + timedelta(seconds=2),
+            now=self.repair_now + timedelta(seconds=2),
         )
         with self.assertRaises(RepairAwaitingApproval) as caught:
             self.service.repair(
-                self.zone, now=approval.approved_at + timedelta(seconds=1)
+                self.zone,
+                event_id=self.event_id,
+                now=approval.approved_at + timedelta(seconds=1),
             )
         self.assertEqual(caught.exception.approval_kind, "publication")
         return caught.exception
@@ -146,7 +165,11 @@ class NorthStarConsoleTest(unittest.TestCase):
         self.assertEqual(state["views"]["repair"]["state"], "REJECTED")
         self.assertIsNone(state["views"]["repair"]["replacement"])
         with self.assertRaises(RepairAwaitingApproval):
-            self.service.repair(self.zone, now=datetime.now(timezone.utc))
+            self.service.repair(
+                self.zone,
+                event_id=self.event_id,
+                now=datetime.now(timezone.utc),
+            )
         self.assertEqual(
             self.service.runtime.lease_status("lease:zone:v1").state,
             LeaseState.SUSPENDED,
@@ -209,7 +232,9 @@ class NorthStarConsoleTest(unittest.TestCase):
         )
         with self.assertRaises(RepairAwaitingApproval):
             self.service.repair(
-                self.zone, now=approval.approved_at + timedelta(seconds=1)
+                self.zone,
+                event_id=self.event_id,
+                now=approval.approved_at + timedelta(seconds=1),
             )
         with self.assertRaisesRegex(PermissionError, "stale or foreign"):
             console.decide(
@@ -238,12 +263,14 @@ class NorthStarConsoleTest(unittest.TestCase):
         )
         self.assertEqual(approval.request_id, alternate.request_id)
         with self.assertRaisesRegex(
-            PermissionError, "does not bind the displayed request"
+            PermissionError, "does not bind the (displayed request|current durable subject)"
         ):
             NorthStarConsole(self.service).state()
         with self.assertRaisesRegex(PermissionError, "exact durable request"):
             self.service.repair(
-                self.zone, now=approval.approved_at + timedelta(seconds=1)
+                self.zone,
+                event_id=self.event_id,
+                now=approval.approved_at + timedelta(seconds=1),
             )
 
     def test_api_and_static_surface_are_secondary_and_safety_bounded(self):

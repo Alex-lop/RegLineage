@@ -69,10 +69,39 @@ class MCPProtocolTest(unittest.TestCase):
         )["result"]
         self.assertEqual(modern_resource["resultType"], "complete")
         listed = request(self.server, "tools/list")["result"]["tools"]
-        names = {tool["name"] for tool in listed}
-        self.assertEqual(len(names), 21)
+        names = tuple(tool["name"] for tool in listed)
+        self.assertEqual(
+            names,
+            tuple(
+                "reglineage." + name
+                for name in (
+                    "system_status",
+                    "discover_governed_context",
+                    "list_registered_analyses",
+                    "create_analysis_plan",
+                    "request_plan_approval",
+                    "plan_approval_status",
+                    "analysis_status",
+                    "capability_status",
+                    "execute_registered_analysis",
+                    "result_candidate_status",
+                    "request_result_approval",
+                    "result_approval_status",
+                    "release_approved_result",
+                    "list_change_events",
+                    "propose_safe_repair",
+                    "request_repair_approval",
+                    "repair_status",
+                    "submit_context_patch",
+                    "patch_status",
+                    "request_publication_approval",
+                    "publication_verification",
+                )
+            ),
+        )
         self.assertNotIn("reglineage.approve_result", names)
         self.assertNotIn("reglineage.execute_sql", names)
+        self.assertNotIn("reglineage.taxi_inject", names)
         for tool in listed:
             self.assertFalse(tool["inputSchema"]["additionalProperties"])
             self.assertIn("outputSchema", tool)
