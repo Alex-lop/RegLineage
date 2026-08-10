@@ -172,6 +172,65 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             self.assertEqual(evidence["steps"][16]["old_state"], "SUPERSEDED")
             self.assertEqual(evidence["steps"][17]["evidence_mode"], "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST")
 
+    def test_demo_observers_are_read_only_and_interrupt_restores_with_evidence(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cache, _ = fixture_cache(root)
+            evidence_path = root / "evidence.json"
+            observed_steps: list[dict[str, object]] = []
+
+            def observe(step) -> None:
+                observed_steps.append(dict(step))
+                step["status"] = "TAMPERED_PRESENTER_COPY"
+
+            def capture(service: TaxiSlice, steps) -> None:
+                self.assertEqual(tuple(item["step"] for item in steps), tuple(range(1, 23)))
+                self.assertTrue(all(item["status"] == "PROVEN" for item in steps))
+                self.assertEqual(
+                    service.datahub.read_governance_snapshot(
+                        PULOCATION_TARGET
+                    ).allowed_processing_modes,
+                    ("ALLOW_TRANSFORMED: borough_only",),
+                )
+                self.assertEqual(
+                    service.runtime.lease_status("lease:zone:v1").state,
+                    LeaseState.SUPERSEDED,
+                )
+                raise KeyboardInterrupt
+
+            evidence = run_rehearsal(
+                cache_dir=cache,
+                work_dir=root / "run",
+                evidence_path=evidence_path,
+                manifest_path=FIXTURES / "fixture_manifest.json",
+                window={
+                    "start_at": "2024-01-01T00:00:00",
+                    "end_at": "2024-01-01T00:05:00",
+                },
+                step_observer=observe,
+                before_restore=capture,
+            )
+            self.assertEqual(
+                [item["step"] for item in observed_steps], list(range(1, 23))
+            )
+            self.assertEqual(observed_steps[9]["zone_state"], "SUSPENDED")
+            self.assertEqual(observed_steps[9]["overall_state"], "ACTIVE")
+            self.assertEqual(observed_steps[15]["readback_status"], "VERIFIED")
+            self.assertEqual(observed_steps[16]["replacement_state"], "ACTIVE")
+            self.assertTrue(all(item["status"] == "PROVEN" for item in evidence["steps"]))
+            self.assertNotIn("zone_state", evidence["steps"][9])
+            self.assertNotIn("replacement_state", evidence["steps"][16])
+            self.assertTrue(evidence["capture_interrupted"])
+            self.assertIsNotNone(evidence["restoration"])
+            self.assertEqual(
+                evidence_path.read_text(encoding="utf-8"),
+                canonical_json(evidence) + "\n",
+            )
+            snapshot = StrictTaxiDataHub(
+                root / "run" / "datahub.sqlite"
+            ).read_governance_snapshot(PULOCATION_TARGET)
+            self.assertEqual(snapshot.allowed_processing_modes, ("ALLOW_RAW",))
+
     def test_outer_finally_restores_after_failure(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)

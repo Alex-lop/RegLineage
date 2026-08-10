@@ -10,9 +10,10 @@ import select
 import subprocess
 import sys
 import time
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
 import anyio
 from mcp.client.session import ClientSession
@@ -35,6 +36,9 @@ from reglineage.runtime import LeaseState
 
 
 START = datetime(2026, 8, 9, 12, tzinfo=timezone.utc)
+
+StepObserver = Callable[[Mapping[str, object]], None]
+BeforeRestore = Callable[[TaxiSlice, tuple[Mapping[str, object], ...]], bool | None]
 
 
 def _now_after(*values: datetime) -> datetime:
@@ -101,8 +105,16 @@ def _approve_via_cli(
             output.extend(chunk)
     except subprocess.TimeoutExpired as exc:
         process.kill()
+        process.wait()
         raise RuntimeError("taxi-approve CLI timed out") from exc
     finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
         os.close(master)
     if process.returncode != 0:
         raise RuntimeError(
@@ -266,6 +278,8 @@ def run_rehearsal(
     window: Mapping[str, str] | None = None,
     manifest_path: Path | str | None = None,
     fail_after_step: int | None = None,
+    step_observer: StepObserver | None = None,
+    before_restore: BeforeRestore | None = None,
 ) -> dict[str, object]:
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)
@@ -282,10 +296,24 @@ def run_rehearsal(
     service = TaxiSlice(work, stage_path=str(info["stage_path"]), clock_started_at=START)
     steps: list[dict[str, object]] = []
     restored: dict[str, object] | None = None
+    capture_interrupted = False
+
+    def record(
+        step: dict[str, object],
+        *,
+        presentation: Mapping[str, object] | None = None,
+    ) -> None:
+        steps.append(step)
+        if step_observer is not None:
+            display = deepcopy(step)
+            if presentation is not None:
+                display.update(deepcopy(dict(presentation)))
+            step_observer(display)
+
     try:
         replay = service.replay.start(batch_size=500_000)
         baseline = service.poller.poll()
-        steps.append({"step": 1, "status": "PROVEN", "watermark": replay.source_watermark, "mode": "LOCAL_LIVE_REPLAY", "readiness": "BASELINE_READY", "baseline_observation_id": baseline.observation.observation_id, "baseline_snapshot_hash": baseline.observation.current_snapshot_hash})
+        record({"step": 1, "status": "PROVEN", "watermark": replay.source_watermark, "mode": "LOCAL_LIVE_REPLAY", "readiness": "BASELINE_READY", "baseline_observation_id": baseline.observation.observation_id, "baseline_snapshot_hash": baseline.observation.current_snapshot_hash})
         protocol = MCPServer(ComposedTerminalBackend(service))
         protocol.handle(
             {
@@ -298,28 +326,28 @@ def run_rehearsal(
         listed = protocol.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         if not listed or len(listed["result"]["tools"]) != 21:
             raise RuntimeError("MCP discovery did not expose the exact tool set")
-        steps.append({"step": 2, "status": "PROVEN", "evidence_mode": "CLIENT_NEUTRAL_IN_PROCESS_PROTOCOL_TEST", "tool_count": 21})
+        record({"step": 2, "status": "PROVEN", "evidence_mode": "CLIENT_NEUTRAL_IN_PROCESS_PROTOCOL_TEST", "tool_count": 21})
 
         zone_plan = service.create_plan(ZONE_TOOL_ID, ZONE_VERSION, client_id="claude-facing-rehearsal", client_kind="claude-code", now=START + timedelta(seconds=1), parameters=selected_window)
-        steps.append({"step": 3, "status": "PROVEN", "plan_hash": zone_plan.plan_hash})
+        record({"step": 3, "status": "PROVEN", "plan_hash": zone_plan.plan_hash})
         zone_request = service.request_plan_approval(zone_plan, now=START + timedelta(seconds=2))
         _approve_via_cli(str(work), zone_request.request_id, "zone-plan-reviewer", "Approve exact zone-v1 plan.")
         zone_approval = service.records.approval(zone_plan.plan_id, "plan")
         zone_lease = service.issue_plan_lease(zone_plan, zone_approval, lease_id="lease:zone:v1", now=_now_after(zone_approval.approved_at))
         if not zone_approval.approved_at < zone_lease.issued_at:
             raise RuntimeError("Plan approval did not precede lease issuance")
-        steps.append({"step": 4, "status": "PROVEN", "approval_hash": zone_approval.approval_hash, "channel": zone_approval.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True})
+        record({"step": 4, "status": "PROVEN", "approval_hash": zone_approval.approval_hash, "channel": zone_approval.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True})
         zone_result = service.execute_and_seal(zone_plan, zone_approval, zone_lease, execution_id="execution:zone:v1", result_id="result:zone:v1", now=_now_after(zone_lease.issued_at))
-        steps.append({"step": 5, "status": "PROVEN", "result_hash": zone_result.result_hash})
+        record({"step": 5, "status": "PROVEN", "result_hash": zone_result.result_hash})
         zone_result_request = service.request_result_approval(zone_result, client_id=zone_plan.client_id, now=_now_after(zone_result.created_at))
         _approve_via_cli(str(work), zone_result_request.request_id, "zone-result-reviewer", "Approve exact sealed zone aggregate.")
         zone_result_approval = service.records.approval(zone_result.result_id, "result")
-        steps.append({"step": 6, "status": "PROVEN", "approval_hash": zone_result_approval.approval_hash, "channel": zone_result_approval.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True})
+        record({"step": 6, "status": "PROVEN", "approval_hash": zone_result_approval.approval_hash, "channel": zone_result_approval.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True})
         zone_release_time = _now_after(zone_result_approval.approved_at)
         if not zone_result_approval.approved_at < zone_release_time:
             raise RuntimeError("Result approval did not precede release")
         zone_release = service.release_result(zone_result, zone_result_approval, zone_approval, zone_lease, now=zone_release_time)
-        steps.append({"step": 7, "status": "PROVEN", "release_hash": zone_release.release_hash})
+        record({"step": 7, "status": "PROVEN", "release_hash": zone_release.release_hash})
 
         overall_plan = service.create_plan(OVERALL_TOOL_ID, OVERALL_VERSION, client_id="claude-facing-rehearsal", client_kind="claude-code", now=START + timedelta(seconds=9), parameters=selected_window)
         overall_request = service.request_plan_approval(overall_plan, now=START + timedelta(seconds=10))
@@ -356,7 +384,7 @@ def run_rehearsal(
             actor="external-datahub-admin",
             now=_now_after(overall_lease.issued_at),
         )
-        steps.append({"step": 8, "status": "PROVEN", "mutation_hash": mutation.mutation_hash, "evidence_mode": "INJECTED_GOVERNANCE_EVENT"})
+        record({"step": 8, "status": "PROVEN", "mutation_hash": mutation.mutation_hash, "evidence_mode": "INJECTED_GOVERNANCE_EVENT"})
         polled, delivered = service.poller.poll_and_assess(service.runtime)
         if polled.event is None or not service.monitoring.event_delivered(polled.event.event_id):
             raise RuntimeError("Separate watcher poll did not durably deliver the injected event")
@@ -367,10 +395,19 @@ def run_rehearsal(
         if observed_event.event_id != event_id or not delivered:
             raise RuntimeError("Durable event lookup differs from watcher delivery")
         transitions = service.runtime.transitions(zone_lease.lease_id)
-        steps.append({"step": 9, "status": "PROVEN", "event_id": event_id, "observation_id": polled.observation.observation_id, "observation_truth_label": polled.observation.truth_label.value, "event_truth_label": observed_event.truth_label.value, "event_source": observed_event.source, "event_effect": observed_event.effect.value, "event_delivered": service.monitoring.event_delivered(event_id), "states": tuple(item.to_state.value for item in transitions)})
+        record({"step": 9, "status": "PROVEN", "event_id": event_id, "observation_id": polled.observation.observation_id, "observation_truth_label": polled.observation.truth_label.value, "event_truth_label": observed_event.truth_label.value, "event_source": observed_event.source, "event_effect": observed_event.effect.value, "event_delivered": service.monitoring.event_delivered(event_id), "states": tuple(item.to_state.value for item in transitions)})
 
         try:
-            service.repair(zone_lease, event_id=event_id, now=_now_after(overall_lease.issued_at), on_suspended=run_fallback)
+            service.repair(
+                zone_lease,
+                event_id=event_id,
+                now=_now_after(
+                    overall_lease.issued_at,
+                    observed_event.observed_at,
+                    polled.observation.observed_at,
+                ),
+                on_suspended=run_fallback,
+            )
         except RepairAwaitingApproval as pending:
             if pending.approval_kind != "repair":
                 raise RuntimeError("Repair did not pause for its exact approval") from pending
@@ -378,11 +415,16 @@ def run_rehearsal(
         else:
             raise RuntimeError("Repair mutated the candidate before human approval")
         proposal_record = service.records.load("repair_proposal", repair_wait.subject_id)
-        steps.append({"step": 10, "status": "PROVEN", "fallback_release_hash": fallback["release_hash"], "overall_state": service.runtime.lease_status(overall_lease.lease_id).state.value, "fallback_plan_approval_hash": fallback["plan_approval_hash"], "fallback_plan_approval_process": fallback["plan_approval_process"], "fallback_plan_approval_precedes_authorized_action": fallback["plan_approval_precedes_authorized_action"], "fallback_result_approval_hash": fallback["result_approval_hash"], "fallback_result_approval_process": fallback["result_approval_process"], "fallback_result_approval_precedes_authorized_action": fallback["result_approval_precedes_authorized_action"]})
-        steps.append({"step": 11, "status": "PROVEN", "proposal_hash": proposal_record["proposal_hash"], "ddl_hash": proposal_record["ddl_hash"]})
+        record(
+            {"step": 10, "status": "PROVEN", "fallback_release_hash": fallback["release_hash"], "overall_state": service.runtime.lease_status(overall_lease.lease_id).state.value, "fallback_plan_approval_hash": fallback["plan_approval_hash"], "fallback_plan_approval_process": fallback["plan_approval_process"], "fallback_plan_approval_precedes_authorized_action": fallback["plan_approval_precedes_authorized_action"], "fallback_result_approval_hash": fallback["result_approval_hash"], "fallback_result_approval_process": fallback["result_approval_process"], "fallback_result_approval_precedes_authorized_action": fallback["result_approval_precedes_authorized_action"]},
+            presentation={
+                "zone_state": service.runtime.lease_status(zone_lease.lease_id).state.value,
+            },
+        )
+        record({"step": 11, "status": "PROVEN", "proposal_hash": proposal_record["proposal_hash"], "ddl_hash": proposal_record["ddl_hash"]})
         _approve_via_cli(str(work), repair_wait.request_id, "repair-reviewer", "Approve exact fixed borough repair proposal.")
         repair_approval = service.records.approval(repair_wait.subject_id, "repair")
-        steps.append({"step": 12, "status": "PROVEN", "repair_approval_hash": repair_approval.approval_hash, "channel": repair_approval.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True})
+        record({"step": 12, "status": "PROVEN", "repair_approval_hash": repair_approval.approval_hash, "channel": repair_approval.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True})
         try:
             service.repair(zone_lease, event_id=event_id, now=_now_after(repair_approval.approved_at))
         except RepairAwaitingApproval as publication_pending:
@@ -404,11 +446,21 @@ def run_rehearsal(
             raise RuntimeError("Publication approval did not precede publication readback")
         if not publication_human.approved_at < replacement.issued_at:
             raise RuntimeError("Publication approval did not precede replacement issuance")
-        steps.append({"step": 13, "status": "PROVEN", "validation_hash": validation.validation_hash, "candidate_status": validation.status})
-        steps.append({"step": 14, "status": "PROVEN", "candidate_manifest_hash": proposal.candidate_manifest.manifest_hash})
-        steps.append({"step": 15, "status": "PROVEN", "publication_approval_hash": publication_human.approval_hash, "channel": publication_human.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True, "manifest_hash": candidate["manifest_hash"]})
-        steps.append({"step": 16, "status": "PROVEN", "publication_evidence_hash": publication.evidence_hash, "fresh_readback_hash": publication.fresh_readback_hash})
-        steps.append({"step": 17, "status": "PROVEN", "replacement_lease_hash": replacement.lease_hash, "old_state": service.runtime.lease_status(zone_lease.lease_id).state.value})
+        record({"step": 13, "status": "PROVEN", "validation_hash": validation.validation_hash, "candidate_status": validation.status})
+        record({"step": 14, "status": "PROVEN", "candidate_manifest_hash": proposal.candidate_manifest.manifest_hash})
+        record({"step": 15, "status": "PROVEN", "publication_approval_hash": publication_human.approval_hash, "channel": publication_human.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True, "manifest_hash": candidate["manifest_hash"]})
+        record(
+            {"step": 16, "status": "PROVEN", "publication_evidence_hash": publication.evidence_hash, "fresh_readback_hash": publication.fresh_readback_hash},
+            presentation={"readback_status": "VERIFIED"},
+        )
+        record(
+            {"step": 17, "status": "PROVEN", "replacement_lease_hash": replacement.lease_hash, "old_state": service.runtime.lease_status(zone_lease.lease_id).state.value},
+            presentation={
+                "replacement_state": service.runtime.lease_status(
+                    replacement.lease_id
+                ).state.value
+            },
+        )
         if fail_after_step == 17:
             raise RuntimeError("Injected rehearsal failure after step 17")
         if service.runtime.lease_status(zone_lease.lease_id).state != LeaseState.SUPERSEDED:
@@ -420,7 +472,15 @@ def run_rehearsal(
             args=(str(work), str(info["stage_path"]), selected_window, str(second_output)),
         )
         process.start()
-        process.join(60)
+        try:
+            process.join(60)
+        finally:
+            if process.is_alive():
+                process.terminate()
+                process.join(5)
+                if process.is_alive():
+                    process.kill()
+                    process.join()
         if process.exitcode != 0 or not second_output.is_file():
             raise RuntimeError("Fresh second client process failed")
         second = json.loads(second_output.read_text(encoding="utf-8"))
@@ -434,11 +494,18 @@ def run_rehearsal(
             str(second_release["released_at"])
         ):
             raise RuntimeError("Fresh-client result approval did not precede release")
-        steps.append({"step": 18, "status": "PROVEN", "evidence_mode": second["evidence_mode"], "discovered": second["discovered"]})
-        steps.append({"step": 19, "status": "PROVEN", "plan_hash": second["plan_hash"]})
-        steps.append({"step": 20, "status": "PROVEN", "plan_approval_hash": second["plan_approval_hash"], "approval_process": second["plan_approval_process"], "approval_precedes_authorized_action": True})
-        steps.append({"step": 21, "status": "PROVEN", "result_hash": second["result_hash"], "result_approval_hash": second["result_approval_hash"], "approval_process": second["result_approval_process"], "approval_precedes_authorized_action": True})
-        steps.append({"step": 22, "status": "PROVEN", "release_hash": second["release_hash"], "aggregate": second["aggregate"], "evidence_mode": "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST"})
+        record({"step": 18, "status": "PROVEN", "evidence_mode": second["evidence_mode"], "discovered": second["discovered"]})
+        record({"step": 19, "status": "PROVEN", "plan_hash": second["plan_hash"]})
+        record({"step": 20, "status": "PROVEN", "plan_approval_hash": second["plan_approval_hash"], "approval_process": second["plan_approval_process"], "approval_precedes_authorized_action": True})
+        record({"step": 21, "status": "PROVEN", "result_hash": second["result_hash"], "result_approval_hash": second["result_approval_hash"], "approval_process": second["result_approval_process"], "approval_precedes_authorized_action": True})
+        record({"step": 22, "status": "PROVEN", "release_hash": second["release_hash"], "aggregate": second["aggregate"], "evidence_mode": "CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST"})
+        if before_restore is not None:
+            try:
+                capture_interrupted = bool(
+                    before_restore(service, tuple(deepcopy(steps)))
+                )
+            except KeyboardInterrupt:
+                capture_interrupted = True
     finally:
         try:
             service.monitoring.mutation_intent("taxi-pulocation-borough-only")
@@ -457,6 +524,8 @@ def run_rehearsal(
         "steps": steps,
         "restoration": restored,
     }
+    if capture_interrupted:
+        evidence["capture_interrupted"] = True
     evidence["evidence_hash"] = canonical_sha256(evidence)
     Path(evidence_path).parent.mkdir(parents=True, exist_ok=True)
     Path(evidence_path).write_text(canonical_json(evidence) + "\n", encoding="utf-8")

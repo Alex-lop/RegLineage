@@ -6,12 +6,15 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Barrier
+from unittest.mock import patch
 
+import duckdb
 from fastapi.testclient import TestClient
 
 from reglineage.agent.web import create_app
 from reglineage.canonical import canonical_sha256
 from reglineage.composition import RepairAwaitingApproval, TaxiSlice
+from reglineage.config import Settings
 from reglineage.integration import IntegrationStore
 from reglineage.monitoring import PublicationReceipt, hashed as monitoring_hashed
 from reglineage.north_star_console import NorthStarConsole
@@ -150,6 +153,173 @@ class NorthStarConsoleTest(unittest.TestCase):
             self.service.runtime.lease_status("lease:zone:v1").state,
             LeaseState.SUSPENDED,
         )
+
+    def test_projection_exposes_coherent_modes_clients_chronology_and_gates(self):
+        self._stage_repair()
+        console = NorthStarConsole(self.service)
+        state = console.state()
+        self.assertEqual(state["readiness"]["status"], "READY")
+        self.assertEqual(
+            {item["name"] for item in state["readiness"]["checks"]},
+            {
+                "integration.sqlite",
+                "runtime.sqlite",
+                "monitoring.sqlite",
+                "taxi-replay.duckdb",
+                "datahub.sqlite",
+                "configured stage",
+                "coherent store root",
+                "integration.sqlite schema",
+                "runtime.sqlite schema",
+                "monitoring.sqlite schema",
+                "datahub.sqlite schema",
+                "stage/replay identity",
+            },
+        )
+        self.assertEqual(
+            state["modes"],
+            {
+                "refresh_mode": "LOCAL_CONSOLE_POLLING",
+                "datahub_mode": "STRICT_LOCAL_SEMANTIC_ADAPTER",
+                "evidence_mode": "DURABLE_STRICT_LOCAL_EVIDENCE",
+            },
+        )
+        session = state["views"]["session"]
+        self.assertEqual(session["analysis_client_attribution"]["client_id"], "zone-client")
+        self.assertEqual(
+            session["repair_orchestrator_attribution"]["client_id"],
+            "repair-orchestrator",
+        )
+        self.assertEqual(session["dataset"]["source_truth"], "HISTORICAL")
+        self.assertEqual(session["dataset"]["emission_truth"], "LIVE_REPLAYED")
+        change = state["views"]["change"]
+        self.assertEqual(change["summary"], "zone-v1 SUSPENDED · overall-v1 ACTIVE")
+        self.assertEqual(change["selective_stop"]["affected"]["state"], "SUSPENDED")
+        self.assertEqual(change["selective_stop"]["unrelated"]["state"], "ACTIVE")
+        self.assertEqual(
+            tuple(item["label"] for item in change["chronology"]),
+            ("OBSERVED", "DELIVERED", "BOUND"),
+        )
+        self.assertTrue(all(item["state"] == "COMPLETE" for item in change["chronology"]))
+        self.assertEqual(change["current_governance"]["label"], "RESTRICTED_CURRENT")
+        repair = state["views"]["repair"]
+        self.assertEqual(
+            tuple(item["state"] for item in repair["gates"]),
+            ("BOUND", "PENDING", "NOT_REACHED", "NOT_REACHED", "NOT_RUN", "NOT_ACTIVE"),
+        )
+        self.assertEqual(repair["review"]["copy"]["approve_label"], "Approve repair")
+        self.assertEqual(state["next_terminal_action"]["kind"], "BROWSER_REVIEW")
+        self.assertIsNone(state["next_terminal_action"]["command"])
+        self.assertEqual(console.state()["revision"], state["revision"])
+
+    def test_publication_copy_and_post_decision_terminal_action_use_full_event_id(self):
+        publication = self._stage_publication()
+        console = NorthStarConsole(self.service)
+        before = console.state()
+        review = before["views"]["repair"]["review"]
+        self.assertEqual(review["approval_kind"], "publication")
+        self.assertEqual(review["copy"]["title"], "Review the exact publication binding")
+        self.assertEqual(review["copy"]["approve_label"], "Approve publication")
+        after = console.decide(
+            str(review["request_id"]),
+            str(review["request_hash"]),
+            "approve",
+            "browser-publication-reviewer",
+            "Approve the exact publication binding.",
+        )
+        action = after["next_terminal_action"]
+        self.assertEqual(action["kind"], "TERMINAL_RESUME")
+        self.assertEqual(
+            action["command"],
+            "uv run --locked python -m reglineage taxi-repair "
+            f"lease:zone:v1 --event-id {self.event_id}",
+        )
+        approval = self.service.records.approval(publication.subject_id, "publication")
+        self.service.repair(
+            self.zone,
+            event_id=self.event_id,
+            now=approval.approved_at + timedelta(seconds=1),
+        )
+        completed = console.state()
+        self.assertEqual(completed["views"]["repair"]["state"], "ACTIVE")
+        self.assertEqual(
+            completed["views"]["change"]["selective_stop"]["affected"]["state"],
+            "SUSPENDED",
+        )
+        self.assertEqual(
+            completed["views"]["change"]["selective_stop"]["current_affected_state"],
+            "SUPERSEDED",
+        )
+        self.assertEqual(
+            completed["views"]["evidence"]["publication"]["readback_status"],
+            "VERIFIED",
+        )
+
+    def test_restored_current_state_does_not_replace_historical_restriction(self):
+        self._stage_repair()
+        console = NorthStarConsole(self.service)
+        restricted = console.state()["views"]["change"]
+        injected_hash = restricted["observed_restriction"]["snapshot_hash"]
+        self.assertEqual(restricted["current_governance"]["label"], "RESTRICTED_CURRENT")
+        receipt = self.service.mutator.emergency_restore(
+            "taxi-pulocation-borough-only",
+            actor="test-restorer",
+            now=datetime.now(timezone.utc),
+        )
+        restored = console.state()["views"]["change"]
+        self.assertEqual(restored["observed_restriction"]["snapshot_hash"], injected_hash)
+        self.assertFalse(restored["observed_restriction"]["current"])
+        self.assertEqual(restored["current_governance"]["label"], "RESTORED_CURRENT")
+        self.assertEqual(restored["restoration"]["state"], "VERIFIED")
+        self.assertEqual(restored["restoration"]["receipt_hash"], receipt.receipt_hash)
+
+    def test_missing_datahub_store_fails_closed_with_exact_preparation(self):
+        self.service.datahub.path.unlink()
+        state = NorthStarConsole(self.service).state()
+        self.assertEqual(state["status"], "INCOHERENT")
+        datahub = next(
+            item for item in state["readiness"]["checks"]
+            if item["name"] == "datahub.sqlite"
+        )
+        self.assertEqual(datahub["status"], "MISSING")
+        self.assertIn("python -m reglineage demo", state["preparation"]["command"])
+        self.assertEqual(state["views"]["repair"]["state"], "NOT_AVAILABLE")
+
+    def test_existing_empty_datahub_store_is_not_silently_seeded(self):
+        self.service.datahub.path.unlink()
+        self.service.datahub.path.touch()
+        settings = Settings(
+            taxi_root=self.service.root,
+            taxi_stage_path=self.service.replay.stage_path,
+        )
+        with patch(
+            "reglineage.north_star_console.Settings.from_env",
+            return_value=settings,
+        ):
+            console = NorthStarConsole.from_settings()
+        state = console.state()
+        self.assertEqual(state["status"], "UNCONFIGURED")
+        self.assertEqual(state["readiness"]["status"], "INCOHERENT")
+        datahub = next(
+            item for item in state["readiness"]["checks"]
+            if item["name"] == "datahub.sqlite schema"
+        )
+        self.assertEqual(datahub["status"], "MISMATCH")
+        self.assertEqual(self.service.datahub.path.stat().st_size, 0)
+
+    def test_stage_replay_identity_mismatch_fails_closed(self):
+        with duckdb.connect(str(self.service.replay.stage_path)) as connection:
+            connection.execute(
+                "UPDATE cache_metadata SET manifest_hash = ? WHERE singleton",
+                ["0" * 64],
+            )
+        state = NorthStarConsole(self.service).state()
+        self.assertEqual(state["status"], "INCOHERENT")
+        binding = next(
+            item for item in state["readiness"]["checks"]
+            if item["name"] == "stage/replay identity"
+        )
+        self.assertEqual(binding["status"], "MISMATCH")
 
     def test_rejection_is_append_only_and_terminal_resume_stays_paused(self):
         pending = self._stage_repair()

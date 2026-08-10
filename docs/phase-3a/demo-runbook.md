@@ -1,6 +1,8 @@
-# Current judge demo runbook
+# Superseded Phase 3A fitness demo runbook
 
-Use [`../submission/shot-script.md`](../submission/shot-script.md) for the 2:40 edit. This runbook is the operator sequence.
+> **Superseded legacy fitness demo:** this document is retained as historical development evidence. Do not use its commands or claims for the current recording. The canonical NYC Taxi operator path is [`../submission/UI_DEMO_RUNBOOK.md`](../submission/UI_DEMO_RUNBOOK.md).
+
+The material below describes the earlier synthetic fitness workflow.
 
 ## Deterministic rehearsal
 

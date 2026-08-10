@@ -41,33 +41,35 @@ This evidence is `LOCAL_LIVE_REPLAY` of historical vendor-supplied records with 
 
 There is no arbitrary SQL, generic mutation tool, MCP self-approval, or autonomous LLM loop. Raw rows, direct identifiers, suppressed values, secrets, credentials, and reviewer overrides are denied at egress.
 
-## Reproduce the terminal loop
+## Run the judge demo
 
-Requires Python 3.11+, [uv](https://docs.astral.sh/uv/), and about 50 MB for the pinned official January 2024 TLC Parquet file. Use absolute paths so fresh processes share the same durable state.
+Requires Python `>=3.11,<3.12`, [uv](https://docs.astral.sh/uv/), about 125 MB for the pinned source plus derived verified cache, and temporary runtime space. First prepare the reusable cache:
 
 ```shell
 uv sync --locked
-
-uv run --locked python -m reglineage.replay provision \
-  --cache-dir /absolute/path/to/taxi-cache
-
-uv run --locked python -m reglineage taxi-rehearse \
-  --cache-dir /absolute/path/to/taxi-cache \
-  --work-dir /absolute/path/to/taxi-runtime \
-  --evidence /absolute/path/to/agent-05-rehearsal.json
+DEMO_CACHE="$(pwd)/var/demo-cache"
+DEMO_PREP="$(mktemp -d "${TMPDIR:-/tmp}/reglineage-prep.XXXXXX")"
+uv run --locked python -m reglineage demo \
+  --cache-dir "$DEMO_CACHE" \
+  --work-dir "$DEMO_PREP" \
+  --evidence "$DEMO_PREP/rehearsal.json" \
+  --prepare-only --no-color
 ```
 
-Provisioning downloads only the two pinned NYC TLC artifacts when absent, verifies exact byte length and SHA-256, and rebuilds the derived DuckDB stage. The rehearsal then runs offline against that verified cache and restores the injected governance state in `finally`.
-
-To expose the same completed runtime over the official MCP SDK STDIO boundary:
+Then launch a fresh offline proof and capture the console at the printed `http://127.0.0.1:8000/?demo=1` URL:
 
 ```shell
-export REGLINEAGE_TAXI_ROOT=/absolute/path/to/taxi-runtime
-export REGLINEAGE_TAXI_STAGE_PATH=/absolute/path/to/taxi-cache/nyc_taxi_stage.duckdb
-uv run --locked python -m reglineage mcp
+DEMO_RUN="$(mktemp -d "${TMPDIR:-/tmp}/reglineage-demo.XXXXXX")"
+uv run --locked python -m reglineage demo \
+  --cache-dir "$DEMO_CACHE" \
+  --work-dir "$DEMO_RUN" \
+  --evidence "$DEMO_RUN/rehearsal.json" \
+  --host 127.0.0.1 --port 8000 --offline --no-color
 ```
 
-Project-scoped Claude Code and Codex configuration examples are in [examples/mcp_runtime](examples/mcp_runtime/). They are setup examples, not evidence that either named client invoked a tool.
+The console runs after step 22 on the exact open rehearsal identity and before exact restoration. Press Enter when capture is complete; the server stops, governance restores, and the evidence persists. Do not reopen the post-exit runtime as a substitute for the restricted-state capture. The complete setup, recording, recovery, and truth boundaries are in the [UI demo runbook](docs/submission/UI_DEMO_RUNBOOK.md).
+
+Project-scoped Claude Code and Codex configuration examples remain in [examples/mcp_runtime](examples/mcp_runtime/). They are setup examples, not evidence that either named client invoked a tool.
 
 To reproduce the deterministic Agent 6 benchmark twice and require a matching functional hash:
 
@@ -144,10 +146,12 @@ These timings cover local complete-snapshot polling through the in-memory monito
 ## Evidence status
 
 - Agent 5 integrated rehearsal: **PASS**, 22/22 steps; 2,964,606 real historical trip rows; exact outer restoration.
-- Final locked candidate suites: **331 passed, 12 explicit provider/live skips** across 343 cases; the accepted Agent 5 baseline was 330/12 across 342.
+- UI-sprint one-command proof: **PASS**, 22/22 steps; HTTP root/status/console `200`; exact restoration and evidence persistence; server stopped on normal exit.
+- Fresh UI-sprint focused gates: **25 UI/API**, **12 watcher**, and **16 presenter/runner** tests passed.
+- Fresh locked seven-suite candidate: **408 passed, 12 explicit provider/live skips** across 420 cases.
 - Local DataHub GMS verification: **3/3 passed** for settings propagation, native drift/CAS conflict, and exact publication/readback.
 - Agent 6 adversarial benchmark: **PASS**, 24/24 cases, 30/30 timing runs, 5/5 repairs, functional determinism PASS, and all 12 zero-violation targets met.
-- Exact named-client inheritance, authenticated reviewer identity, public URLs, screenshots, and video: **NOT_RUN**.
+- Rendered 1280×720/1440×900 browser verification is **BLOCKED** because in-app browser tooling was unavailable. Exact named-client inheritance, authenticated reviewer identity, public URLs, screenshots, and video are **NOT_RUN**.
 
 The authoritative requirement matrix is [NORTH_STAR_STATUS.md](docs/implementation/NORTH_STAR_STATUS.md). The benchmark's raw JSON is the source of its generated Markdown; failed or `NOT_RUN` targets remain visible rather than being upgraded from nearby protocol evidence.
 
@@ -157,7 +161,8 @@ The earlier California fitness-retention workflow remains tested and available a
 
 That legacy path turns **one registered California retention question** into an Insight Brief under a **current governed use contract**. RegLineage owns the registered template; its applicable-context check is bounded to the registered demo corpus. When separately configured, an optional model can return only typed navigation directives that the deterministic service validates; it cannot authorize, access rows, approve, execute, publish, or mutate DataHub.
 
-- [Legacy browser demo runbook](docs/phase-3a/demo-runbook.md)
+- [Current NYC Taxi UI demo runbook](docs/submission/UI_DEMO_RUNBOOK.md)
+- [Superseded legacy browser demo runbook](docs/phase-3a/demo-runbook.md)
 - [Architecture and trust boundaries](docs/phase-3a/architecture.md)
 - [North-Star implementation reports](docs/implementation/north-star/)
 - [Submission draft and evidence checklist](docs/submission/devpost.md)

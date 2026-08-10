@@ -1,6 +1,8 @@
-# Current North-Star video shot list
+# Superseded pre-UI-sprint video shot list
 
-The canonical 2:40 terminal-first script is [`../submission/shot-script.md`](../submission/shot-script.md). The operator checklist is [`../submission/judge-checklist.md`](../submission/judge-checklist.md).
+> **Superseded:** this planning snapshot is retained for history. Use the canonical NYC Taxi [UI demo runbook](../submission/UI_DEMO_RUNBOOK.md) and current [shot script](../submission/shot-script.md) for recording.
+
+The material below records the earlier pre-UI-sprint shot list.
 
 Capture status is **NOT_RUN**: no screenshot, recording file, or public URL is committed. The Agent 6 raw benchmark/report gate passed 24/24 cases, 30/30 timing roots, and 5/5 repairs with matching functional hashes; final locked suites, protected-blob, restoration, and local secret/path checks also passed. A recording still requires capture and inspection on the intended submission commit.
 
