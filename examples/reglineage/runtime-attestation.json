@@ -1,7 +1,7 @@
 {
   "attestation": {
     "approved_plan_hash": "595fec840f6baa220891ff37b63f2c7e54064f5117af729479f3ac6e7411eb78",
-    "attestation_hash": "49ef407657094189d78aae4cdf46e3f92cd71989da1a95d83b1564d439dbde62",
+    "attestation_hash": "0039d50a13bf85afbacf8054b8468c049964267c85f83dddabf56f447de21ffc",
     "capability_enforcement": [
       {
         "capability": "ACCESS",
@@ -176,7 +176,7 @@
     "source_snapshots": [
       {
         "asset_urn": "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)",
-        "content_hash": "1aada423db7c8cd1c13aabda3886a1324c6160830a8ebd0196220c64f3fde834",
+        "content_hash": "0ea7d68f6a95aa2a0db8f6681a6daa5da8da13aaa077fa2a51831a750941f8b5",
         "row_count": 55
       },
       {
