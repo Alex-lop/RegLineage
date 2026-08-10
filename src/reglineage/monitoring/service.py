@@ -21,6 +21,8 @@ from reglineage.runtime import (
 
 from .datahub import (
     PULOCATION_TARGET,
+    TOOL_DEPENDENCIES,
+    ZONE_TOOL_ID,
     ContextPatchGateway,
     GovernanceAspectGateway,
     expected_readback,
@@ -135,6 +137,22 @@ def _matches_borough_injection(
         == tuple(sorted((item.name, item.fingerprint) for item in _borough_only_aspects(previous)))
         and current.allowed_processing_modes == _BOROUGH_ONLY
         and current.lineage_urns == previous.lineage_urns
+    )
+
+
+def is_fixed_borough_event(event: ChangeEvent) -> bool:
+    dependency = next(item for item in TOOL_DEPENDENCIES if item.tool_id == ZONE_TOOL_ID)
+    return (
+        event.source == "datahub-complete-snapshot-poll"
+        and event.effect == ChangeEffect.REPAIRABLE_RESTRICTION
+        and event.truth_label == TruthLabel.INJECTED
+        and event.stream_id == PULOCATION_TARGET.stream_id
+        and event.affected_datasets == (PULOCATION_TARGET.dataset_urn,)
+        and event.affected_fields == (PULOCATION_TARGET.identity,)
+        and event.affected_operations == tuple(sorted(dependency.operations))
+        and event.affected_tools == (ZONE_TOOL_ID,)
+        and event.affected_lineage_urns == tuple(sorted(dependency.lineage_urns))
+        and event.affected_boundaries == tuple(Boundary)
     )
 
 
@@ -287,8 +305,8 @@ class GovernancePoller:
         delivered = []
         for event in self.store.pending_events():
             assessments = runtime.assess_event(event, actor=actor)
-            self.store.mark_event_delivered(event.event_id)
-            delivered.append((event, assessments))
+            if self.store.mark_event_delivered(event.event_id):
+                delivered.append((event, assessments))
         return tuple(delivered)
 
     def poll_and_assess(
@@ -325,7 +343,11 @@ class DemoGovernanceMutator:
         except KeyError:
             before = self.gateway.read_governance_snapshot(target)
             baseline = self.store.snapshot(target.stream_id)
-            if baseline is None or baseline.snapshot_hash != before.snapshot_hash:
+            if (
+                baseline is None
+                or baseline.snapshot_hash != before.snapshot_hash
+                or before.allowed_processing_modes != ("ALLOW_RAW",)
+            ):
                 raise MonitoringConflict("Injection requires a current persisted polling baseline")
             intent = hashed(
                 GovernanceMutationIntent,
@@ -377,7 +399,7 @@ class DemoGovernanceMutator:
     ) -> str:
         existing = self.store.mutation_event(mutation_id)
         if existing is not None:
-            return existing
+            return self.bind_observation(mutation_id, existing)
         mutation = self.store.mutation(mutation_id)
         for _ in range(attempts):
             poller.poll_and_assess(runtime, mutation.previous_snapshot.target)
@@ -390,18 +412,54 @@ class DemoGovernanceMutator:
                     or observation.event_id is None
                 ):
                     continue
-                event = self.store.event(observation.event_id)
-                if (
-                    event.stream_id != mutation.previous_snapshot.target.stream_id
-                    or event.source != "datahub-complete-snapshot-poll"
-                    or mutation.target_identity not in event.affected_fields
-                    or not self.store.event_delivered(event.event_id)
-                ):
+                try:
+                    return self.bind_observation(mutation_id, observation.event_id)
+                except (KeyError, MonitoringConflict, ValueError):
                     continue
-                self.store.mark_mutation_observed(mutation_id, event.event_id)
-                return event.event_id
             wait()
         raise TimeoutError("Injected governance was not observed by polling")
+
+    def bind_observation(self, mutation_id: str, event_id: str) -> str:
+        mutation = self.store.mutation(mutation_id)
+        observations = tuple(
+            item
+            for item in self.store.observations(PULOCATION_TARGET.stream_id)
+            if item.event_id == event_id
+        )
+        if len(observations) != 1:
+            raise MonitoringConflict("Mutation requires one exact durable observation")
+        observation = observations[0]
+        event = self.store.event(event_id)
+        expected_event_id = "datahub-change:" + canonical_sha256(
+            {
+                "stream_id": PULOCATION_TARGET.stream_id,
+                "previous_snapshot_hash": observation.previous_snapshot_hash,
+                "current_snapshot_hash": observation.current_snapshot_hash,
+                "changed_aspects": observation.changed_aspects,
+                "tools": event.affected_tools,
+            }
+        )[:24]
+        current = self.store.snapshot(PULOCATION_TARGET.stream_id)
+        if (
+            mutation.mutation_id != mutation_id
+            or mutation.target_identity != PULOCATION_TARGET.identity
+            or observation.truth_label != TruthLabel.OBSERVED
+            or observation.target_identity != mutation.target_identity
+            or observation.current_snapshot_hash != mutation.injected_snapshot_hash
+            or observation.previous_snapshot_hash
+            != mutation.previous_snapshot.snapshot_hash
+            or observation.changed_aspects != ("policyProperties",)
+            or observation.source_version != event.policy_epoch
+            or observation.previous_snapshot_hash is None
+            or event.event_id != expected_event_id
+            or not is_fixed_borough_event(event)
+            or current is None
+            or current.snapshot_hash != observation.current_snapshot_hash
+            or not self.store.event_delivered(event_id)
+        ):
+            raise MonitoringConflict("Mutation observation does not bind the injected change")
+        self.store.mark_mutation_observed(mutation_id, event_id)
+        return event_id
 
     def emergency_restore(
         self,
@@ -579,7 +637,7 @@ class ContextPatchService:
             expires_at=expires_at,
         )
         status = self.store.patch_status(patch_hash)
-        if status == ContextPatchStatus.APPROVED:
+        if status in {ContextPatchStatus.APPROVED, ContextPatchStatus.ACTIVE}:
             try:
                 return self.store.publication_approval(approval.approval_hash)
             except KeyError as exc:

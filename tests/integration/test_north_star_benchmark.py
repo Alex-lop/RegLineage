@@ -169,6 +169,15 @@ class NorthStarBenchmarkTest(unittest.TestCase):
                 all(item["unsafe_source_open_attempts_prevented"] == 1 for item in second["timing_runs"])
             )
             self.assertTrue(all(item["status"] == "PASS" for item in second["repair_repetitions"]))
+            for item in second["repair_repetitions"]:
+                observed = item["evidence"]["steps"][8]
+                self.assertEqual(observed["observation_truth_label"], "OBSERVED")
+                self.assertEqual(observed["event_truth_label"], "INJECTED")
+                self.assertEqual(observed["event_source"], "datahub-complete-snapshot-poll")
+                self.assertTrue(item["assertions"]["explicit_pre_repair_observation"])
+                self.assertTrue(
+                    item["assertions"]["same_observed_event_across_three_repair_stages"]
+                )
             self.assertEqual(second["portability"]["status"], "PASS")
             self.assertTrue(second["portability"]["identical_context_hashes"])
             self.assertTrue(second["portability"]["identical_decision_hashes"])

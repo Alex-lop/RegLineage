@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from reglineage.canonical import canonical_data
 from reglineage.config import Settings
@@ -15,9 +18,19 @@ from reglineage.datahub.publisher import InMemoryDataHubPublisher
 from reglineage.workflow.service import WorkflowService, default_db_path
 from reglineage.workflow.store import WorkflowStore
 
+if TYPE_CHECKING:
+    from reglineage.composition import TaxiSlice
+
 
 def _print(value: object) -> None:
     print(json.dumps(canonical_data(value), indent=2, ensure_ascii=False))
+
+
+def _print_record(value: object) -> None:
+    print(
+        json.dumps(canonical_data(value), ensure_ascii=False, separators=(",", ":")),
+        flush=True,
+    )
 
 
 def _confirm(action: str, bound_id: str) -> None:
@@ -53,6 +66,177 @@ def _require_live_loopback_write(settings: Settings, action: str) -> None:
         raise RuntimeError(
             f"{action} requires live loopback DataHub and explicit demo-mutation enablement"
         )
+
+
+def _watch_taxi(service: "TaxiSlice", *, interval: float, max_polls: int) -> int:
+    from reglineage.monitoring import PULOCATION_TARGET, PollDisposition
+    from reglineage.monitoring.service import is_fixed_borough_event
+
+    cursor = {
+        event.event_id for event, _ in service.monitoring.events()  # type: ignore[attr-defined]
+    }
+    observation_cursor = {
+        item.observation_id
+        for item in service.monitoring.observations(PULOCATION_TARGET.stream_id)  # type: ignore[attr-defined]
+    }
+
+    def poll_record(poll_number: int) -> tuple[dict[str, object], object, bool]:
+        result, deliveries = service.poller.poll_and_assess(service.runtime)  # type: ignore[attr-defined]
+        snapshot = service.monitoring.snapshot(PULOCATION_TARGET.stream_id)  # type: ignore[attr-defined]
+        event = result.event
+        delivered = (
+            False
+            if event is None
+            else service.monitoring.event_delivered(event.event_id)  # type: ignore[attr-defined]
+        )
+        assessments = tuple(
+            assessment
+            for delivered_event, values in deliveries
+            if event is not None and delivered_event.event_id == event.event_id
+            for assessment in values
+        )
+        states = tuple(
+            {
+                "lease_id": item.lease_id,
+                "state": service.runtime.lease_status(item.lease_id).state.value,  # type: ignore[attr-defined]
+            }
+            for item in assessments
+        )
+        return (
+            {
+                "record_type": "POLL",
+                "poll_number": poll_number,
+                "baseline_origin": None,
+                "readiness": None,
+                "observation_id": result.observation.observation_id,
+                "observation_hash": result.observation.observation_hash,
+                "disposition": result.observation.disposition.value,
+                "current_snapshot_hash": result.observation.current_snapshot_hash,
+                "processing_modes": ()
+                if snapshot is None
+                else snapshot.allowed_processing_modes,
+                "changed_aspects": result.observation.changed_aspects,
+                "event_id": None if event is None else event.event_id,
+                "event_source": None if event is None else event.source,
+                "event_effect": None if event is None else event.effect.value,
+                "event_truth_label": None
+                if event is None
+                else event.truth_label.value,
+                "affected_tools": () if event is None else event.affected_tools,
+                "delivered": delivered,
+                "capability_assessments": tuple(
+                    {
+                        "lease_id": item.lease_id,
+                        "relevant": item.relevant,
+                        "out_of_order": item.out_of_order,
+                        "reason": item.reason,
+                    }
+                    for item in assessments
+                ),
+                "capability_states": states,
+                "terminal_state": None,
+            },
+            result,
+            snapshot is not None
+            and snapshot.allowed_processing_modes == ("ALLOW_RAW",)
+            and result.observation.disposition
+            in {
+                PollDisposition.BASELINE,
+                PollDisposition.UNCHANGED,
+                PollDisposition.CHANGED_IRRELEVANT,
+            },
+        )
+
+    try:
+        try:
+            record, result, ready = poll_record(1)
+        except ValueError as exc:
+            _print_record(
+                {
+                    "record_type": "BASELINE_NOT_READY",
+                    "poll_number": 1,
+                    "baseline_origin": None,
+                    "readiness": False,
+                    "observation_id": None,
+                    "observation_hash": None,
+                    "disposition": "INCOMPLETE_OR_INCONSISTENT",
+                    "current_snapshot_hash": None,
+                    "processing_modes": (),
+                    "changed_aspects": (),
+                    "event_id": None,
+                    "event_source": None,
+                    "event_effect": None,
+                    "event_truth_label": None,
+                    "affected_tools": (),
+                    "delivered": False,
+                    "capability_assessments": (),
+                    "capability_states": (),
+                    "terminal_state": "BASELINE_NOT_READY",
+                    "reason": type(exc).__name__,
+                }
+            )
+            return 3
+        origin = {
+            PollDisposition.BASELINE: "BASELINE",
+            PollDisposition.UNCHANGED: "REUSED_CURRENT",
+            PollDisposition.CHANGED_IRRELEVANT: "REUSED_ADVANCED_IRRELEVANT",
+        }.get(result.observation.disposition)
+        record.update(
+            record_type="BASELINE_READY" if ready else "BASELINE_NOT_READY",
+            baseline_origin=origin if ready else None,
+            readiness=ready,
+            terminal_state=(
+                "BOUNDED_TIMEOUT"
+                if ready and max_polls == 1
+                else None
+                if ready
+                else "BASELINE_NOT_READY"
+            ),
+        )
+        _print_record(record)
+        if not ready or max_polls == 1:
+            return 3
+        cursor.update(
+            event.event_id for event, _ in service.monitoring.events()  # type: ignore[attr-defined]
+        )
+        observation_cursor.update(
+            item.observation_id
+            for item in service.monitoring.observations(PULOCATION_TARGET.stream_id)  # type: ignore[attr-defined]
+        )
+        for poll_number in range(2, max_polls + 1):
+            time.sleep(interval)
+            record, result, _ = poll_record(poll_number)
+            event = result.event
+            success = False
+            if (
+                event is not None
+                and event.event_id not in cursor
+                and result.observation.observation_id not in observation_cursor
+                and is_fixed_borough_event(event)
+                and service.monitoring.event_delivered(event.event_id)  # type: ignore[attr-defined]
+            ):
+                service.mutator.bind_observation(  # type: ignore[attr-defined]
+                    "taxi-pulocation-borough-only", event.event_id
+                )
+                success = service.monitoring.event_delivered(event.event_id)  # type: ignore[attr-defined]
+            record["delivered"] = (
+                False
+                if event is None
+                else service.monitoring.event_delivered(event.event_id)  # type: ignore[attr-defined]
+            )
+            record["terminal_state"] = (
+                "OBSERVED_DELIVERED_BOUND"
+                if success
+                else "BOUNDED_TIMEOUT"
+                if poll_number == max_polls
+                else None
+            )
+            _print_record(record)
+            if success:
+                return 0
+        return 3
+    except KeyboardInterrupt:
+        return 130
 
 
 def _build_service(args: argparse.Namespace) -> WorkflowService:
@@ -194,7 +378,16 @@ def main(argv: list[str] | None = None) -> int:
     replay.add_argument("action", choices=("start", "status", "pause", "resume", "reset"))
     replay.add_argument("--batch-size", type=int, default=500_000)
     watcher = sub.add_parser("taxi-watcher", help="Poll or inspect durable governance events")
-    watcher.add_argument("action", choices=("poll", "events"))
+    watcher.add_argument("action", choices=("poll", "events", "watch"))
+    watcher.add_argument("--interval", type=float)
+    watcher.add_argument("--max-polls", type=int)
+    watcher.add_argument(
+        "--delivery", choices=("all", "pending", "delivered"), default="all"
+    )
+    inject_taxi = sub.add_parser(
+        "taxi-inject", help="Inject the fixed borough-only taxi governance change"
+    )
+    inject_taxi.add_argument("--actor", required=True)
     approve_taxi = sub.add_parser("taxi-approve", help="Separate human approval boundary")
     approve_taxi.add_argument("request_id")
     approve_taxi.add_argument("--reviewer", required=True)
@@ -203,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
         "taxi-repair", help="Start or resume the fixed staged taxi repair"
     )
     repair_taxi.add_argument("lease_id")
+    repair_taxi.add_argument("--event-id", required=True)
     restore = sub.add_parser("taxi-restore", help="Restore exact injected governance aspects")
     restore.add_argument("mutation_id")
     restore.add_argument("--actor", required=True)
@@ -245,6 +439,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in {
         "taxi-replay",
         "taxi-watcher",
+        "taxi-inject",
         "taxi-repair",
         "taxi-restore",
     }:
@@ -267,10 +462,59 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 _print(value)
             elif args.command == "taxi-watcher":
+                if args.action == "poll":
+                    _print(service.poller.poll_and_assess(service.runtime))
+                elif args.action == "events":
+                    delivered = {
+                        "all": None,
+                        "pending": False,
+                        "delivered": True,
+                    }[args.delivery]
+                    _print(
+                        tuple(
+                            {**canonical_data(event), "delivered": state}
+                            for event, state in service.monitoring.events(
+                                delivered=delivered
+                            )
+                        )
+                    )
+                else:
+                    if (
+                        args.interval is None
+                        or args.max_polls is None
+                        or not math.isfinite(args.interval)
+                        or args.interval <= 0
+                        or args.max_polls <= 0
+                    ):
+                        parser.error(
+                            "taxi-watcher watch requires positive --interval and --max-polls"
+                        )
+                    return _watch_taxi(
+                        service,
+                        interval=args.interval,
+                        max_polls=args.max_polls,
+                    )
+            elif args.command == "taxi-inject":
+                mutation_id = "taxi-pulocation-borough-only"
+                if settings.live_datahub:
+                    _require_live_loopback_write(settings, "Governance injection")
+                _confirm("INJECT GOVERNANCE", mutation_id)
+                mutation = service.mutator.inject_borough_only(
+                    mutation_id,
+                    actor=args.actor,
+                    now=datetime.now(timezone.utc),
+                )
                 _print(
-                    service.poller.poll_and_assess(service.runtime)
-                    if args.action == "poll"
-                    else service.monitoring.pending_events()
+                    {
+                        "mutation_id": mutation.mutation_id,
+                        "mutation_hash": mutation.mutation_hash,
+                        "target_identity": mutation.target_identity,
+                        "injected_snapshot_hash": mutation.injected_snapshot_hash,
+                        "actor_attribution": mutation.actor_attribution,
+                        "truth_label": mutation.truth_label.value,
+                        "injected_at": mutation.injected_at,
+                        "identity_authenticated": False,
+                    }
                 )
             elif args.command == "taxi-repair":
                 if settings.live_datahub:
@@ -279,6 +523,7 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     proposal, validation, publication, replacement = service.repair(
                         lease,
+                        event_id=args.event_id,
                         now=datetime.now(timezone.utc),
                     )
                 except RepairAwaitingApproval as pending:

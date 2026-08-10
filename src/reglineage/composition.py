@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import sqlite3
 from typing import Callable, Mapping
 
 import duckdb
@@ -25,6 +26,9 @@ from reglineage.monitoring import (
     GovernancePoller,
     MonitoringStore,
     PULOCATION_TARGET,
+    PatchPublicationApproval,
+    PollDisposition,
+    PollObservation,
     RepairValidationEvidence,
     TOOL_DEPENDENCIES,
     ZONE_TOOL_ID,
@@ -50,16 +54,30 @@ from reglineage.replay import (
     create_borough_candidate,
     propose_borough_repair,
 )
-from reglineage.replay.models import hashed as replay_hashed
+from reglineage.replay.models import ActivationEvidence, hashed as replay_hashed
+from reglineage.replay.registry import (
+    GOVERNED_BOROUGH_VIEW,
+    PERSISTED_BOROUGH_RELATION,
+    ZONE_SCOPE,
+)
+from reglineage.replay.repair import (
+    _candidate_content_hash,
+    _governed_content_hash,
+    _validation_from_json,
+)
+from reglineage.monitoring.service import is_fixed_borough_event
 from reglineage.runtime import (
     Boundary,
+    BoundaryGrant,
     BoundaryDenied,
     CapabilityLease,
     CapabilityRuntime,
+    ChangeEvent,
     LeaseScope,
     LeaseState,
     RevalidationOutcome,
     ResultCandidate,
+    TruthLabel,
     hashed as runtime_hashed,
 )
 from reglineage.taxi_datahub import StrictTaxiDataHub
@@ -571,27 +589,268 @@ class TaxiSlice:
         self.records.save("released_result", released, actor=approval.reviewer_attribution, created_at=now)
         return released
 
+    def _validated_repair_event(
+        self, zone_lease: CapabilityLease, *, event_id: str
+    ) -> tuple[ChangeEvent, PollObservation]:
+        event = self.monitoring.event(event_id)
+        observations = self.monitoring.observations(PULOCATION_TARGET.stream_id)
+        matches = tuple(item for item in observations if item.event_id == event_id)
+        if len(matches) != 1:
+            raise PermissionError("Repair requires one exact durable observation")
+        observation = matches[0]
+        status = self.runtime.lease_status(zone_lease.lease_id)
+        expected_event_id = "datahub-change:" + canonical_sha256(
+            {
+                "stream_id": PULOCATION_TARGET.stream_id,
+                "previous_snapshot_hash": observation.previous_snapshot_hash,
+                "current_snapshot_hash": observation.current_snapshot_hash,
+                "changed_aspects": observation.changed_aspects,
+                "tools": event.affected_tools,
+            }
+        )[:24]
+        if (
+            observation.truth_label != TruthLabel.OBSERVED
+            or observation.target_identity != PULOCATION_TARGET.identity
+            or observation.previous_snapshot_hash is None
+            or observation.changed_aspects != ("policyProperties",)
+            or observation.source_version != event.policy_epoch
+            or event.event_id != expected_event_id
+            or not is_fixed_borough_event(event)
+            or not self.monitoring.event_delivered(event_id)
+            or self.monitoring.mutation_event("taxi-pulocation-borough-only") != event_id
+            or status.lease != zone_lease
+            or zone_lease.tool_id != ZONE_TOOL_ID
+            or zone_lease.tool_version != "v1"
+            or zone_lease.scope != ZONE_SCOPE
+            or status.state
+            not in {
+                LeaseState.PENDING_REVALIDATION,
+                LeaseState.SUSPENDED,
+                LeaseState.SUPERSEDED,
+            }
+        ):
+            raise PermissionError("Event does not authorize repair of this exact lease")
+        transitions = self.runtime.transitions(zone_lease.lease_id)
+        if not any(
+            item.event_id == event_id
+            and item.to_state == LeaseState.PENDING_REVALIDATION
+            for item in transitions
+        ):
+            raise PermissionError("Runtime did not assess this event against the lease")
+        persisted = self.monitoring.snapshot(PULOCATION_TARGET.stream_id)
+        fresh = self.datahub.read_governance_snapshot(PULOCATION_TARGET)
+        if (
+            persisted is None
+            or persisted.snapshot_hash != observation.current_snapshot_hash
+            or fresh.target != PULOCATION_TARGET
+            or fresh.source_version != event.policy_epoch
+            or fresh.snapshot_hash != observation.current_snapshot_hash
+            or fresh.allowed_processing_modes
+            != ("ALLOW_TRANSFORMED: borough_only",)
+            or fresh.aspect_fingerprints != persisted.aspect_fingerprints
+            or fresh.lineage_urns != persisted.lineage_urns
+        ):
+            raise PermissionError("Observed event is stale against fresh DataHub readback")
+        position = observations.index(observation)
+        if any(
+            item.disposition != PollDisposition.OUT_OF_ORDER
+            and item.current_snapshot_hash != observation.current_snapshot_hash
+            for item in observations[position + 1 :]
+        ):
+            raise PermissionError("A later accepted snapshot makes the event stale")
+        return event, observation
+
+    def _bound_repair_proposal(
+        self,
+        zone_lease: CapabilityLease,
+        event: ChangeEvent,
+        observation: PollObservation,
+        *,
+        now: datetime,
+    ) -> RepairProposal:
+        existing = tuple(
+            item
+            for item in self.records.list("repair_event_binding")
+            if item["event_id"] == event.event_id
+            or item["lease_id"] == zone_lease.lease_id
+        )
+        if existing:
+            if len(existing) != 1:
+                raise PermissionError("Repair binding is ambiguous")
+            binding = existing[0]
+            if (
+                binding["event_id"] != event.event_id
+                or binding["event_hash"] != event.event_hash
+                or binding["observation_id"] != observation.observation_id
+                or binding["observation_hash"] != observation.observation_hash
+                or binding["current_snapshot_hash"]
+                != observation.current_snapshot_hash
+                or binding["lease_id"] != zone_lease.lease_id
+                or binding["lease_hash"] != zone_lease.lease_hash
+            ):
+                raise PermissionError("Event or lease is already bound elsewhere")
+            source_hashes = tuple(binding["source_snapshot_hashes"])
+            proposed_at = datetime.fromisoformat(str(binding["proposed_at"]))
+        else:
+            source_hashes = self.source_snapshot_hashes()
+            proposed_at = now
+        proposal = propose_borough_repair(
+            event,
+            source_snapshot_hashes=source_hashes,
+            proposed_at=proposed_at,
+        )
+        body = {
+            "binding_id": proposal.proposal_id,
+            "event_id": event.event_id,
+            "event_hash": event.event_hash,
+            "observation_id": observation.observation_id,
+            "observation_hash": observation.observation_hash,
+            "current_snapshot_hash": observation.current_snapshot_hash,
+            "lease_id": zone_lease.lease_id,
+            "lease_hash": zone_lease.lease_hash,
+            "proposal_id": proposal.proposal_id,
+            "proposal_hash": proposal.proposal_hash,
+            "source_snapshot_hashes": source_hashes,
+            "proposed_at": proposed_at,
+        }
+        binding_body = {**body, "binding_hash": canonical_sha256(body)}
+        binding = {
+            **binding_body,
+            # IntegrationStore selects the lexicographically last *_hash as
+            # its envelope integrity hash.  Keep the immutable authorization
+            # subject hash distinct from that generic record checksum.
+            "record_hash": canonical_sha256(binding_body),
+        }
+        self.records.save(
+            "repair_event_binding",
+            binding,
+            actor="fixed-repair-recipe",
+            created_at=proposed_at,
+        )
+        self.records.save(
+            "repair_proposal",
+            proposal,
+            actor="fixed-repair-recipe",
+            created_at=proposal.proposed_at,
+        )
+        return proposal
+
+    def _preflight_repair_binding(
+        self,
+        zone_lease: CapabilityLease,
+        event: ChangeEvent,
+        observation: PollObservation,
+    ) -> None:
+        existing = tuple(
+            item
+            for item in self.records.list("repair_event_binding")
+            if item["event_id"] == event.event_id
+            or item["lease_id"] == zone_lease.lease_id
+        )
+        if not existing:
+            return
+        if len(existing) != 1:
+            raise PermissionError("Repair binding is ambiguous")
+        binding = existing[0]
+        if (
+            binding["event_id"] != event.event_id
+            or binding["event_hash"] != event.event_hash
+            or binding["observation_id"] != observation.observation_id
+            or binding["observation_hash"] != observation.observation_hash
+            or binding["current_snapshot_hash"]
+            != observation.current_snapshot_hash
+            or binding["lease_id"] != zone_lease.lease_id
+            or binding["lease_hash"] != zone_lease.lease_hash
+        ):
+            raise PermissionError("Event or lease is already bound elsewhere")
+        proposal = propose_borough_repair(
+            event,
+            source_snapshot_hashes=tuple(binding["source_snapshot_hashes"]),
+            proposed_at=datetime.fromisoformat(str(binding["proposed_at"])),
+        )
+        if (
+            proposal.proposal_id != binding["proposal_id"]
+            or proposal.proposal_hash != binding["proposal_hash"]
+            or self.records.load("repair_proposal", proposal.proposal_id)
+            != canonical_data(proposal)
+        ):
+            raise PermissionError("Existing repair proposal differs from its binding")
+
+    def _repair_candidate(self, proposal_hash: str) -> CandidateValidation | None:
+        connection = duckdb.connect(str(self.replay_db), read_only=True)
+        try:
+            row = connection.execute(
+                "SELECT payload_json FROM repair_candidates WHERE proposal_hash = ?",
+                [proposal_hash],
+            ).fetchone()
+        finally:
+            connection.close()
+        return None if row is None else _validation_from_json(str(row[0]))
+
+    def _verify_repair_candidate(
+        self, proposal: RepairProposal, validation: CandidateValidation
+    ) -> None:
+        connection = duckdb.connect(str(self.replay_db), read_only=True)
+        try:
+            snapshot = connection.execute(
+                "SELECT source_sha256, stage_content_hash, source_watermark "
+                "FROM replay_configuration WHERE singleton"
+            ).fetchone()
+            valid = (
+                snapshot is not None
+                and tuple(str(value) for value in snapshot)
+                == proposal.source_snapshot_hashes
+                and validation.proposal_hash == proposal.proposal_hash
+                and validation.candidate_manifest_hash
+                == proposal.candidate_manifest.manifest_hash
+                and validation.status == "QUARANTINED"
+                and validation.persisted_relation == PERSISTED_BOROUGH_RELATION
+                and validation.governed_view == GOVERNED_BOROUGH_VIEW
+                and _candidate_content_hash(connection)
+                == validation.candidate_content_hash
+                and _governed_content_hash(connection, GOVERNED_BOROUGH_VIEW)
+                == _governed_content_hash(connection, PERSISTED_BOROUGH_RELATION)
+            )
+        except duckdb.Error:
+            valid = False
+        finally:
+            connection.close()
+        if not valid:
+            raise PermissionError("Durable physical candidate differs from validation")
+
+    @staticmethod
+    def _unused_approval_is_current(approval: HumanApproval, now: datetime) -> bool:
+        return approval.approved_at < now < approval.approved_at + timedelta(hours=1)
+
+    def _assert_overall_active(self) -> None:
+        with sqlite3.connect(self.runtime.db_path) as connection:
+            rows = connection.execute(
+                "SELECT lease_id, payload_json FROM capability_leases"
+            ).fetchall()
+        for lease_id, payload in rows:
+            if json.loads(str(payload))["tool_id"] == OVERALL_TOOL_ID and (
+                self.runtime.lease_status(str(lease_id)).state != LeaseState.ACTIVE
+            ):
+                raise PermissionError("The unaffected overall-v1 lease is not ACTIVE")
+
     def repair(
         self,
         zone_lease: CapabilityLease,
         *,
+        event_id: str,
         now: datetime,
         on_suspended: Callable[[], None] | None = None,
     ) -> tuple[RepairProposal, CandidateValidation, PublicationReadbackEvidence, CapabilityLease]:
-        resumed = self._resume_activated_repair(zone_lease, now=now)
+        event, observation = self._validated_repair_event(
+            zone_lease, event_id=event_id
+        )
+        self._preflight_repair_binding(zone_lease, event, observation)
+        self._assert_overall_active()
+        resumed = self._resume_activated_repair(
+            zone_lease, event_id=event_id, now=now
+        )
         if resumed is not None:
             return resumed
-        mutation = self.mutator.inject_borough_only(
-            "taxi-pulocation-borough-only",
-            actor="external-datahub-admin",
-            now=now,
-        )
-        event_id = self.mutator.await_observation(
-            mutation.mutation_id,
-            self.poller,
-            self.runtime,
-        )
-        event = self.monitoring.event(event_id)
         pending = self.runtime.lease_status(zone_lease.lease_id)
         newly_pending = pending.state == LeaseState.PENDING_REVALIDATION
         try:
@@ -615,69 +874,50 @@ class TaxiSlice:
             actor="deterministic-revalidator",
             idempotency_key=f"restrict:{event_id}:{zone_lease.lease_id}",
             expected_fencing_epoch=pending.fencing_epoch,
-            datahub_readback_verified=(
-                self.datahub.read_governance_snapshot(PULOCATION_TARGET).snapshot_hash
-                == mutation.injected_snapshot_hash
-            ),
+            datahub_readback_verified=True,
             now=now,
         )
         if newly_pending and on_suspended is not None:
             on_suspended()
-        prior_proposal = next(
-            (
-                item
-                for item in self.records.list("repair_proposal")
-                if item["event_id"] == event_id
-            ),
-            None,
+        self._assert_overall_active()
+        proposal = self._bound_repair_proposal(
+            zone_lease, event, observation, now=now
         )
-        if prior_proposal is None:
-            proposal = propose_borough_repair(
-                event,
-                source_snapshot_hashes=self.source_snapshot_hashes(),
-                proposed_at=now,
-            )
-            self.records.save(
-                "repair_proposal",
-                proposal,
-                actor="fixed-repair-recipe",
-                created_at=proposal.proposed_at,
-            )
-        else:
-            proposal = propose_borough_repair(
-                event,
-                source_snapshot_hashes=tuple(prior_proposal["source_snapshot_hashes"]),
-                proposed_at=datetime.fromisoformat(str(prior_proposal["proposed_at"])),
-            )
-            if canonical_data(proposal) != prior_proposal:
-                raise RuntimeError("Durable repair proposal reconstruction differs")
+        binding = self.records.load("repair_event_binding", proposal.proposal_id)
         request = self.records.request_approval(
             "repair",
-            proposal.proposal_id,
-            proposal.proposal_hash,
+            str(binding["binding_id"]),
+            str(binding["binding_hash"]),
             client_id="repair-orchestrator",
             now=proposal.proposed_at + timedelta(microseconds=1),
         )
         approval = self._approval_for_request(
             request,
-            subject_kind="repair_proposal",
-            subject=proposal,
+            subject_kind="repair_event_binding",
+            subject=binding,
         )
         if approval is None:
             raise RepairAwaitingApproval(
                 "repair",
                 request.request_id,
-                proposal.proposal_id,
-                proposal.proposal_hash,
+                str(binding["binding_id"]),
+                str(binding["binding_hash"]),
             )
         repair_approval = replay_hashed(
             RepairApprovalEvidence,
             approval_id=approval.approval_id,
             proposal_hash=proposal.proposal_hash,
+            repair_binding_hash=str(binding["binding_hash"]),
             reviewer_id=approval.reviewer_attribution,
             rationale=approval.rationale,
             approved_at=approval.approved_at,
         )
+        validation = self._repair_candidate(proposal.proposal_hash)
+        if validation is None:
+            if not self._unused_approval_is_current(approval, now):
+                raise PermissionError("Unused repair approval is expired")
+        else:
+            self._verify_repair_candidate(proposal, validation)
         snapshot = self.datahub.read_governance_snapshot(PULOCATION_TARGET)
         repair_lease = self._lease(
             lease_id="lease:borough-repair:v1",
@@ -701,24 +941,26 @@ class TaxiSlice:
             idempotency_key="issue:lease:borough-repair:v1",
         )
         self._fresh_governance_check(repair_lease)
-        database_grant = self.runtime.enforce_boundary(
-            repair_lease.lease_id,
-            Boundary.DATABASE_COMMIT,
-            expected_lease_hash=repair_lease.lease_hash,
-            approval_hash=repair_approval.approval_hash,
-            expected_fencing_epoch=repair_status.fencing_epoch,
-            expected_policy_epoch=repair_status.policy_epoch,
-            now=approval.approved_at + timedelta(microseconds=2),
-        )
-        validation = create_borough_candidate(
-            self.replay_db,
-            proposal,
-            approval=repair_approval,
-            database_commit_grant=database_grant,
-            runtime=self.runtime,
-            repair_lease=repair_lease,
-            validated_at=approval.approved_at + timedelta(microseconds=3),
-        )
+        if validation is None:
+            database_grant = self.runtime.enforce_boundary(
+                repair_lease.lease_id,
+                Boundary.DATABASE_COMMIT,
+                expected_lease_hash=repair_lease.lease_hash,
+                approval_hash=repair_approval.approval_hash,
+                expected_fencing_epoch=repair_status.fencing_epoch,
+                expected_policy_epoch=repair_status.policy_epoch,
+                now=now,
+            )
+            validation = create_borough_candidate(
+                self.replay_db,
+                proposal,
+                approval=repair_approval,
+                repair_binding_hash=str(binding["binding_hash"]),
+                database_commit_grant=database_grant,
+                runtime=self.runtime,
+                repair_lease=repair_lease,
+                validated_at=now,
+            )
         observed_validation = monitoring_hashed(
             RepairValidationEvidence,
             evidence_id=f"repair-validation:{proposal.proposal_hash[:24]}",
@@ -822,6 +1064,32 @@ class TaxiSlice:
                 manifest.manifest_id,
                 manifest.manifest_hash,
             )
+        expected_publication_approval = monitoring_hashed(
+            PatchPublicationApproval,
+            approval_id=f"patch-publication-approval:{manifest.manifest_hash[:24]}",
+            patch_hash=patch.patch_hash,
+            repair_validation_hash=manifest.repair_validation_hash,
+            publication_manifest_hash=manifest.manifest_hash,
+            reviewer_attribution=publication_human.reviewer_attribution,
+            rationale=publication_human.rationale,
+            approved_at=publication_human.approved_at,
+            expires_at=publication_human.approved_at + timedelta(hours=1),
+        )
+        prior_receipt = next(
+            (
+                item
+                for item in self.monitoring.publication_receipts(patch.patch_hash)
+                if item.verified
+                and item.publication_manifest_hash == manifest.manifest_hash
+                and item.publication_approval_hash
+                == expected_publication_approval.approval_hash
+            ),
+            None,
+        )
+        if prior_receipt is None and not self._unused_approval_is_current(
+            publication_human, now
+        ):
+            raise PermissionError("Unused publication approval is expired")
         publication_approval = self.patches.approve_publication(
             patch.patch_hash,
             manifest,
@@ -852,19 +1120,39 @@ class TaxiSlice:
             idempotency_key="issue:lease:borough-publication:v1",
         )
         self._fresh_governance_check(publication_lease)
-        publication_grant = self.runtime.enforce_boundary(
-            publication_lease.lease_id,
-            Boundary.DATAHUB_PUBLICATION,
-            expected_lease_hash=publication_lease.lease_hash,
-            approval_hash=publication_approval.approval_hash,
-            expected_fencing_epoch=publication_status.fencing_epoch,
-            expected_policy_epoch=publication_status.policy_epoch,
-            now=publication_human.approved_at + timedelta(microseconds=2),
-        )
-        receipt = self.patches.publish(
-            manifest,
-            publication_approval.approval_hash,
-            now=publication_human.approved_at + timedelta(microseconds=3),
+        if prior_receipt is None:
+            publication_grant = self.runtime.enforce_boundary(
+                publication_lease.lease_id,
+                Boundary.DATAHUB_PUBLICATION,
+                expected_lease_hash=publication_lease.lease_hash,
+                approval_hash=publication_approval.approval_hash,
+                expected_fencing_epoch=publication_status.fencing_epoch,
+                expected_policy_epoch=publication_status.policy_epoch,
+                now=now,
+            )
+        else:
+            audits = tuple(
+                item
+                for item in self.runtime.audit_trail(publication_lease.lease_id)
+                if item.action == "BOUNDARY_DATAHUB_PUBLICATION"
+                and item.input_hash == publication_approval.approval_hash
+                and item.occurred_at == prior_receipt.published_at
+            )
+            if len(audits) != 1:
+                raise PermissionError("Verified publication lacks one exact durable grant")
+            publication_grant = BoundaryGrant(
+                lease_id=publication_lease.lease_id,
+                lease_hash=publication_lease.lease_hash,
+                approval_hash=publication_approval.approval_hash,
+                boundary=Boundary.DATAHUB_PUBLICATION,
+                policy_epoch=publication_status.policy_epoch,
+                fencing_epoch=publication_status.fencing_epoch,
+                checked_at=audits[0].occurred_at,
+            )
+            if audits[0].output_hash != canonical_sha256(publication_grant):
+                raise PermissionError("Durable publication grant hash differs")
+        receipt = prior_receipt or self.patches.publish(
+            manifest, publication_approval.approval_hash, now=now
         )
         if not receipt.verified:
             raise RuntimeError("Database success plus DataHub failure cannot activate")
@@ -877,7 +1165,7 @@ class TaxiSlice:
             publication_grant_hash=canonical_sha256(publication_grant),
             publication_receipt_hash=receipt.receipt_hash,
             fresh_readback_hash=readback_hash,
-            verified_at=publication_human.approved_at + timedelta(microseconds=4),
+            verified_at=receipt.published_at + timedelta(microseconds=1),
         )
         self.datahub.authorize_publication_evidence(publication, manifest)
         replacement = self._lease(
@@ -894,7 +1182,7 @@ class TaxiSlice:
             policy_epoch=snapshot.source_version,
             client_id="replacement-registration",
             client_kind="reglineage-runtime",
-            issued_at=publication_human.approved_at + timedelta(microseconds=5),
+            issued_at=publication.verified_at + timedelta(microseconds=1),
             replacement_for=zone_lease.lease_id,
         )
         replacement_status = self.runtime.issue_lease(
@@ -925,7 +1213,7 @@ class TaxiSlice:
             idempotency_key="supersede:zone-v1:borough-v2",
             expected_fencing_epoch=old.fencing_epoch,
             datahub_readback_verified=self.datahub.verify_publication_evidence(publication),
-            now=publication_human.approved_at + timedelta(microseconds=6),
+            now=publication.verified_at + timedelta(microseconds=2),
         )
         return proposal, validation, publication, replacement
 
@@ -933,6 +1221,7 @@ class TaxiSlice:
         self,
         zone_lease: CapabilityLease,
         *,
+        event_id: str,
         now: datetime,
     ) -> tuple[RepairProposal, CandidateValidation, PublicationReadbackEvidence, CapabilityLease] | None:
         raw = {
@@ -942,22 +1231,45 @@ class TaxiSlice:
         }
         if (BOROUGH_TOOL_ID, BOROUGH_VERSION) not in raw:
             return None
+        binding = self.records.load(
+            "repair_event_binding", f"borough-repair:{event_id}:v1"
+        )
+        if (
+            binding["event_id"] != event_id
+            or binding["lease_id"] != zone_lease.lease_id
+            or binding["lease_hash"] != zone_lease.lease_hash
+        ):
+            raise PermissionError("Activated repair does not bind this event and lease")
+        event = self.monitoring.event(event_id)
+        proposal = propose_borough_repair(
+            event,
+            source_snapshot_hashes=tuple(binding["source_snapshot_hashes"]),
+            proposed_at=datetime.fromisoformat(str(binding["proposed_at"])),
+        )
+        if (
+            proposal.proposal_id != binding["proposal_id"]
+            or proposal.proposal_hash != binding["proposal_hash"]
+            or self.records.load("repair_proposal", proposal.proposal_id)
+            != canonical_data(proposal)
+        ):
+            raise PermissionError("Activated repair proposal differs from its binding")
         connection = duckdb.connect(str(self.replay_db), read_only=True)
         try:
             activation_row = connection.execute(
                 "SELECT payload_json FROM registered_tool_activations "
                 "WHERE candidate_manifest_hash = ?",
-                [self.registry._registry.resolve(BOROUGH_TOOL_ID, BOROUGH_VERSION).manifest_hash],
+                [proposal.candidate_manifest.manifest_hash],
             ).fetchone()
             validation_row = connection.execute(
-                "SELECT payload_json FROM repair_candidates ORDER BY rowid DESC LIMIT 1"
+                "SELECT payload_json FROM repair_candidates WHERE proposal_hash = ?",
+                [proposal.proposal_hash],
             ).fetchone()
         finally:
             connection.close()
         if activation_row is None or validation_row is None:
             raise RuntimeError("Activated borough repair is missing durable evidence")
-        activation = json.loads(str(activation_row[0]))
-        publication_value = activation["publication"]
+        activation_value = json.loads(str(activation_row[0]))
+        publication_value = activation_value["publication"]
         publication = replay_hashed(
             PublicationReadbackEvidence,
             candidate_manifest_hash=publication_value["candidate_manifest_hash"],
@@ -968,21 +1280,142 @@ class TaxiSlice:
             fresh_readback_hash=publication_value["fresh_readback_hash"],
             verified_at=datetime.fromisoformat(publication_value["verified_at"]),
         )
-        from reglineage.replay.repair import _validation_from_json
-
         validation = _validation_from_json(str(validation_row[0]))
-        proposal_record = next(
+        self._verify_repair_candidate(proposal, validation)
+        grant_value = activation_value["publication_grant"]
+        publication_grant = BoundaryGrant(
+            lease_id=str(grant_value["lease_id"]),
+            lease_hash=str(grant_value["lease_hash"]),
+            approval_hash=str(grant_value["approval_hash"]),
+            boundary=Boundary(str(grant_value["boundary"])),
+            policy_epoch=int(grant_value["policy_epoch"]),
+            fencing_epoch=int(grant_value["fencing_epoch"]),
+            checked_at=datetime.fromisoformat(str(grant_value["checked_at"])),
+        )
+        activation = replay_hashed(
+            ActivationEvidence,
+            candidate_manifest_hash=str(activation_value["candidate_manifest_hash"]),
+            proposal_hash=str(activation_value["proposal_hash"]),
+            validation_hash=str(activation_value["validation_hash"]),
+            candidate_content_hash=str(activation_value["candidate_content_hash"]),
+            source_snapshot_hashes=tuple(activation_value["source_snapshot_hashes"]),
+            replacement_lease_id=str(activation_value["replacement_lease_id"]),
+            replacement_lease_hash=str(activation_value["replacement_lease_hash"]),
+            publication_lease_id=str(activation_value["publication_lease_id"]),
+            publication_lease_hash=str(activation_value["publication_lease_hash"]),
+            publication=publication,
+            publication_grant=publication_grant,
+            activated_at=datetime.fromisoformat(str(activation_value["activated_at"])),
+        )
+        replacement_status = self.runtime.lease_status(
+            activation.replacement_lease_id
+        )
+        publication_status = self.runtime.lease_status(
+            activation.publication_lease_id
+        )
+        replacement = replacement_status.lease
+        publication_binding = self.records.load(
+            "repair_publication_binding", proposal.proposal_id
+        )
+        manifest = self.records.load(
+            "publication_manifest", str(publication_binding["publication_id"])
+        )
+
+        def approval_request(value: dict[str, object]) -> ApprovalRequest:
+            return ApprovalRequest(
+                request_id=str(value["request_id"]),
+                approval_kind=str(value["approval_kind"]),
+                subject_id=str(value["subject_id"]),
+                subject_hash=str(value["subject_hash"]),
+                client_id=str(value["client_id"]),
+                requested_at=datetime.fromisoformat(str(value["requested_at"])),
+                request_hash=str(value["request_hash"]),
+            )
+
+        repair_request = approval_request(
+            self.records.load(
+                "approval_request", f"repair-request:{proposal.proposal_id}"
+            )
+        )
+        repair_human = self._approval_for_request(
+            repair_request,
+            subject_kind="repair_event_binding",
+            subject=binding,
+        )
+        publication_request = approval_request(
+            self.records.load(
+                "approval_request",
+                f"publication-request:{publication_binding['publication_id']}",
+            )
+        )
+        publication_human = self._approval_for_request(
+            publication_request,
+            subject_kind="publication_manifest",
+            subject=manifest,
+        )
+        if repair_human is None or publication_human is None:
+            raise PermissionError("Activated repair is missing exact human approvals")
+        repair_approval = replay_hashed(
+            RepairApprovalEvidence,
+            approval_id=repair_human.approval_id,
+            proposal_hash=proposal.proposal_hash,
+            repair_binding_hash=str(binding["binding_hash"]),
+            reviewer_id=repair_human.reviewer_attribution,
+            rationale=repair_human.rationale,
+            approved_at=repair_human.approved_at,
+        )
+        if len(replacement.approval_hashes) != 2:
+            raise PermissionError("Activated replacement approval chain differs")
+        patch_approval = self.monitoring.publication_approval(
+            replacement.approval_hashes[1]
+        )
+        receipts = tuple(
             item
-            for item in self.records.list("repair_proposal")
-            if item["proposal_hash"] == activation["proposal_hash"]
+            for item in self.monitoring.publication_receipts(str(manifest["patch_hash"]))
+            if item.receipt_hash == publication.publication_receipt_hash
         )
-        event = self.monitoring.event(str(proposal_record["event_id"]))
-        proposal = propose_borough_repair(
-            event,
-            source_snapshot_hashes=tuple(proposal_record["source_snapshot_hashes"]),
-            proposed_at=datetime.fromisoformat(str(proposal_record["proposed_at"])),
-        )
-        replacement = self.runtime.lease_status(str(activation["replacement_lease_id"])).lease
+        if (
+            canonical_data(activation) != activation_value
+            or activation.proposal_hash != proposal.proposal_hash
+            or activation.validation_hash != validation.validation_hash
+            or activation.candidate_content_hash != validation.candidate_content_hash
+            or activation.source_snapshot_hashes != proposal.source_snapshot_hashes
+            or validation.proposal_hash != proposal.proposal_hash
+            or validation.candidate_manifest_hash
+            != proposal.candidate_manifest.manifest_hash
+            or validation.status != "QUARANTINED"
+            or activation.candidate_manifest_hash
+            != proposal.candidate_manifest.manifest_hash
+            or activation.replacement_lease_hash != replacement.lease_hash
+            or replacement.replacement_for != zone_lease.lease_id
+            or replacement.tool_id != BOROUGH_TOOL_ID
+            or replacement.tool_version != BOROUGH_VERSION
+            or replacement_status.state != LeaseState.ACTIVE
+            or activation.publication_lease_hash
+            != publication_status.lease.lease_hash
+            or publication_status.state != LeaseState.ACTIVE
+            or publication.proposal_hash != proposal.proposal_hash
+            or publication.validation_hash != validation.validation_hash
+            or publication.candidate_manifest_hash
+            != proposal.candidate_manifest.manifest_hash
+            or publication.publication_grant_hash
+            != canonical_sha256(publication_grant)
+            or publication_binding["proposal_hash"] != proposal.proposal_hash
+            or publication_binding["publication_hash"] != manifest["manifest_hash"]
+            or publication_request.subject_hash != manifest["manifest_hash"]
+            or patch_approval.publication_manifest_hash != manifest["manifest_hash"]
+            or patch_approval.reviewer_attribution
+            != publication_human.reviewer_attribution
+            or publication_status.lease.approval_hashes
+            != (patch_approval.approval_hash,)
+            or replacement.approval_hashes
+            != (repair_approval.approval_hash, patch_approval.approval_hash)
+            or len(receipts) != 1
+            or not receipts[0].verified
+            or receipts[0].publication_approval_hash != patch_approval.approval_hash
+            or receipts[0].publication_manifest_hash != manifest["manifest_hash"]
+        ):
+            raise PermissionError("Activated repair evidence chain differs")
         verified = self.datahub.verify_publication_evidence(publication)
         if not verified:
             raise RuntimeError("Activated repair no longer has exact fresh DataHub readback")

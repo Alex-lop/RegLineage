@@ -4,6 +4,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import fields
 from datetime import datetime, timedelta, timezone
@@ -374,6 +375,142 @@ class PollingImpactTest(unittest.TestCase):
         self.assertIn(TAXI_REGISTERED_OUTPUT_URN, delivered[0][0].affected_lineage_urns)
         self.assertEqual(self.runtime.lease_status(zone.lease_id).state, LeaseState.PENDING_REVALIDATION)
         self.assertEqual(self.poller.deliver_pending(self.runtime), ())
+
+    def test_delivered_history_survives_restart_and_filters_without_mutation(self) -> None:
+        self.poller.poll()
+        self.issue_pair()
+        self.gateway.set_snapshot(
+            snapshot(
+                version=2,
+                modes=("ALLOW_TRANSFORMED: borough_only",),
+                truth=TruthLabel.INJECTED,
+            )
+        )
+        event = self.poller.poll().event
+        self.assertIsNotNone(event)
+        self.assertEqual(self.store.events(delivered=False), ((event, False),))
+        self.assertEqual(self.poller.deliver_pending(self.runtime)[0][0], event)
+        self.assertEqual(self.store.events(delivered=True), ((event, True),))
+        self.assertEqual(self.store.events(), ((event, True),))
+
+        self.store.close()
+        self.store = MonitoringStore(Path(self.temp.name) / "monitor.db")
+        self.poller = GovernancePoller(
+            self.store, self.gateway, TOOL_DEPENDENCIES[:2]
+        )
+        self.assertEqual(self.store.events(), ((event, True),))
+        self.assertEqual(self.store.pending_events(), ())
+
+    def test_two_pollers_have_one_delivery_winner_and_one_semantic_transition(self) -> None:
+        self.poller.poll()
+        zone, _ = self.issue_pair()
+        self.gateway.set_snapshot(
+            snapshot(
+                version=2,
+                modes=("ALLOW_TRANSFORMED: borough_only",),
+                truth=TruthLabel.INJECTED,
+            )
+        )
+        event = self.poller.poll().event
+        self.assertIsNotNone(event)
+        second_store = MonitoringStore(Path(self.temp.name) / "monitor.db")
+        second = GovernancePoller(second_store, self.gateway, TOOL_DEPENDENCIES[:2])
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = tuple(
+                    pool.map(
+                        lambda poller: poller.deliver_pending(self.runtime),
+                        (self.poller, second),
+                    )
+                )
+            self.assertEqual(sum(len(item) for item in results), 1)
+            self.assertTrue(self.store.event_delivered(event.event_id))
+            matching = tuple(
+                item
+                for item in self.runtime.transitions(zone.lease_id)
+                if item.event_id == event.event_id
+                and item.to_state == LeaseState.PENDING_REVALIDATION
+            )
+            self.assertEqual(len(matching), 1)
+        finally:
+            second_store.close()
+
+    def test_assessment_before_delivery_marker_retries_without_duplicate_transition(self) -> None:
+        self.poller.poll()
+        zone, _ = self.issue_pair()
+        self.gateway.set_snapshot(
+            snapshot(
+                version=2,
+                modes=("ALLOW_TRANSFORMED: borough_only",),
+                truth=TruthLabel.INJECTED,
+            )
+        )
+        event = self.poller.poll().event
+        self.assertIsNotNone(event)
+        with mock_patch.object(
+            self.store,
+            "mark_event_delivered",
+            side_effect=RuntimeError("crash before delivery marker"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "delivery marker"):
+                self.poller.deliver_pending(self.runtime)
+        self.assertFalse(self.store.event_delivered(event.event_id))
+
+        self.store.close()
+        self.store = MonitoringStore(Path(self.temp.name) / "monitor.db")
+        self.poller = GovernancePoller(
+            self.store, self.gateway, TOOL_DEPENDENCIES[:2]
+        )
+        self.assertEqual(len(self.poller.deliver_pending(self.runtime)), 1)
+        matching = tuple(
+            item
+            for item in self.runtime.transitions(zone.lease_id)
+            if item.event_id == event.event_id
+            and item.to_state == LeaseState.PENDING_REVALIDATION
+        )
+        self.assertEqual(len(matching), 1)
+
+    def test_exact_non_polling_mutation_binding_requires_durable_delivery(self) -> None:
+        self.poller.poll()
+        self.issue_pair()
+        mutator = DemoGovernanceMutator(self.store, self.gateway)
+        mutation = mutator.inject_borough_only(
+            "taxi-pulocation-borough-only", actor="external-admin", now=NOW
+        )
+        event = self.poller.poll().event
+        self.assertIsNotNone(event)
+        with self.assertRaises(MonitoringConflict):
+            mutator.bind_observation(mutation.mutation_id, event.event_id)
+        self.poller.deliver_pending(self.runtime)
+        self.assertEqual(
+            mutator.bind_observation(mutation.mutation_id, event.event_id),
+            event.event_id,
+        )
+
+    def test_mutation_binding_rejects_substituted_previous_snapshot(self) -> None:
+        self.poller.poll()
+        self.issue_pair()
+        mutator = DemoGovernanceMutator(self.store, self.gateway)
+        mutation = mutator.inject_borough_only(
+            "taxi-pulocation-borough-only", actor="external-admin", now=NOW
+        )
+        event = self.poller.poll().event
+        self.assertIsNotNone(event)
+        self.poller.deliver_pending(self.runtime)
+        observation = self.store.observations(PULOCATION_TARGET.stream_id)[-1]
+        substituted = changed(
+            observation,
+            previous_snapshot_hash=canonical_sha256("substituted-previous"),
+        )
+        with mock_patch.object(
+            self.store, "observations", return_value=(substituted,)
+        ), self.assertRaises(MonitoringConflict):
+            mutator.bind_observation(mutation.mutation_id, event.event_id)
+        self.assertIsNone(self.store.mutation_event(mutation.mutation_id))
+        self.assertEqual(
+            mutator.bind_observation(mutation.mutation_id, event.event_id),
+            event.event_id,
+        )
 
     def test_each_measured_poll_has_content_addressed_identity(self) -> None:
         with mock_patch(

@@ -284,8 +284,8 @@ def run_rehearsal(
     restored: dict[str, object] | None = None
     try:
         replay = service.replay.start(batch_size=500_000)
-        steps.append({"step": 1, "status": "PROVEN", "watermark": replay.source_watermark, "mode": "LOCAL_LIVE_REPLAY"})
-        service.poller.poll()
+        baseline = service.poller.poll()
+        steps.append({"step": 1, "status": "PROVEN", "watermark": replay.source_watermark, "mode": "LOCAL_LIVE_REPLAY", "readiness": "BASELINE_READY", "baseline_observation_id": baseline.observation.observation_id, "baseline_snapshot_hash": baseline.observation.current_snapshot_hash})
         protocol = MCPServer(ComposedTerminalBackend(service))
         protocol.handle(
             {
@@ -351,8 +351,26 @@ def run_rehearsal(
                 result_approval_precedes_authorized_action=True,
             )
 
+        mutation = service.mutator.inject_borough_only(
+            "taxi-pulocation-borough-only",
+            actor="external-datahub-admin",
+            now=_now_after(overall_lease.issued_at),
+        )
+        steps.append({"step": 8, "status": "PROVEN", "mutation_hash": mutation.mutation_hash, "evidence_mode": "INJECTED_GOVERNANCE_EVENT"})
+        polled, delivered = service.poller.poll_and_assess(service.runtime)
+        if polled.event is None or not service.monitoring.event_delivered(polled.event.event_id):
+            raise RuntimeError("Separate watcher poll did not durably deliver the injected event")
+        event_id = service.mutator.bind_observation(
+            mutation.mutation_id, polled.event.event_id
+        )
+        observed_event = service.monitoring.event(event_id)
+        if observed_event.event_id != event_id or not delivered:
+            raise RuntimeError("Durable event lookup differs from watcher delivery")
+        transitions = service.runtime.transitions(zone_lease.lease_id)
+        steps.append({"step": 9, "status": "PROVEN", "event_id": event_id, "observation_id": polled.observation.observation_id, "observation_truth_label": polled.observation.truth_label.value, "event_truth_label": observed_event.truth_label.value, "event_source": observed_event.source, "event_effect": observed_event.effect.value, "event_delivered": service.monitoring.event_delivered(event_id), "states": tuple(item.to_state.value for item in transitions)})
+
         try:
-            service.repair(zone_lease, now=_now_after(overall_lease.issued_at), on_suspended=run_fallback)
+            service.repair(zone_lease, event_id=event_id, now=_now_after(overall_lease.issued_at), on_suspended=run_fallback)
         except RepairAwaitingApproval as pending:
             if pending.approval_kind != "repair":
                 raise RuntimeError("Repair did not pause for its exact approval") from pending
@@ -360,17 +378,13 @@ def run_rehearsal(
         else:
             raise RuntimeError("Repair mutated the candidate before human approval")
         proposal_record = service.records.load("repair_proposal", repair_wait.subject_id)
-        mutation = service.monitoring.mutation("taxi-pulocation-borough-only")
-        steps.append({"step": 8, "status": "PROVEN", "mutation_hash": mutation.mutation_hash, "evidence_mode": "INJECTED_GOVERNANCE_EVENT"})
-        transitions = service.runtime.transitions(zone_lease.lease_id)
-        steps.append({"step": 9, "status": "PROVEN", "states": tuple(item.to_state.value for item in transitions)})
         steps.append({"step": 10, "status": "PROVEN", "fallback_release_hash": fallback["release_hash"], "overall_state": service.runtime.lease_status(overall_lease.lease_id).state.value, "fallback_plan_approval_hash": fallback["plan_approval_hash"], "fallback_plan_approval_process": fallback["plan_approval_process"], "fallback_plan_approval_precedes_authorized_action": fallback["plan_approval_precedes_authorized_action"], "fallback_result_approval_hash": fallback["result_approval_hash"], "fallback_result_approval_process": fallback["result_approval_process"], "fallback_result_approval_precedes_authorized_action": fallback["result_approval_precedes_authorized_action"]})
         steps.append({"step": 11, "status": "PROVEN", "proposal_hash": proposal_record["proposal_hash"], "ddl_hash": proposal_record["ddl_hash"]})
         _approve_via_cli(str(work), repair_wait.request_id, "repair-reviewer", "Approve exact fixed borough repair proposal.")
         repair_approval = service.records.approval(repair_wait.subject_id, "repair")
         steps.append({"step": 12, "status": "PROVEN", "repair_approval_hash": repair_approval.approval_hash, "channel": repair_approval.channel, "approval_process": "SEPARATE_TAXI_APPROVE_CLI_PTY", "approval_precedes_authorized_action": True})
         try:
-            service.repair(zone_lease, now=_now_after(repair_approval.approved_at))
+            service.repair(zone_lease, event_id=event_id, now=_now_after(repair_approval.approved_at))
         except RepairAwaitingApproval as publication_pending:
             if publication_pending.approval_kind != "publication":
                 raise RuntimeError("Repair did not pause for publication approval") from publication_pending
@@ -383,7 +397,7 @@ def run_rehearsal(
             raise RuntimeError("Repair retry did not converge on one durable proposal")
         _approve_via_cli(str(work), publication_wait.request_id, "publication-reviewer", "Approve exact ContextPatch and publication manifest.")
         publication_human = service.records.approval(publication_wait.subject_id, "publication")
-        proposal, validation, publication, replacement = service.repair(zone_lease, now=_now_after(publication_human.approved_at))
+        proposal, validation, publication, replacement = service.repair(zone_lease, event_id=event_id, now=_now_after(publication_human.approved_at))
         if not repair_approval.approved_at < validation.validated_at:
             raise RuntimeError("Repair approval did not precede candidate mutation")
         if not publication_human.approved_at < publication.verified_at:

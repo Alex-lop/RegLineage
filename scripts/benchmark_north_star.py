@@ -708,6 +708,7 @@ def _repair_runs(count: int, cache: Path, manifest_path: Path, workspace: Path) 
         repair_call_ms: list[float] = []
         repair_call_started_ns: list[int] = []
         repair_call_ended_ns: list[int] = []
+        repair_event_ids: list[str] = []
         phase_snapshots: list[dict[str, Any]] = []
         portability_probes: list[dict[str, Any]] = []
         original = TaxiSlice.repair
@@ -771,6 +772,7 @@ def _repair_runs(count: int, cache: Path, manifest_path: Path, workspace: Path) 
         def timed_repair(self, *args, **kwargs):
             started = time.perf_counter_ns()
             repair_call_started_ns.append(started)
+            repair_event_ids.append(str(kwargs["event_id"]))
             try:
                 result = original(self, *args, **kwargs)
             finally:
@@ -825,6 +827,18 @@ def _repair_runs(count: int, cache: Path, manifest_path: Path, workspace: Path) 
         steps = {int(item["step"]): item for item in evidence["steps"]}
         assertions = {
             "all_22_steps_proven": len(steps) == 22 and all(item["status"] == "PROVEN" for item in steps.values()),
+            "explicit_pre_repair_observation": (
+                steps[9]["observation_truth_label"] == "OBSERVED"
+                and steps[9]["event_truth_label"] == "INJECTED"
+                and steps[9]["event_source"] == "datahub-complete-snapshot-poll"
+                and steps[9]["event_effect"] == "REPAIRABLE_RESTRICTION"
+                and steps[9]["event_delivered"] is True
+            ),
+            "same_observed_event_across_three_repair_stages": (
+                len(repair_event_ids) == 3
+                and len(set(repair_event_ids)) == 1
+                and repair_event_ids[0] == steps[9]["event_id"]
+            ),
             "old_zone_superseded": steps[17]["old_state"] == "SUPERSEDED",
             "repair_approval_precedes_action": steps[12]["approval_precedes_authorized_action"] is True,
             "publication_approval_precedes_action": steps[15]["approval_precedes_authorized_action"] is True,

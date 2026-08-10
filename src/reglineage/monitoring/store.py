@@ -383,10 +383,25 @@ class MonitoringStore:
                     (snapshot.target.stream_id, snapshot.source_version, snapshot.snapshot_hash, canonical_json(snapshot)),
                 )
 
-    def pending_events(self) -> tuple[ChangeEvent, ...]:
+    def events(
+        self, *, delivered: bool | None = None
+    ) -> tuple[tuple[ChangeEvent, bool], ...]:
         with self._lock:
-            rows = self._conn.execute("SELECT payload_json FROM monitor_events WHERE delivered = 0 ORDER BY rowid").fetchall()
-            return tuple(_event(json.loads(row["payload_json"])) for row in rows)
+            where = "" if delivered is None else " WHERE delivered = ?"
+            parameters = () if delivered is None else (int(delivered),)
+            rows = self._conn.execute(
+                "SELECT payload_json, delivered FROM monitor_events"
+                + where
+                + " ORDER BY rowid",
+                parameters,
+            ).fetchall()
+            return tuple(
+                (_event(json.loads(row["payload_json"])), bool(row["delivered"]))
+                for row in rows
+            )
+
+    def pending_events(self) -> tuple[ChangeEvent, ...]:
+        return tuple(event for event, _ in self.events(delivered=False))
 
     def event(self, event_id: str) -> ChangeEvent:
         with self._lock:
@@ -406,10 +421,17 @@ class MonitoringStore:
                 raise KeyError(event_id)
             return bool(row["delivered"])
 
-    def mark_event_delivered(self, event_id: str) -> None:
+    def mark_event_delivered(self, event_id: str) -> bool:
         with self._transaction() as conn:
-            if conn.execute("UPDATE monitor_events SET delivered = 1 WHERE event_id = ?", (event_id,)).rowcount != 1:
+            if conn.execute(
+                "SELECT 1 FROM monitor_events WHERE event_id = ?", (event_id,)
+            ).fetchone() is None:
                 raise KeyError(event_id)
+            return conn.execute(
+                "UPDATE monitor_events SET delivered = 1 "
+                "WHERE event_id = ? AND delivered = 0",
+                (event_id,),
+            ).rowcount == 1
 
     def observations(self, stream_id: str) -> tuple[PollObservation, ...]:
         with self._lock:

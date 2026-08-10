@@ -125,8 +125,18 @@ class NorthStarConsole:
         elif proposals:
             subject = proposals[-1]
             kind = "repair"
-            subject_id = str(subject["proposal_id"])
-            subject_hash = str(subject["proposal_hash"])
+            binding = self.service.records.load(
+                "repair_event_binding", str(subject["proposal_id"])
+            )
+            if (
+                binding["proposal_id"] != subject["proposal_id"]
+                or binding["proposal_hash"] != subject["proposal_hash"]
+            ):
+                raise PermissionError(
+                    "Repair binding does not bind the current durable proposal"
+                )
+            subject_id = str(binding["binding_id"])
+            subject_hash = str(binding["binding_hash"])
         else:
             return None
         try:

@@ -73,13 +73,15 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
         return service, plan, approval, lease
 
     @staticmethod
-    def _inject(service: TaxiSlice, now: datetime) -> None:
+    def _inject(service: TaxiSlice, now: datetime) -> str:
         mutation = service.mutator.inject_borough_only(
             "taxi-pulocation-borough-only",
             actor="external-datahub-admin",
             now=now,
         )
-        service.mutator.await_observation(mutation.mutation_id, service.poller, service.runtime)
+        return service.mutator.await_observation(
+            mutation.mutation_id, service.poller, service.runtime
+        )
 
     @staticmethod
     def _complete_repair(
@@ -89,8 +91,13 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
         *,
         on_suspended=None,
     ):
+        event_id = service.monitoring.mutation_event("taxi-pulocation-borough-only")
+        if event_id is None:
+            event_id = NorthStarVerticalSliceTest._inject(service, now)
         with unittest.TestCase().assertRaises(RepairAwaitingApproval) as first:
-            service.repair(lease, now=now, on_suspended=on_suspended)
+            service.repair(
+                lease, event_id=event_id, now=now, on_suspended=on_suspended
+            )
         if first.exception.approval_kind != "repair":
             raise AssertionError("repair did not pause for repair approval")
         service.records.approve(
@@ -100,7 +107,9 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             now=now + timedelta(seconds=4),
         )
         with unittest.TestCase().assertRaises(RepairAwaitingApproval) as second:
-            service.repair(lease, now=now + timedelta(seconds=10))
+            service.repair(
+                lease, event_id=event_id, now=now + timedelta(seconds=10)
+            )
         if second.exception.approval_kind != "publication":
             raise AssertionError("repair did not pause for publication approval")
         service.records.approve(
@@ -109,7 +118,9 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             rationale="Approve exact ContextPatch and publication manifest.",
             now=now + timedelta(seconds=14),
         )
-        return service.repair(lease, now=now + timedelta(seconds=20))
+        return service.repair(
+            lease, event_id=event_id, now=now + timedelta(seconds=20)
+        )
 
     def test_complete_22_step_fixture_rehearsal_and_fresh_process(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -453,8 +464,13 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             service, _, _, zone_lease = self._zone_execution(root)
             stage = str(service.replay.stage_path)
             try:
+                event_id = self._inject(service, now + timedelta(seconds=1))
                 with self.assertRaises(RepairAwaitingApproval) as first:
-                    service.repair(zone_lease, now=now + timedelta(seconds=10))
+                    service.repair(
+                        zone_lease,
+                        event_id=event_id,
+                        now=now + timedelta(seconds=10),
+                    )
                 self.assertEqual(first.exception.approval_kind, "repair")
                 with duckdb.connect(str(service.replay_db), read_only=True) as connection:
                     self.assertEqual(
@@ -468,7 +484,11 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             service = TaxiSlice(root / "run", stage_path=stage, clock_started_at=now)
             try:
                 with self.assertRaises(RepairAwaitingApproval) as first_retry:
-                    service.repair(zone_lease, now=now + timedelta(seconds=30))
+                    service.repair(
+                        zone_lease,
+                        event_id=event_id,
+                        now=now + timedelta(seconds=30),
+                    )
                 self.assertEqual(first_retry.exception, first.exception)
                 first_request = service.records.load(
                     "approval_request", first_retry.exception.request_id
@@ -487,7 +507,11 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                     now=now + timedelta(seconds=34),
                 )
                 with self.assertRaises(RepairAwaitingApproval) as second:
-                    service.repair(zone_lease, now=now + timedelta(seconds=40))
+                    service.repair(
+                        zone_lease,
+                        event_id=event_id,
+                        now=now + timedelta(seconds=40),
+                    )
                 self.assertEqual(second.exception.approval_kind, "publication")
                 with duckdb.connect(str(service.replay_db), read_only=True) as connection:
                     self.assertEqual(
@@ -514,7 +538,11 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
             service = TaxiSlice(root / "run", stage_path=stage, clock_started_at=now)
             try:
                 with self.assertRaises(RepairAwaitingApproval) as second_retry:
-                    service.repair(zone_lease, now=now + timedelta(seconds=60))
+                    service.repair(
+                        zone_lease,
+                        event_id=event_id,
+                        now=now + timedelta(seconds=60),
+                    )
                 self.assertEqual(second_retry.exception, second.exception)
                 second_request = service.records.load(
                     "approval_request", second_retry.exception.request_id
@@ -533,10 +561,14 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                     now=now + timedelta(seconds=64),
                 )
                 completed = service.repair(
-                    zone_lease, now=now + timedelta(seconds=70)
+                    zone_lease,
+                    event_id=event_id,
+                    now=now + timedelta(seconds=70),
                 )
                 retried = service.repair(
-                    zone_lease, now=now + timedelta(seconds=90)
+                    zone_lease,
+                    event_id=event_id,
+                    now=now + timedelta(seconds=90),
                 )
                 self.assertEqual(completed, retried)
                 self.assertEqual(
@@ -608,6 +640,10 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                             zone_lease,
                             now + timedelta(seconds=10),
                         )
+                event_id = service.monitoring.mutation_event(
+                    "taxi-pulocation-borough-only"
+                )
+                self.assertIsNotNone(event_id)
                 self.assertIn(
                     BOROUGH_TOOL_ID,
                     {
@@ -621,12 +657,19 @@ class NorthStarVerticalSliceTest(unittest.TestCase):
                 )
             finally:
                 service.close()
+            with duckdb.connect(str(root / "run" / "taxi-replay.duckdb")) as connection:
+                connection.execute(
+                    "INSERT INTO repair_candidates VALUES (?, ?, ?, 'QUARANTINED', ?)",
+                    ["b" * 64, "c" * 64, "d" * 64, "{}"],
+                )
             resumed = TaxiSlice(root / "run", stage_path=stage, clock_started_at=now)
             try:
-                resumed.repair(
+                completed = resumed.repair(
                     zone_lease,
+                    event_id=event_id,
                     now=now + timedelta(minutes=2),
                 )
+                self.assertNotEqual(completed[0].proposal_hash, "b" * 64)
                 self.assertEqual(
                     resumed.runtime.lease_status(zone_lease.lease_id).state,
                     LeaseState.SUPERSEDED,

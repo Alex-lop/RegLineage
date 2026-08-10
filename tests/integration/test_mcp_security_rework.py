@@ -19,6 +19,17 @@ from tests.replay.support import fixture_cache
 
 
 class MCPSecurityReworkTest(unittest.TestCase):
+    @staticmethod
+    def _inject(service: TaxiSlice, now: datetime) -> str:
+        mutation = service.mutator.inject_borough_only(
+            "taxi-pulocation-borough-only",
+            actor="external-datahub-admin",
+            now=now,
+        )
+        return service.mutator.await_observation(
+            mutation.mutation_id, service.poller, service.runtime
+        )
+
     def test_nested_raw_row_egress_shapes_fail_closed(self) -> None:
         for payload in (
             {"rows": []},
@@ -27,6 +38,60 @@ class MCPSecurityReworkTest(unittest.TestCase):
         ):
             with self.subTest(payload=payload), self.assertRaises(PermissionError):
                 _screen(payload)
+
+    def test_delivered_event_remains_visible_in_mcp_durable_history(self) -> None:
+        start = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _, info = fixture_cache(root)
+            service = TaxiSlice(
+                root / "run", stage_path=info["stage_path"], clock_started_at=start
+            )
+            try:
+                service.replay.start(batch_size=500_000)
+                service.poller.poll()
+                plan = service.create_plan(
+                    ZONE_TOOL_ID,
+                    ZONE_VERSION,
+                    client_id="mcp-history",
+                    client_kind="test",
+                    now=start,
+                )
+                request = service.request_plan_approval(
+                    plan, now=start + timedelta(milliseconds=1)
+                )
+                approval = service.records.approve(
+                    request.request_id,
+                    reviewer="mcp-history-reviewer",
+                    rationale="Approve exact MCP history lease.",
+                    now=start + timedelta(milliseconds=2),
+                )
+                lease = service.issue_plan_lease(
+                    plan,
+                    approval,
+                    lease_id="lease:mcp-history",
+                    now=start + timedelta(milliseconds=3),
+                )
+                event_id = self._inject(service, start + timedelta(seconds=1))
+                first = ComposedTerminalBackend(service).list_change_events(
+                    {"lease_id": lease.lease_id}
+                )
+                self.assertEqual(first.payload["event_ids"], (event_id,))
+                event = first.payload["events"][0]
+                self.assertTrue(event["delivered"])
+                self.assertEqual(event["truth_label"], "INJECTED")
+                self.assertEqual(event["source"], "datahub-complete-snapshot-poll")
+            finally:
+                service.close()
+            reopened = TaxiSlice(
+                root / "run", stage_path=info["stage_path"], clock_started_at=start
+            )
+            try:
+                history = ComposedTerminalBackend(reopened).list_change_events({})
+                self.assertEqual(history.payload["event_ids"], (event_id,))
+                self.assertTrue(history.payload["events"][0]["delivered"])
+            finally:
+                reopened.close()
 
     def test_mcp_observes_staged_approvals_but_cannot_grant_them(self) -> None:
         start = datetime(2026, 8, 9, tzinfo=timezone.utc)
@@ -61,19 +126,22 @@ class MCPSecurityReworkTest(unittest.TestCase):
                     lease_id="lease:mcp-stage-seed",
                     now=start + timedelta(seconds=3),
                 )
+                event_id = self._inject(service, start + timedelta(seconds=4))
                 with self.assertRaises(RepairAwaitingApproval) as repair_wait:
-                    service.repair(lease, now=start + timedelta(seconds=10))
-                event_id = service.monitoring.mutation_event(
-                    "taxi-pulocation-borough-only"
-                )
-                self.assertIsNotNone(event_id)
+                    service.repair(
+                        lease,
+                        event_id=event_id,
+                        now=start + timedelta(seconds=10),
+                    )
                 backend = ComposedTerminalBackend(service)
                 backend.propose_safe_repair(
                     {"event_id": event_id, "lease_id": lease.lease_id}
                 )
                 repair_args = {
                     "repair_proposal_id": repair_wait.exception.subject_id,
-                    "proposal_hash": repair_wait.exception.subject_hash,
+                    "proposal_hash": service.records.load(
+                        "repair_proposal", repair_wait.exception.subject_id
+                    )["proposal_hash"],
                     "idempotency_key": "mcp-stage-repair-request",
                 }
                 self.assertEqual(
@@ -100,7 +168,11 @@ class MCPSecurityReworkTest(unittest.TestCase):
                     "APPROVED",
                 )
                 with self.assertRaises(RepairAwaitingApproval) as publication_wait:
-                    service.repair(lease, now=start + timedelta(seconds=20))
+                    service.repair(
+                        lease,
+                        event_id=event_id,
+                        now=start + timedelta(seconds=20),
+                    )
                 self.assertEqual(
                     backend.repair_status(
                         {"repair_proposal_id": repair_wait.exception.subject_id}
@@ -258,8 +330,13 @@ class MCPSecurityReworkTest(unittest.TestCase):
                     lease_id="lease:repair-seed",
                     now=start + timedelta(seconds=4),
                 )
+                event_id = self._inject(service, start + timedelta(seconds=5))
                 with self.assertRaises(RepairAwaitingApproval) as repair_pending:
-                    service.repair(seed_lease, now=start + timedelta(seconds=20))
+                    service.repair(
+                        seed_lease,
+                        event_id=event_id,
+                        now=start + timedelta(seconds=20),
+                    )
                 service.records.approve(
                     repair_pending.exception.request_id,
                     reviewer="repair-reviewer",
@@ -267,7 +344,11 @@ class MCPSecurityReworkTest(unittest.TestCase):
                     now=start + timedelta(seconds=24),
                 )
                 with self.assertRaises(RepairAwaitingApproval) as publication_pending:
-                    service.repair(seed_lease, now=start + timedelta(seconds=30))
+                    service.repair(
+                        seed_lease,
+                        event_id=event_id,
+                        now=start + timedelta(seconds=30),
+                    )
                 service.records.approve(
                     publication_pending.exception.request_id,
                     reviewer="publication-reviewer",
@@ -275,7 +356,9 @@ class MCPSecurityReworkTest(unittest.TestCase):
                     now=start + timedelta(seconds=34),
                 )
                 proposal, _, _, replacement = service.repair(
-                    seed_lease, now=start + timedelta(seconds=40)
+                    seed_lease,
+                    event_id=event_id,
+                    now=start + timedelta(seconds=40),
                 )
                 publication_request = next(
                     item
