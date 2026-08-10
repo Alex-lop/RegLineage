@@ -401,6 +401,41 @@ class PollingImpactTest(unittest.TestCase):
         self.assertEqual(self.store.events(), ((event, True),))
         self.assertEqual(self.store.pending_events(), ())
 
+    def test_durable_event_and_observation_rows_must_match_their_payloads(self) -> None:
+        self.poller.poll()
+        self.gateway.set_snapshot(
+            snapshot(
+                version=2,
+                modes=("ALLOW_TRANSFORMED: borough_only",),
+                truth=TruthLabel.INJECTED,
+            )
+        )
+        result = self.poller.poll()
+        event = result.event
+        self.assertIsNotNone(event)
+
+        with self.store._transaction() as connection:
+            connection.execute(
+                "UPDATE monitor_events SET event_hash = ? WHERE event_id = ?",
+                ("0" * 64, event.event_id),
+            )
+        with self.assertRaises(MonitoringConflict):
+            self.store.event(event.event_id)
+        with self.assertRaises(MonitoringConflict):
+            self.store.events()
+        with self.store._transaction() as connection:
+            connection.execute(
+                "UPDATE monitor_events SET event_hash = ? WHERE event_id = ?",
+                (event.event_hash, event.event_id),
+            )
+            connection.execute(
+                "UPDATE poll_observations SET observation_id = ? "
+                "WHERE observation_id = ?",
+                ("poll:row-payload-mismatch", result.observation.observation_id),
+            )
+        with self.assertRaises(MonitoringConflict):
+            self.store.observations(PULOCATION_TARGET.stream_id)
+
     def test_two_pollers_have_one_delivery_winner_and_one_semantic_transition(self) -> None:
         self.poller.poll()
         zone, _ = self.issue_pair()

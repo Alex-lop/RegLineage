@@ -94,7 +94,7 @@ class MCPSecurityReworkTest(unittest.TestCase):
                 reopened.close()
 
     def test_mcp_observes_staged_approvals_but_cannot_grant_them(self) -> None:
-        start = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        start = datetime.now(timezone.utc)
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             _, info = fixture_cache(root)
@@ -127,6 +127,11 @@ class MCPSecurityReworkTest(unittest.TestCase):
                     now=start + timedelta(seconds=3),
                 )
                 event_id = self._inject(service, start + timedelta(seconds=4))
+                start = max(
+                    start,
+                    service.monitoring.event(event_id).observed_at
+                    + timedelta(microseconds=1),
+                )
                 with self.assertRaises(RepairAwaitingApproval) as repair_wait:
                     service.repair(
                         lease,
@@ -300,11 +305,16 @@ class MCPSecurityReworkTest(unittest.TestCase):
             anyio.run(exercise, root / "mcp", str(info["stage_path"]))
 
     def test_official_sdk_exact_bindings_and_all_idempotent_mutation_retries(self) -> None:
-        start = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        start = datetime.now(timezone.utc)
+        clock_started_at = datetime(2026, 8, 9, tzinfo=timezone.utc)
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             _, info = fixture_cache(root)
-            service = TaxiSlice(root / "run", stage_path=info["stage_path"], clock_started_at=start)
+            service = TaxiSlice(
+                root / "run",
+                stage_path=info["stage_path"],
+                clock_started_at=clock_started_at,
+            )
             try:
                 service.replay.start(batch_size=500_000)
                 service.poller.poll()
@@ -331,6 +341,11 @@ class MCPSecurityReworkTest(unittest.TestCase):
                     now=start + timedelta(seconds=4),
                 )
                 event_id = self._inject(service, start + timedelta(seconds=5))
+                start = max(
+                    start,
+                    service.monitoring.event(event_id).observed_at
+                    + timedelta(microseconds=1),
+                )
                 with self.assertRaises(RepairAwaitingApproval) as repair_pending:
                     service.repair(
                         seed_lease,

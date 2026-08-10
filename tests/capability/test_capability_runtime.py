@@ -96,7 +96,11 @@ def lease(
         approval_context_hash=digest(evidence),
         policy_epoch=epoch,
         issued_at=issued_at,
-        expires_at=expires_at or issued_at + timedelta(days=1),
+        expires_at=(
+            expires_at
+            if expires_at is not None
+            else datetime.max.replace(tzinfo=timezone.utc)
+        ),
         client_id="terminal-session-7",
         client_kind="CLAUDE_CODE",
         replacement_for=replacement_for,

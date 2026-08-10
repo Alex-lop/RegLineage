@@ -144,6 +144,7 @@ def is_fixed_borough_event(event: ChangeEvent) -> bool:
     dependency = next(item for item in TOOL_DEPENDENCIES if item.tool_id == ZONE_TOOL_ID)
     return (
         event.source == "datahub-complete-snapshot-poll"
+        and event.kind == ChangeKind.POLICY
         and event.effect == ChangeEffect.REPAIRABLE_RESTRICTION
         and event.truth_label == TruthLabel.INJECTED
         and event.stream_id == PULOCATION_TARGET.stream_id

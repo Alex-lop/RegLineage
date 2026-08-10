@@ -73,6 +73,7 @@ from reglineage.runtime import (
     CapabilityLease,
     CapabilityRuntime,
     ChangeEvent,
+    ChangeKind,
     LeaseScope,
     LeaseState,
     RevalidationOutcome,
@@ -608,13 +609,35 @@ class TaxiSlice:
                 "tools": event.affected_tools,
             }
         )[:24]
+        observation_values = {
+            "stream_id": observation.stream_id,
+            "target_identity": observation.target_identity,
+            "source_version": observation.source_version,
+            "disposition": observation.disposition,
+            "previous_snapshot_hash": observation.previous_snapshot_hash,
+            "current_snapshot_hash": observation.current_snapshot_hash,
+            "changed_aspects": observation.changed_aspects,
+            "event_id": observation.event_id,
+            "truth_label": observation.truth_label,
+            "observed_at": observation.observed_at,
+            "elapsed_ms": observation.elapsed_ms,
+        }
+        expected_observation_id = (
+            "poll:" + canonical_sha256(observation_values)[:24]
+        )
         if (
             observation.truth_label != TruthLabel.OBSERVED
+            or observation.stream_id != PULOCATION_TARGET.stream_id
             or observation.target_identity != PULOCATION_TARGET.identity
+            or observation.disposition != PollDisposition.CHANGED_RELEVANT
+            or observation.event_id != event_id
+            or observation.observation_id != expected_observation_id
             or observation.previous_snapshot_hash is None
             or observation.changed_aspects != ("policyProperties",)
             or observation.source_version != event.policy_epoch
             or event.event_id != expected_event_id
+            or event.kind != ChangeKind.POLICY
+            or event.observed_at != observation.observed_at
             or not is_fixed_borough_event(event)
             or not self.monitoring.event_delivered(event_id)
             or self.monitoring.mutation_event("taxi-pulocation-borough-only") != event_id
@@ -850,6 +873,8 @@ class TaxiSlice:
         event, observation = self._validated_repair_event(
             zone_lease, event_id=event_id
         )
+        if event.observed_at >= now or observation.observed_at >= now:
+            raise PermissionError("Repair action must follow the exact observed event")
         self._preflight_repair_binding(zone_lease, event, observation)
         self._assert_overall_active()
         resumed = self._resume_activated_repair(

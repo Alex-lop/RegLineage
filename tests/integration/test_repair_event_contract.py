@@ -12,10 +12,11 @@ import duckdb
 
 from reglineage.canonical import canonical_json
 from reglineage.composition import RepairAwaitingApproval, TaxiSlice
+from reglineage.monitoring import PollDisposition, hashed as monitoring_hashed
 from reglineage.replay import OVERALL_TOOL_ID, OVERALL_VERSION, ZONE_TOOL_ID, ZONE_VERSION
 from reglineage.replay.registry import PERSISTED_BOROUGH_RELATION
 from reglineage.runtime import LeaseState, TruthLabel
-from reglineage.runtime import ChangeEffect, hashed as runtime_hashed
+from reglineage.runtime import ChangeEffect, ChangeKind, hashed as runtime_hashed
 from tests.replay.support import fixture_cache
 
 
@@ -30,6 +31,7 @@ class RepairEventContractTest(unittest.TestCase):
         _, info = fixture_cache(root)
         self.run_root = root / "run"
         self.stage_path = str(info["stage_path"])
+        self.now = datetime.now(timezone.utc) - timedelta(minutes=1)
         self.service = TaxiSlice(
             self.run_root, stage_path=self.stage_path, clock_started_at=NOW
         )
@@ -48,29 +50,29 @@ class RepairEventContractTest(unittest.TestCase):
             version,
             client_id=f"{suffix}-event-contract",
             client_kind="integration-test",
-            now=NOW,
+            now=self.now,
         )
         request = self.service.request_plan_approval(
-            plan, now=NOW + timedelta(milliseconds=1)
+            plan, now=self.now + timedelta(milliseconds=1)
         )
         approval = self.service.records.approve(
             request.request_id,
             reviewer=f"{suffix}-reviewer",
             rationale=f"Approve exact {suffix} event-contract plan.",
-            now=NOW + timedelta(milliseconds=2),
+            now=self.now + timedelta(milliseconds=2),
         )
         return self.service.issue_plan_lease(
             plan,
             approval,
             lease_id=f"lease:{suffix}:event-contract",
-            now=NOW + timedelta(milliseconds=3),
+            now=self.now + timedelta(milliseconds=3),
         )
 
     def _inject(self, *, deliver: bool = True) -> str:
         mutation = self.service.mutator.inject_borough_only(
             MUTATION_ID,
             actor="external-datahub-admin",
-            now=NOW + timedelta(seconds=1),
+            now=self.now + timedelta(seconds=1),
         )
         result = self.service.poller.poll()
         self.assertIsNotNone(result.event)
@@ -78,22 +80,27 @@ class RepairEventContractTest(unittest.TestCase):
         if deliver:
             self.service.poller.deliver_pending(self.service.runtime)
             self.service.mutator.bind_observation(mutation.mutation_id, event_id)
+        self.now = max(
+            datetime.now(timezone.utc),
+            self.service.monitoring.event(event_id).observed_at
+            + timedelta(microseconds=1),
+        )
         return event_id
 
     def _stage_repair(self):
         event_id = self._inject()
         with self.assertRaises(RepairAwaitingApproval) as caught:
             self.service.repair(
-                self.zone, event_id=event_id, now=NOW + timedelta(seconds=10)
+                self.zone, event_id=event_id, now=self.now + timedelta(seconds=10)
             )
         self.assertEqual(caught.exception.approval_kind, "repair")
         return event_id, caught.exception
 
     def test_supported_repair_requires_event_and_pre_event_failure_persists_nothing(self) -> None:
         with self.assertRaises(TypeError):
-            self.service.repair(self.zone, now=NOW)  # type: ignore[call-arg]
+            self.service.repair(self.zone, now=self.now)  # type: ignore[call-arg]
         with self.assertRaises(KeyError):
-            self.service.repair(self.zone, event_id="unknown-event", now=NOW)
+            self.service.repair(self.zone, event_id="unknown-event", now=self.now)
         for kind in ("repair_event_binding", "repair_proposal"):
             self.assertEqual(self.service.records.list(kind), ())
         self.assertFalse(
@@ -112,15 +119,19 @@ class RepairEventContractTest(unittest.TestCase):
         self.service.mutator.inject_borough_only(
             MUTATION_ID,
             actor="external-datahub-admin",
-            now=NOW + timedelta(seconds=1),
+            now=self.now + timedelta(seconds=1),
         )
         with self.assertRaises(KeyError):
-            self.service.repair(self.zone, event_id="not-observed", now=NOW)
+            self.service.repair(self.zone, event_id="not-observed", now=self.now)
         result = self.service.poller.poll()
         self.assertIsNotNone(result.event)
+        self.now = max(
+            datetime.now(timezone.utc),
+            result.event.observed_at + timedelta(microseconds=1),
+        )
         with self.assertRaises(PermissionError):
             self.service.repair(
-                self.zone, event_id=result.event.event_id, now=NOW
+                self.zone, event_id=result.event.event_id, now=self.now
             )
         self.assertEqual(self.service.records.list("repair_event_binding"), ())
         self.assertEqual(self.service.runtime.lease_status(self.zone.lease_id).state, LeaseState.ACTIVE)
@@ -171,7 +182,7 @@ class RepairEventContractTest(unittest.TestCase):
                 self.service.repair(
                     self.zone,
                     event_id=event_id,
-                    now=NOW + timedelta(seconds=10),
+                    now=self.now + timedelta(seconds=10),
                 )
         self.assertEqual(caught.exception.approval_kind, "repair")
 
@@ -179,16 +190,20 @@ class RepairEventContractTest(unittest.TestCase):
         event_id = self._inject()
         with self.assertRaises(PermissionError):
             self.service.repair(
-                self.overall, event_id=event_id, now=NOW + timedelta(seconds=10)
+                self.overall,
+                event_id=event_id,
+                now=self.now + timedelta(seconds=10),
             )
         self.service.mutator.emergency_restore(
             MUTATION_ID,
             actor="failure-cleanup",
-            now=NOW + timedelta(seconds=11),
+            now=self.now + timedelta(seconds=11),
         )
         with self.assertRaises(PermissionError):
             self.service.repair(
-                self.zone, event_id=event_id, now=NOW + timedelta(seconds=12)
+                self.zone,
+                event_id=event_id,
+                now=self.now + timedelta(seconds=12),
             )
         self.assertEqual(self.service.records.list("repair_event_binding"), ())
 
@@ -222,7 +237,7 @@ class RepairEventContractTest(unittest.TestCase):
                     self.service.repair(
                         self.zone,
                         event_id=event_id,
-                        now=NOW + timedelta(seconds=10),
+                        now=self.now + timedelta(seconds=10),
                     )
                 self.assertEqual(self.service.records.list("repair_proposal"), ())
         with self.service.monitoring._transaction() as connection:
@@ -231,17 +246,121 @@ class RepairEventContractTest(unittest.TestCase):
                 (event.event_hash, canonical_json(event), event_id),
             )
 
+    def test_repair_rejects_semantically_changed_durable_event_or_observation_before_suspension(self) -> None:
+        event_id = self._inject()
+        event = self.service.monitoring.event(event_id)
+        observation = next(
+            item
+            for item in self.service.monitoring.observations(event.stream_id)
+            if item.event_id == event_id
+        )
+
+        event_values = {
+            field.name: getattr(event, field.name)
+            for field in fields(event)
+            if field.name != "event_hash"
+        }
+        changed_event = runtime_hashed(
+            type(event), **(event_values | {"kind": ChangeKind.SCHEMA})
+        )
+        with self.service.monitoring._transaction() as connection:
+            connection.execute(
+                "UPDATE monitor_events SET event_hash = ?, payload_json = ? "
+                "WHERE event_id = ?",
+                (changed_event.event_hash, canonical_json(changed_event), event_id),
+            )
+        with self.assertRaises(PermissionError):
+            self.service.repair(self.zone, event_id=event_id, now=self.now)
+        with self.service.monitoring._transaction() as connection:
+            connection.execute(
+                "UPDATE monitor_events SET event_hash = ?, payload_json = ? "
+                "WHERE event_id = ?",
+                (event.event_hash, canonical_json(event), event_id),
+            )
+
+        observation_values = {
+            field.name: getattr(observation, field.name)
+            for field in fields(observation)
+            if field.name != "observation_hash"
+        }
+        changed_observation = monitoring_hashed(
+            type(observation),
+            **(
+                observation_values
+                | {"disposition": PollDisposition.CHANGED_IRRELEVANT}
+            ),
+        )
+        with self.service.monitoring._transaction() as connection:
+            connection.execute(
+                "UPDATE poll_observations SET observation_hash = ?, payload_json = ? "
+                "WHERE observation_id = ?",
+                (
+                    changed_observation.observation_hash,
+                    canonical_json(changed_observation),
+                    observation.observation_id,
+                ),
+            )
+        with self.assertRaises(PermissionError):
+            self.service.repair(self.zone, event_id=event_id, now=self.now)
+
+        self.assertEqual(
+            self.service.runtime.lease_status(self.zone.lease_id).state,
+            LeaseState.PENDING_REVALIDATION,
+        )
+        self.assertEqual(self.service.records.list("repair_event_binding"), ())
+        self.assertEqual(self.service.records.list("repair_proposal"), ())
+        self.assertFalse(
+            any(
+                item["approval_kind"] == "repair"
+                for item in self.service.records.list("approval_request")
+            )
+        )
+        with duckdb.connect(str(self.service.replay_db), read_only=True) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM repair_candidates").fetchone()[0],
+                0,
+            )
+
+    def test_repair_requires_event_observation_before_proposal_approval_and_candidate(self) -> None:
+        event_id = self._inject()
+        event = self.service.monitoring.event(event_id)
+        with self.assertRaisesRegex(PermissionError, "must follow"):
+            self.service.repair(
+                self.zone,
+                event_id=event_id,
+                now=event.observed_at,
+            )
+        self.assertEqual(
+            self.service.runtime.lease_status(self.zone.lease_id).state,
+            LeaseState.PENDING_REVALIDATION,
+        )
+        self.assertEqual(self.service.records.list("repair_event_binding"), ())
+        self.assertEqual(self.service.records.list("repair_proposal"), ())
+        self.assertFalse(
+            any(
+                item["approval_kind"] == "repair"
+                for item in self.service.records.list("approval_request")
+            )
+        )
+        with duckdb.connect(str(self.service.replay_db), read_only=True) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM repair_candidates").fetchone()[0],
+                0,
+            )
+
     def test_later_snapshot_makes_original_event_stale(self) -> None:
         event_id = self._inject()
         self.service.mutator.emergency_restore(
             MUTATION_ID,
             actor="restore-before-later-poll",
-            now=NOW + timedelta(seconds=2),
+            now=self.now + timedelta(seconds=2),
         )
         self.service.poller.poll_and_assess(self.service.runtime)
         with self.assertRaises(PermissionError):
             self.service.repair(
-                self.zone, event_id=event_id, now=NOW + timedelta(seconds=10)
+                self.zone,
+                event_id=event_id,
+                now=self.now + timedelta(seconds=10),
             )
         self.assertEqual(self.service.records.list("repair_proposal"), ())
 
@@ -251,7 +370,7 @@ class RepairEventContractTest(unittest.TestCase):
         self.service.mutator.emergency_restore(
             MUTATION_ID,
             actor="restore-for-substitution",
-            now=NOW + timedelta(seconds=11),
+            now=self.now + timedelta(seconds=11),
         )
         result, _ = self.service.poller.poll_and_assess(self.service.runtime)
         self.assertIsNotNone(result.event)
@@ -260,7 +379,7 @@ class RepairEventContractTest(unittest.TestCase):
             self.service.repair(
                 self.zone,
                 event_id=result.event.event_id,
-                now=NOW + timedelta(seconds=12),
+                now=self.now + timedelta(seconds=12),
             )
         self.assertEqual(self.service.records.list("repair_event_binding"), original)
 
@@ -274,7 +393,9 @@ class RepairEventContractTest(unittest.TestCase):
         before = self.service.records.list("repair_event_binding")
         with self.assertRaises(PermissionError):
             self.service.repair(
-                second, event_id=event_id, now=NOW + timedelta(seconds=11)
+                second,
+                event_id=event_id,
+                now=self.now + timedelta(seconds=11),
             )
         self.assertEqual(
             self.service.runtime.lease_status(second.lease_id).state,
@@ -296,7 +417,7 @@ class RepairEventContractTest(unittest.TestCase):
                 self.service.repair(
                     self.zone,
                     event_id=event_id,
-                    now=NOW + timedelta(seconds=10),
+                    now=self.now + timedelta(seconds=10),
                 )
         binding = self.service.records.list("repair_event_binding")
         self.assertEqual(len(binding), 1)
@@ -318,7 +439,7 @@ class RepairEventContractTest(unittest.TestCase):
             self.service.repair(
                 self.zone,
                 event_id=event_id,
-                now=NOW + timedelta(seconds=11),
+                now=self.now + timedelta(seconds=11),
             )
         self.assertEqual(pending.exception.approval_kind, "repair")
         self.assertEqual(self.service.records.list("repair_event_binding"), binding)
@@ -336,7 +457,7 @@ class RepairEventContractTest(unittest.TestCase):
             pending.request_id,
             reviewer="repair-reviewer",
             rationale="Approve the exact combined repair binding.",
-            now=NOW + timedelta(seconds=11),
+            now=self.now + timedelta(seconds=11),
         )
         with self.assertRaisesRegex(PermissionError, "expired"):
             self.service.repair(
@@ -358,7 +479,7 @@ class RepairEventContractTest(unittest.TestCase):
             pending.request_id,
             reviewer="repair-reviewer",
             rationale="Approve the exact combined repair binding.",
-            now=NOW + timedelta(seconds=11),
+            now=self.now + timedelta(seconds=11),
         )
         with self.assertRaises(RepairAwaitingApproval) as publication:
             self.service.repair(
@@ -385,7 +506,7 @@ class RepairEventContractTest(unittest.TestCase):
             pending.request_id,
             reviewer="repair-reviewer",
             rationale="Approve the exact combined repair binding.",
-            now=NOW + timedelta(seconds=11),
+            now=self.now + timedelta(seconds=11),
         )
         with self.assertRaises(RepairAwaitingApproval) as publication:
             self.service.repair(
@@ -397,7 +518,7 @@ class RepairEventContractTest(unittest.TestCase):
             publication.exception.request_id,
             reviewer="publication-reviewer",
             rationale="Approve exact ContextPatch publication.",
-            now=NOW + timedelta(seconds=20),
+            now=self.now + timedelta(seconds=20),
         )
         with self.assertRaisesRegex(PermissionError, "expired"):
             self.service.repair(
@@ -422,7 +543,7 @@ class RepairEventContractTest(unittest.TestCase):
             pending.request_id,
             reviewer="repair-reviewer",
             rationale="Approve the exact combined repair binding.",
-            now=NOW + timedelta(seconds=11),
+            now=self.now + timedelta(seconds=11),
         )
         with self.assertRaises(RepairAwaitingApproval):
             self.service.repair(
@@ -456,7 +577,7 @@ class RepairEventContractTest(unittest.TestCase):
             pending.request_id,
             reviewer="repair-reviewer",
             rationale="Approve the exact combined repair binding.",
-            now=NOW + timedelta(seconds=11),
+            now=self.now + timedelta(seconds=11),
         )
         with self.assertRaises(RepairAwaitingApproval) as publication:
             self.service.repair(
@@ -468,7 +589,7 @@ class RepairEventContractTest(unittest.TestCase):
             publication.exception.request_id,
             reviewer="publication-reviewer",
             rationale="Approve exact ContextPatch publication.",
-            now=NOW + timedelta(seconds=20),
+            now=self.now + timedelta(seconds=20),
         )
         publish = self.service.patches.publish
 

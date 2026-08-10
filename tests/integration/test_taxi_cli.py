@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import reglineage.cli as cli_module
 from reglineage.canonical import canonical_sha256
 from reglineage.cli import _require_live_loopback_write, _watch_taxi, main
 from reglineage.composition import TaxiSlice
@@ -110,6 +111,50 @@ class TaxiCLITest(unittest.TestCase):
         self.assertEqual(
             self.service.runtime.lease_status(self.zone.lease_id).state,
             LeaseState.PENDING_REVALIDATION,
+        )
+
+    def test_watch_does_not_lose_event_between_flushed_readiness_and_next_poll(self) -> None:
+        output = io.StringIO()
+        emit = cli_module._print_record
+
+        def inject_after_readiness(record) -> None:
+            emit(record)
+            if record["record_type"] == "BASELINE_READY":
+                self._inject()
+                self.service.poller.poll_and_assess(self.service.runtime)
+
+        with redirect_stdout(output), patch(
+            "reglineage.cli._print_record", side_effect=inject_after_readiness
+        ), patch("reglineage.cli.time.sleep", return_value=None):
+            status = _watch_taxi(self.service, interval=0.01, max_polls=2)
+
+        records = self._records(output.getvalue())
+        self.assertEqual(status, 0)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["record_type"], "BASELINE_READY")
+        self.assertEqual(records[1]["terminal_state"], "OBSERVED_DELIVERED_BOUND")
+        self.assertEqual(records[1]["disposition"], "CHANGED_RELEVANT")
+        self.assertEqual(records[1]["event_source"], "datahub-complete-snapshot-poll")
+        self.assertEqual(records[1]["event_effect"], "REPAIRABLE_RESTRICTION")
+        self.assertEqual(records[1]["event_truth_label"], "INJECTED")
+        self.assertTrue(records[1]["delivered"])
+        event_id = str(records[1]["event_id"])
+        self.assertEqual(self.service.monitoring.mutation_event(MUTATION_ID), event_id)
+        observation = next(
+            item
+            for item in self.service.monitoring.observations(
+                PULOCATION_TARGET.stream_id
+            )
+            if item.event_id == event_id
+        )
+        self.assertEqual(records[1]["observation_id"], observation.observation_id)
+        self.assertEqual(records[1]["observation_hash"], observation.observation_hash)
+        self.assertEqual(
+            records[1]["current_snapshot_hash"], observation.current_snapshot_hash
+        )
+        self.assertEqual(
+            self.service.monitoring.observations(PULOCATION_TARGET.stream_id)[-1].disposition.value,
+            "UNCHANGED",
         )
 
     def test_watch_timeout_and_nonpositive_arguments_are_distinct(self) -> None:

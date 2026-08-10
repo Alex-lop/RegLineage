@@ -167,6 +167,24 @@ def _observation(value: dict[str, object]) -> PollObservation:
     )
 
 
+def _validated_event_row(row: sqlite3.Row) -> ChangeEvent:
+    event = _event(json.loads(row["payload_json"]))
+    if row["event_id"] != event.event_id or row["event_hash"] != event.event_hash:
+        raise MonitoringConflict("Durable event row differs from its payload")
+    return event
+
+
+def _validated_observation_row(row: sqlite3.Row) -> PollObservation:
+    observation = _observation(json.loads(row["payload_json"]))
+    if (
+        row["observation_id"] != observation.observation_id
+        or row["stream_id"] != observation.stream_id
+        or row["observation_hash"] != observation.observation_hash
+    ):
+        raise MonitoringConflict("Durable observation row differs from its payload")
+    return observation
+
+
 def _mutation(value: dict[str, object]) -> GovernanceMutation:
     return GovernanceMutation(
         mutation_id=str(value["mutation_id"]),
@@ -390,13 +408,13 @@ class MonitoringStore:
             where = "" if delivered is None else " WHERE delivered = ?"
             parameters = () if delivered is None else (int(delivered),)
             rows = self._conn.execute(
-                "SELECT payload_json, delivered FROM monitor_events"
+                "SELECT event_id, event_hash, payload_json, delivered FROM monitor_events"
                 + where
                 + " ORDER BY rowid",
                 parameters,
             ).fetchall()
             return tuple(
-                (_event(json.loads(row["payload_json"])), bool(row["delivered"]))
+                (_validated_event_row(row), bool(row["delivered"]))
                 for row in rows
             )
 
@@ -406,11 +424,13 @@ class MonitoringStore:
     def event(self, event_id: str) -> ChangeEvent:
         with self._lock:
             row = self._conn.execute(
-                "SELECT payload_json FROM monitor_events WHERE event_id = ?", (event_id,)
+                "SELECT event_id, event_hash, payload_json FROM monitor_events "
+                "WHERE event_id = ?",
+                (event_id,),
             ).fetchone()
             if row is None:
                 raise KeyError(event_id)
-            return _event(json.loads(row["payload_json"]))
+            return _validated_event_row(row)
 
     def event_delivered(self, event_id: str) -> bool:
         with self._lock:
@@ -435,8 +455,12 @@ class MonitoringStore:
 
     def observations(self, stream_id: str) -> tuple[PollObservation, ...]:
         with self._lock:
-            rows = self._conn.execute("SELECT payload_json FROM poll_observations WHERE stream_id = ? ORDER BY rowid", (stream_id,)).fetchall()
-            return tuple(_observation(json.loads(row["payload_json"])) for row in rows)
+            rows = self._conn.execute(
+                "SELECT observation_id, stream_id, observation_hash, payload_json "
+                "FROM poll_observations WHERE stream_id = ? ORDER BY rowid",
+                (stream_id,),
+            ).fetchall()
+            return tuple(_validated_observation_row(row) for row in rows)
 
     def save_mutation_intent(self, intent: GovernanceMutationIntent) -> None:
         with self._transaction() as conn:

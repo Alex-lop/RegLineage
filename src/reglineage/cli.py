@@ -193,37 +193,63 @@ def _watch_taxi(service: "TaxiSlice", *, interval: float, max_polls: int) -> int
                 else "BASELINE_NOT_READY"
             ),
         )
+        if result.event is not None:
+            cursor.add(result.event.event_id)
+        observation_cursor.add(result.observation.observation_id)
         _print_record(record)
         if not ready or max_polls == 1:
             return 3
-        cursor.update(
-            event.event_id for event, _ in service.monitoring.events()  # type: ignore[attr-defined]
-        )
-        observation_cursor.update(
-            item.observation_id
-            for item in service.monitoring.observations(PULOCATION_TARGET.stream_id)  # type: ignore[attr-defined]
-        )
         for poll_number in range(2, max_polls + 1):
             time.sleep(interval)
             record, result, _ = poll_record(poll_number)
-            event = result.event
+            event = None
+            observation = None
+            durable_observations = service.monitoring.observations(  # type: ignore[attr-defined]
+                PULOCATION_TARGET.stream_id
+            )
+            for historical_event, delivered in service.monitoring.events():  # type: ignore[attr-defined]
+                if (
+                    historical_event.event_id in cursor
+                    or not delivered
+                    or not is_fixed_borough_event(historical_event)
+                ):
+                    continue
+                matches = tuple(
+                    item
+                    for item in durable_observations
+                    if item.event_id == historical_event.event_id
+                    and item.observation_id not in observation_cursor
+                )
+                if len(matches) == 1:
+                    event = historical_event
+                    observation = matches[0]
+                    break
             success = False
             if (
                 event is not None
-                and event.event_id not in cursor
-                and result.observation.observation_id not in observation_cursor
-                and is_fixed_borough_event(event)
+                and observation is not None
                 and service.monitoring.event_delivered(event.event_id)  # type: ignore[attr-defined]
             ):
                 service.mutator.bind_observation(  # type: ignore[attr-defined]
                     "taxi-pulocation-borough-only", event.event_id
                 )
                 success = service.monitoring.event_delivered(event.event_id)  # type: ignore[attr-defined]
-            record["delivered"] = (
-                False
-                if event is None
-                else service.monitoring.event_delivered(event.event_id)  # type: ignore[attr-defined]
-            )
+                record.update(
+                    observation_id=observation.observation_id,
+                    observation_hash=observation.observation_hash,
+                    disposition=observation.disposition.value,
+                    current_snapshot_hash=observation.current_snapshot_hash,
+                    changed_aspects=observation.changed_aspects,
+                    event_id=event.event_id,
+                    event_source=event.source,
+                    event_effect=event.effect.value,
+                    event_truth_label=event.truth_label.value,
+                    affected_tools=event.affected_tools,
+                )
+            if event is not None:
+                record["delivered"] = service.monitoring.event_delivered(  # type: ignore[attr-defined]
+                    event.event_id
+                )
             record["terminal_state"] = (
                 "OBSERVED_DELIVERED_BOUND"
                 if success

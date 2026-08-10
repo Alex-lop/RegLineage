@@ -56,6 +56,11 @@ class NorthStarConsoleTest(unittest.TestCase):
         self.event_id = self.service.mutator.await_observation(
             mutation.mutation_id, self.service.poller, self.service.runtime
         )
+        self.repair_now = max(
+            datetime.now(timezone.utc),
+            self.service.monitoring.event(self.event_id).observed_at
+            + timedelta(microseconds=1),
+        )
 
     def tearDown(self) -> None:
         self.service.close()
@@ -94,7 +99,7 @@ class NorthStarConsoleTest(unittest.TestCase):
             self.service.repair(
                 self.zone,
                 event_id=self.event_id,
-                now=self.now + timedelta(seconds=1),
+                now=self.repair_now,
             )
         self.assertEqual(caught.exception.approval_kind, "repair")
         return caught.exception
@@ -105,7 +110,7 @@ class NorthStarConsoleTest(unittest.TestCase):
             repair.request_id,
             reviewer="repair-reviewer",
             rationale="Approve exact fixed repair.",
-            now=self.now + timedelta(seconds=2),
+            now=self.repair_now + timedelta(seconds=2),
         )
         with self.assertRaises(RepairAwaitingApproval) as caught:
             self.service.repair(
