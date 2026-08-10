@@ -6,6 +6,8 @@
 
 RegLineage is a deterministic regulatory-control layer for registered AI data tools. It reads governed DataHub context, issues a narrowly scoped capability lease, blocks only affected work when that context changes, and requires exact external approvals plus verified writeback before a repaired replacement can activate.
 
+**question → real result → governance change → targeted suspension → safe fallback → approved repair → DataHub writeback → fresh client-neutral STDIO rerun**
+
 ## Terminal proof
 
 The following abridged transcript is derived from the committed raw [22-step rehearsal evidence](evidence/north-star/agent-05-rehearsal.json), not a narrated mock:
@@ -67,6 +69,19 @@ uv run --locked python -m reglineage mcp
 
 Project-scoped Claude Code and Codex configuration examples are in [examples/mcp_runtime](examples/mcp_runtime/). They are setup examples, not evidence that either named client invoked a tool.
 
+To reproduce the deterministic Agent 6 benchmark twice and require a matching functional hash:
+
+```shell
+benchmark_tmp="$(mktemp -d)"
+uv run --locked python scripts/benchmark_north_star.py \
+  --output "${benchmark_tmp}/run1.json" \
+  --report "${benchmark_tmp}/run1.md"
+uv run --locked python scripts/benchmark_north_star.py \
+  --compare-output "${benchmark_tmp}/run1.json" \
+  --output evidence/north-star/agent-06-benchmark.json \
+  --report docs/benchmark/north-star-benchmark.md
+```
+
 ## Data, truth labels, and evidence modes
 
 | Evidence | Observed scope | Truth label | Evidence mode |
@@ -76,8 +91,9 @@ Project-scoped Claude Code and Codex configuration examples are in [examples/mcp
 | Governance restriction | Deliberate in-process `PULocationID` borough-only mutation with `external-datahub-admin` actor attribution | `INJECTED` | `INJECTED_GOVERNANCE_EVENT` |
 | Full terminal rehearsal | Strict durable local DataHub adapter; no network during replay | `HISTORICAL`, `LIVE_REPLAYED`, `INJECTED`, and `OBSERVED` as applicable | `LOCAL_LIVE_REPLAY` |
 | Three focused SDK/GMS checks | Local DataHub GMS 1.5.0.6 native-aspect and publication/readback tests | `OBSERVED` | `LIVE_DATAHUB` |
-| Five benchmark repair repetitions | Committed 35-trip/7-lookup provenance fixture | `HISTORICAL` source, `LIVE_REPLAYED` emissions, `INJECTED` event | `OFFLINE_REAL_FIXTURE` |
-| Fresh repaired client | Official Python MCP SDK in a separate process | `OBSERVED` | `CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST` |
+| Thirty enforcement timing roots | Local in-memory governance gateway plus durable poll/observation and capability stores; no network | `INJECTED` scenario; `OBSERVED` timing/outcome | `LOCAL_RUNTIME_TIMING` |
+| Five benchmark repair repetitions | 5/5 complete repairs on the committed 35-trip/7-lookup provenance fixture | `HISTORICAL` source, `LIVE_REPLAYED` emissions, `INJECTED` event | `OFFLINE_REAL_FIXTURE` |
+| Fresh repaired clients | Two official Python MCP SDK STDIO processes on each of five repaired roots | `OBSERVED` | `CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST` |
 
 TLC says trip data is supplied by technology providers. Checksums prove the bytes used, not the factual accuracy or completeness of provider-submitted records. Historical replay is not current traffic; complete-snapshot polling is not CDC.
 
@@ -106,15 +122,34 @@ fixed ContextPatch repair -> separate repair approval -> quarantined candidate
 
 DataHub is the durable institutional-memory boundary: seven native governance aspects, the published Dataset/Flow/Jobs, graph and fine-grained lineage, five Context Documents, and exact repair/decision bindings. SQLite provides local process-safe evidence and fencing for this deadline slice; no distributed-consensus claim is made.
 
+## Measured adversarial gate
+
+The committed [raw benchmark](evidence/north-star/agent-06-benchmark.json) and [generated report](docs/benchmark/north-star-benchmark.md) passed at candidate `fdff02727844f63e911a42ffa061c550d14602a7`:
+
+- 24/24 unique affected/control cases, 30/30 event-to-enforcement runs, and 5/5 complete fixture repairs;
+- zero violations for all 12 release targets, including false allows, unrelated suspensions, unapproved actions, premature activation, approval reuse, leakage, and protocol hash mismatch;
+- 30 deliberately attempted affected source reads denied after suspension;
+- identical two-run functional hash `96ad6de21a709147b81f704cb8641740f34bdf1b1f8b63b55c4ef8e25d93095e`;
+- exact manifest/readback equality for 13 entities, five memberships, 11 dataset-lineage edges, 20 field-lineage mappings, and five Context Documents in every repair.
+
+| Local timing | Median ms | Nearest-rank p95 ms | Max ms |
+|---|---:|---:|---:|
+| Event to detection | 2.763146 | 3.143666 | 3.145458 |
+| Detection to suspension | 0.834667 | 0.915583 | 0.964959 |
+| Suspension to denial | 0.676292 | 0.715459 | 0.743250 |
+| Event to enforcement | 4.277729 | 4.672041 | 4.729583 |
+
+These timings cover local complete-snapshot polling through the in-memory monitoring gateway, durable observation, runtime suspension, and the next denied `SOURCE_OPEN`; they exclude network and are not a production SLA. The five repair repetitions use the strict local adapter and `OFFLINE_REAL_FIXTURE`. Separately, Agent 5's focused `LIVE_DATAHUB` evidence is 3/3 local-GMS tests, and its full `LOCAL_LIVE_REPLAY` artifact covers 2,964,606 historical trip rows.
+
 ## Evidence status
 
 - Agent 5 integrated rehearsal: **PASS**, 22/22 steps; 2,964,606 real historical trip rows; exact outer restoration.
-- Locked suites at the accepted Agent 5 dependency: **330 passed, 12 explicit provider/live skips** across 342 cases.
+- Final locked candidate suites: **331 passed, 12 explicit provider/live skips** across 343 cases; the accepted Agent 5 baseline was 330/12 across 342.
 - Local DataHub GMS verification: **3/3 passed** for settings propagation, native drift/CAS conflict, and exact publication/readback.
-- Agent 6 adversarial benchmark and generated report: pending in this branch until the raw artifact is produced.
+- Agent 6 adversarial benchmark: **PASS**, 24/24 cases, 30/30 timing runs, 5/5 repairs, functional determinism PASS, and all 12 zero-violation targets met.
 - Exact named-client inheritance, authenticated reviewer identity, public URLs, screenshots, and video: **NOT_RUN**.
 
-The authoritative requirement matrix is [NORTH_STAR_STATUS.md](docs/implementation/NORTH_STAR_STATUS.md). Raw and generated benchmark artifacts will live under `evidence/north-star/` and `docs/benchmark/`; failed or `NOT_RUN` targets remain visible rather than being upgraded from nearby protocol evidence.
+The authoritative requirement matrix is [NORTH_STAR_STATUS.md](docs/implementation/NORTH_STAR_STATUS.md). The benchmark's raw JSON is the source of its generated Markdown; failed or `NOT_RUN` targets remain visible rather than being upgraded from nearby protocol evidence.
 
 ## Governance foundations retained
 

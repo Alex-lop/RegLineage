@@ -8,7 +8,7 @@ RegLineage — governed AI data tools that fail closed when context changes
 
 ## Tagline
 
-Question → governed result → targeted suspension → approved repair → verified institutional memory.
+Question → real result → governance change → targeted suspension → safe fallback → approved repair → DataHub writeback → fresh client-neutral STDIO rerun.
 
 ## The terminal proof
 
@@ -25,6 +25,14 @@ exact original governance snapshot restored in finally
 ```
 
 This is an abridgment of `evidence/north-star/agent-05-rehearsal.json`. The source is real January 2024 TLC data replayed locally under an accelerated clock, not current traffic. The repaired-client step is a `CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST`, not an actual Claude Code or Codex invocation. Approval confirmations occurred through separate durable CLI/PTY processes but were automated; identity and human participation are not authenticated.
+
+## The adversarial gate
+
+Agent 6 then ran the same safety boundaries as a deterministic local benchmark twice. The committed raw JSON and generated report record 24/24 unique fault/control cases, 30/30 fresh-root timing runs, and 5/5 complete strict-adapter fixture repairs. All 12 release targets passed with zero observed violations, and all 30 deliberately attempted affected source reads were denied after suspension.
+
+The two full runs produced the same functional hash, `96ad6de21a709147b81f704cb8641740f34bdf1b1f8b63b55c4ef8e25d93095e`. Local event-to-enforcement timing was 4.277729 ms median, 4.672041 ms nearest-rank p95, and 4.729583 ms maximum. This timing includes the in-memory governance gateway, durable complete-snapshot poll/observation, runtime suspension, and denied `SOURCE_OPEN`; it excludes network and is not a production SLA.
+
+Every repair freshly matched 13 entities, five memberships, 11 dataset-lineage edges, 20 field-lineage mappings, and five documents exactly from publication manifest to readback. Two official-SDK STDIO processes on each repaired root returned identical registered-payload, context, and decision hashes. This remains `CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST` evidence; actual Claude Code and Codex invocation is `NOT_RUN`.
 
 ## Inspiration
 
@@ -64,14 +72,14 @@ DataHub is used as institutional memory, not as an authorization-by-presence sho
 
 The full rehearsal used 2,964,606 selected rows from the official January 2024 Yellow Taxi Parquet (SHA-256 `c4d59da7bbc8abaeeeb1727947ee93d9891a71acb42854bd80db1571b2030510`) and all 265 rows from the official taxi-zone lookup (SHA-256 `1a99e105092230f8620f301edcca7f80d3080642ff404d28ed957d3fa222c8ed`). TLC says records are supplied by technology providers; checksums establish the bytes used, not their factual accuracy or completeness.
 
-The forthcoming Agent 6 benchmark uses the smaller committed provenance fixture—35 exact trip rows and seven exact lookup rows—for repeatable repair volume. Its evidence mode is `OFFLINE_REAL_FIXTURE`; source truth remains `HISTORICAL`. It is not conflated with the 2,964,606-row `LOCAL_LIVE_REPLAY` artifact.
+The Agent 6 benchmark used the smaller committed provenance fixture—35 exact trip rows and seven exact lookup rows—for its five repeatable repairs. Its evidence mode is `OFFLINE_REAL_FIXTURE`; source truth remains `HISTORICAL`. It is not conflated with the 2,964,606-row `LOCAL_LIVE_REPLAY` artifact. The 30 monitoring timings instead use a local in-memory governance gateway and durable local stores, while Agent 5's three focused `LIVE_DATAHUB` tests are the separate local-GMS evidence.
 
 ## Current evidence
 
 - Integrated terminal rehearsal: **22/22 steps passed**, offline after verified provisioning, with a restoration receipt.
-- Locked accepted-dependency suites: **330 passed, 12 explicit provider/live skips** across 342 cases.
+- Final locked candidate suites: **331 passed, 12 explicit provider/live skips** across 343 cases; the added passing case is the benchmark smoke.
 - Local DataHub GMS native verification: **3/3 passed** against GMS 1.5.0.6.
-- Agent 6 adversarial benchmark: pending raw artifact and generated report in this branch.
+- Agent 6 adversarial benchmark: **24/24 cases, 30/30 timing runs, and 5/5 repairs passed**; all 12 zero-violation targets and functional determinism passed.
 - Actual Claude Code/Codex tool invocation, actual/authenticated human review, production identity, public links, screenshots, and video: **NOT_RUN**.
 
 ## Accomplishments
@@ -82,6 +90,8 @@ The forthcoming Agent 6 benchmark uses the smaller committed provenance fixture�
 - Borough-v2 cannot register, execute, or activate from database validation alone; exact publication approval and semantic readback must precede it.
 - Zone-v1 is hidden and cannot be reacquired after repair; its plan and approvals are not reused for borough-v2.
 - Restart recovery converges at both approval pauses and after replacement activation but before old-lease supersession.
+- Across 30 local enforcement runs, zero unrelated controls suspended and 30 unsafe affected source-open attempts were prevented.
+- Across five repairs, no borough registration, execution, or replacement activation occurred before exact approval, validation, publication, and fresh readback.
 
 ## Governance foundations retained
 
@@ -91,7 +101,7 @@ That legacy policy-context check remains bounded to the registered demo corpus. 
 
 ## Limitations
 
-We do not claim legal compliance or advice, current traffic, production CDC, authenticated reviewer identity, autonomous legal determination, arbitrary agent autonomy, or self-healing. DataHub has no single atomic transaction spanning all native aspects, graph writes, documents, and the local capability database, so the adapter uses optimistic compare-read-write-fresh-read conflict detection and fails closed on drift.
+We do not claim legal compliance or advice, current traffic, production CDC, authenticated reviewer identity, autonomous legal determination, arbitrary agent autonomy, or self-healing. The benchmark's local in-memory timing is not a network or production SLA, and its five strict-adapter fixture repairs are not live-GMS runs. DataHub has no single atomic transaction spanning all native aspects, graph writes, documents, and the local capability database, so the adapter uses optimistic compare-read-write-fresh-read conflict detection and fails closed on drift.
 
 ## What's next
 

@@ -1,5 +1,7 @@
 # Prepared GitHub About update
 
+Status: **NOT_RUN**. The local description is consistent with the Agent 6 raw gate (24/24 cases, 30/30 timing roots, 5/5 repairs, all zero-violation targets), but no public repository metadata was changed.
+
 Run only after Agent 8 selects the intended public repository and verifies every public link:
 
 ```shell

@@ -1,16 +1,17 @@
 # North-Star judge checklist
 
-> **Current status:** the automated terminal loop and focused local-GMS checks passed at Agent 5. Agent 6 benchmark evidence, actual named-client invocation, actual/authenticated human participation, screenshots, video, and public links remain pending or `NOT_RUN`.
+> **Current status:** the Agent 5 terminal loop and focused local-GMS checks passed. The Agent 6 gate also passed 24/24 cases, 30/30 timing roots, 5/5 repairs, two-run determinism, all 12 zero-violation targets, and final locked verification. Actual named-client invocation, actual/authenticated human participation, screenshots, video, and public links are `NOT_RUN`; Agent 8's release decision remains.
 
 ## Before recording
 
 - [ ] The exact submission commit reproduces from a clean clone with `uv sync --locked`.
-- [ ] The Agent 6 raw benchmark and generated report agree by hash; both independent functional hashes match.
-- [ ] All locked suites pass and every provider/live skip is listed rather than hidden.
+- [x] The Agent 6 raw benchmark and generated report agree exactly; both independent functional hashes are `96ad6de2…3095e`.
+- [x] All locked suites pass: 331 passed and 12 explicit provider/live skips across 343 cases.
 - [ ] The external NYC Taxi cache matches both pinned byte lengths and SHA-256 values; replay runs with `network_used=false`.
 - [ ] Temporary runtime/cache paths are outside the repository and contain no credentials.
 - [ ] If local GMS is shown, its URL/token are process-only, the instance is disposable loopback, and exact restoration has been rehearsed.
 - [ ] Terminal windows are sized to show truth/evidence labels and hide environment values.
+- [ ] Benchmark timing is labeled local in-memory/no-network rather than a production SLA; five repairs are labeled `OFFLINE_REAL_FIXTURE`, distinct from focused `LIVE_DATAHUB` tests and the full `LOCAL_LIVE_REPLAY`.
 
 ## Required proof beats
 
@@ -31,6 +32,7 @@
 - [ ] A fresh official-SDK STDIO process obtains a new borough-v2 plan and result approval before release.
 - [ ] The fresh-process beat is labeled `CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST` unless an actual named client was captured.
 - [ ] The exact original governance snapshot is restored in `finally` and the receipt is present.
+- [ ] The benchmark summary shown is exactly 24/24 cases, 30/30 timing roots, 5/5 repairs, 30 affected source opens prevented, and 4.672041 ms local p95 event-to-enforcement.
 
 ## Claim safety
 
@@ -39,6 +41,7 @@
 - [ ] The full 2,964,606-trip rehearsal is not conflated with the 35-trip/7-lookup Agent 6 fixture repetitions.
 - [ ] Automated CLI/PTY approval proves a separate process boundary only; actual human participation is not inferred.
 - [ ] The legacy fitness workflow appears only as a retained governance foundation, not the headline proof.
+- [ ] All 12 benchmark release targets show zero observed violations; no wider production claim is inferred.
 
 ## Before submission
 

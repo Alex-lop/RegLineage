@@ -64,7 +64,20 @@ DataHub exposes no atomic transaction spanning every aspect, graph edge, documen
 
 SQLite transactions, unique fences, canonical hashes, and append-only audit chains make local evidence reconstructable across restarts and processes. The official Python MCP SDK exposes the production STDIO path; durable state lives outside the server process. Client attribution is not authentication.
 
-Current evidence proves a fresh `CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST` process can inherit repaired state. Actual Claude Code and Codex tool invocation remains `NOT_RUN` and is not inferred from configuration discovery/listing.
+The Agent 6 benchmark ran two official-SDK STDIO read-only processes on each of five independent repaired roots. Every pair returned the same registered payload, governed-context payload, decision, and governance snapshot; context hash `a5bbb0a753b21ec2129c0a55a06f46c69126f118e5a56476c9fcf98d05b858a6` and decision hash `6a6a24a8f7f7fd5f77ebc9687e848cca5fbbb2e378a9718d071301be74769cfb` matched throughout. This is `CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST` evidence. Actual Claude Code and Codex tool invocation remains `NOT_RUN` and is not inferred from role labels or configuration discovery/listing.
+
+## Evidence boundary and measured scope
+
+The Agent 6 raw benchmark is bound to candidate `fdff02727844f63e911a42ffa061c550d14602a7`. Two full executions matched functional hash `96ad6de21a709147b81f704cb8641740f34bdf1b1f8b63b55c4ef8e25d93095e`; 24/24 affected/control cases, 30/30 timing roots, 5/5 complete repairs, and all 12 zero-violation release targets passed.
+
+Those observations cross four deliberately separate evidence boundaries:
+
+- Agent 5 `LOCAL_LIVE_REPLAY`: 2,964,606 checksum-bound historical trip rows and 265 lookup rows through the full strict-adapter terminal loop;
+- Agent 6 `LOCAL_RUNTIME_TIMING`: in-memory governance gateway plus durable poll/observation and capability stores, no network, with p95 event-to-enforcement of 4.672041 ms;
+- Agent 6 `OFFLINE_REAL_FIXTURE`: five strict-adapter repairs on 35 exact trip rows and seven exact lookup rows;
+- Agent 5 `LIVE_DATAHUB`: three focused native-aspect/publication/readback tests against local GMS 1.5.0.6.
+
+The local timing is not a production SLA. The strict-adapter repairs are not presented as live GMS, and none of these modes proves current traffic, authenticated identity, or named-client invocation.
 
 ## Governance foundations retained
 
