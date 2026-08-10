@@ -19,6 +19,10 @@ Requires Python `>=3.11,<3.12`, [uv](https://docs.astral.sh/uv/), and about 125 
 ```shell
 uv sync --locked
 DEMO_CACHE="$(pwd)/var/demo-cache"
+DEMO_PREP="$(mktemp -d "${TMPDIR:-/tmp}/reglineage-prep.XXXXXX")"
+uv run --locked python -m reglineage demo \
+  --cache-dir "$DEMO_CACHE" --work-dir "$DEMO_PREP" \
+  --evidence "$DEMO_PREP/rehearsal.json" --prepare-only --no-color
 DEMO_RUN="$(mktemp -d "${TMPDIR:-/tmp}/reglineage-demo.XXXXXX")"
 uv run --locked python -m reglineage demo \
   --cache-dir "$DEMO_CACHE" --work-dir "$DEMO_RUN" \
