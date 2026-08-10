@@ -13,6 +13,10 @@ rows are exact projections from the official Taxi Zone Lookup Table.
 - Retrieved: 2026-08-09
 - Terms: https://opendata.cityofnewyork.us/overview/#termsofuse
 
+The committed fixture contains **35 trip rows and seven lookup rows**. The full
+external-cache rehearsal instead contains 2,964,606 trip rows and 265 lookup
+rows; those volumes are distinct and must not be combined in benchmark claims.
+
 The fixture is `HISTORICAL`. Tests replay it under an accelerated clock as
 `LIVE_REPLAYED`; neither label means current traffic. TLC states that it did not
 create the vendor-submitted trip data and does not guarantee its accuracy.

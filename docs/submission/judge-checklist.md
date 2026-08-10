@@ -1,39 +1,49 @@
-# Judge checklist
+# North-Star judge checklist
 
-> **Current status:** automated live loopback integration passed, but the real external-mutation browser screenshot and video are pending. No capture artifact is currently committed.
+> **Current status:** the automated terminal loop and focused local-GMS checks passed at Agent 5. Agent 6 benchmark evidence, actual named-client invocation, actual/authenticated human participation, screenshots, video, and public links remain pending or `NOT_RUN`.
 
 ## Before recording
 
-- [ ] `uv sync --locked` and all offline acceptance commands pass.
-- [ ] Live DataHub URL/token and 32+ byte tokenization key are set only in the process environment.
-- [ ] `REGLINEAGE_DATAHUB_MODE=live`, `REGLINEAGE_DUCKDB_PATH`, and explicit live mutation enablement are set; `uv run python scripts/datahub_admin_mutation.py deny` and `restore` are rehearsed outside RegLineage with fresh readback.
-- [ ] `bootstrap-demo --replace` succeeds against disposable `reglineage_probe_` entities.
-- [ ] Live rehearsal restores policy and email-governance aspect hashes exactly.
-- [ ] Browser is on the completed Insight Brief at `http://127.0.0.1:8000/?demo=1`; DataHub contains no secret-bearing tabs.
-- [ ] `/api/system/status` reports `"agent_provider":"SCRIPTED"`; the recorded demo does not enable the optional model.
-- [ ] The approval surfaces visibly disclose that workflow identities are not authenticated.
+- [ ] The exact submission commit reproduces from a clean clone with `uv sync --locked`.
+- [ ] The Agent 6 raw benchmark and generated report agree by hash; both independent functional hashes match.
+- [ ] All locked suites pass and every provider/live skip is listed rather than hidden.
+- [ ] The external NYC Taxi cache matches both pinned byte lengths and SHA-256 values; replay runs with `network_used=false`.
+- [ ] Temporary runtime/cache paths are outside the repository and contain no credentials.
+- [ ] If local GMS is shown, its URL/token are process-only, the instance is disposable loopback, and exact restoration has been rehearsed.
+- [ ] Terminal windows are sized to show truth/evidence labels and hide environment values.
 
 ## Required proof beats
 
-- [ ] Opening brief shows the synthetic 78.3% (18 of 23) versus 20.0% (5 of 25), +58.3-point and 3.9× descriptive contrast, and states that cohorts differ across difficulty, workout frequency, tier, and recovery trend.
-- [ ] A fresh registered analysis explains the authority split: organization-approved policy and human review define allowed use; regulatory evidence may restrict; configured source flags determine eligible demo records; DataHub serves current governing evidence; RegLineage resolves and enforces the registered contract.
-- [ ] The contract shows four datasets, permitted fields/joins, tokenized linkage, secure-only biometrics, aggregate-only output, minimum cohort 20, expiry, and allowed workflow reviewer.
-- [ ] Plan approval is explicit and labeled as an unauthenticated demo workflow gate.
-- [ ] A direct DataHub-admin action outside RegLineage changes the email processing-governance aspect, and the changed aspect is visible in DataHub.
-- [ ] Failed Execute immediately refetches persisted `APPROVAL_INVALIDATED` and says: “This analysis was approved. DataHub changed. RegLineage refused to touch the data.”
-- [ ] Backend-derived persisted session telemetry—not a frontend inference—shows zero gateway invocations, source-open attempts, and successful source loads after invalidation; refresh preserves the state and telemetry.
-- [ ] Restoration requires a new plan and approval before exactly one external execution.
-- [ ] The newly approved execution produces the expected nonzero gateway telemetry.
-- [ ] The brief shows two permission exclusions and one withheld cohort without an overall input total, suppressed dimensions, or suppressed size.
-- [ ] The brief proposes designing—not rolling out—a randomized test that isolates one plan-experience factor; a product decision remains required, and the multifactor contrast identifies neither cause, the best factor, nor expected lift.
-- [ ] Result approval and publication authorization are visibly separate.
-- [ ] DataHub shows the governed aggregate Dataset, Flow, Job, Context Document, and lineage; strict point-in-time readback passes without claiming current source freshness.
-- [ ] Receipt details stay out of the main cut; the publication shot shows only the governed artifact and lineage.
+- [ ] Governed discovery exposes exactly 21 closed tools and the registered zone/overall analyses.
+- [ ] The historical source count and SHA are shown as `LIVE_REPLAYED`, not current traffic.
+- [ ] Zone-v1 plan approval, sealed result, separate result approval, and fresh release fence occur in order.
+- [ ] Current evidence is described as a deliberate in-process `PULocationID` mutation with `external-datahub-admin` actor attribution and truth label `INJECTED`; no separate administrator process is claimed.
+- [ ] Planned capture only: if a real separate DataHub-admin action is recorded, show that process boundary and label only what the capture actually proves.
+- [ ] Poll evidence shows exact field/tool/lease/lineage impact; the detector is called polling, not CDC.
+- [ ] Zone-v1 visibly transitions `ACTIVE -> PENDING_REVALIDATION -> SUSPENDED` and its affected boundaries fail closed.
+- [ ] Overall-v1 remains `ACTIVE` and releases only through its own plan/result approvals and fresh fence.
+- [ ] The repair proposal binds event, snapshots, reviewed DDL, validation checks, candidate manifest, and hashes.
+- [ ] Separate repair approval precedes candidate mutation; candidate remains `QUARANTINED` after database validation.
+- [ ] Separate publication approval precedes DataHub writeback.
+- [ ] DataHub shows Dataset, Flow, five Jobs, dataset lineage, fine-grained lineage, and five Context Documents.
+- [ ] Fresh semantic readback passes before borough-v2 registration/activation; expected custom hashes alone are not used.
+- [ ] Borough-v2 becomes active, zone-v1 becomes `SUPERSEDED`, and zone-v1 cannot be reacquired.
+- [ ] A fresh official-SDK STDIO process obtains a new borough-v2 plan and result approval before release.
+- [ ] The fresh-process beat is labeled `CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST` unless an actual named client was captured.
+- [ ] The exact original governance snapshot is restored in `finally` and the receipt is present.
+
+## Claim safety
+
+- [ ] No raw row, direct identifier, suppressed value, secret, credential, reviewer override, or internal exception appears.
+- [ ] No legal compliance/advice, current traffic, production CDC, authenticated identity, autonomous approval, or self-healing claim appears.
+- [ ] The full 2,964,606-trip rehearsal is not conflated with the 35-trip/7-lookup Agent 6 fixture repetitions.
+- [ ] Automated CLI/PTY approval proves a separate process boundary only; actual human participation is not inferred.
+- [ ] The legacy fitness workflow appears only as a retained governance foundation, not the headline proof.
 
 ## Before submission
 
-- [ ] Video duration is 2:35–2:45 and contains no secrets or raw data.
-- [ ] Screenshot and video files actually exist and were inspected; they show the real application `APPROVAL_INVALIDATED` state caused by an external DataHub-admin mutation.
-- [ ] The exact submission commit reproduces from a clean clone; the public Apache-2.0 repository and CI are green, and no absolute developer paths remain.
-- [ ] The hosted walkthrough is clearly labeled synthetic and makes no live-DataHub claim.
-- [ ] Video, hosted project, homepage, and repository links are added only after each resolves successfully.
+- [ ] Video duration is 2:35–2:45, exists, was inspected, and contains no secrets or raw data.
+- [ ] Repository, video, homepage, and hosted-demo links are added only after each resolves successfully.
+- [ ] Hosted or recorded modes are labeled exactly; local strict adapter evidence is not called live GMS.
+- [ ] DEMO-01..10 and NS-01..15 preserve every `FAILED` or `NOT_RUN` item in the release matrix.
+- [ ] Agent 8 independently issues the final `GO`/`NO_GO`; no draft text pre-commits that verdict.

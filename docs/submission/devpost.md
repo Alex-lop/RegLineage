@@ -1,70 +1,102 @@
 # Devpost submission draft
 
-> Draft only. Video, hosted-demo, and homepage links are intentionally omitted until they resolve and can be verified safely. Automated live loopback integration has passed; the external-mutation browser capture is pending and no capture file is currently committed.
+> Draft only. No video, hosted-demo, homepage, or named-client invocation is claimed until the exact artifact exists and is inspected. Current terminal evidence is reproducible locally; actual Claude Code/Codex tool inheritance and authenticated human participation remain `NOT_RUN`.
 
 ## Title
 
-RegLineage — A decision-ready Insight Brief under a revocable use contract
+RegLineage — governed AI data tools that fail closed when context changes
 
 ## Tagline
 
-Decision-ready insight under a contract that can be revoked.
+Question → governed result → targeted suspension → approved repair → verified institutional memory.
+
+## The terminal proof
+
+```text
+2,964,606 checksum-bound historical NYC Taxi trips replayed
+zone-v1 aggregate released after separate plan + result approvals
+INJECTED DataHub change: PULocationID may be used only through borough transformation
+zone-v1: ACTIVE -> PENDING_REVALIDATION -> SUSPENDED
+overall-v1: ACTIVE and released as the unaffected fallback
+borough-v2: QUARANTINED -> validated -> published/read back -> ACTIVE
+zone-v1: SUPERSEDED
+fresh official-SDK STDIO process: overall-v1 + borough-v2 discovered and safely released
+exact original governance snapshot restored in finally
+```
+
+This is an abridgment of `evidence/north-star/agent-05-rehearsal.json`. The source is real January 2024 TLC data replayed locally under an accelerated clock, not current traffic. The repaired-client step is a `CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST`, not an actual Claude Code or Codex invocation. Approval confirmations occurred through separate durable CLI/PTY processes but were automated; identity and human participation are not authenticated.
 
 ## Inspiration
 
-Product and operations leaders need to know what to test next, but sensitive-data work can otherwise require separate analytics and privacy-review projects. RegLineage turns one registered retention question into a decision-ready Insight Brief under a governed use contract, then refuses stale approval before source access.
+AI data tools can keep running after the policy, permission, schema, lineage, or quality evidence that made them safe has changed. A broad shutdown is operationally crude; silently trusting old approval is unsafe. We built the smallest deterministic control loop that can identify the exact affected capability, preserve unrelated work, and make a repaired replacement inherit the institution's verified decision.
 
 ## What it does
 
-The product lead selects one registered California fitness-retention analysis: which eligible cohort shows higher week-two abandonment, and what should the team test next? Organization-approved policy and explicit human workflow gates define the allowed use; regulatory evidence may only restrict it; configured source permission flags determine eligible demo records. DataHub stores and serves that evidence with schema, field governance, ownership, quality, lineage, and drift state. RegLineage owns the template, resolves and enforces the current contract, executes the fixed analysis, and frames the cautious proposal. Neither DataHub nor RegLineage determines legal compliance or lawfulness. Policy-context completeness is bounded to the registered demo corpus and known applicable documents, not the enterprise or legal universe.
+RegLineage exposes only registered, versioned analyses over 21 closed MCP tools. A plan and capability lease bind purpose, jurisdiction, datasets, fields, operations, transformations, constraints, policy, permission, metadata, lineage, source watermark, approvals, expiry, and client attribution. Raw SQL and generic mutation are not accepted.
 
-RegLineage presents the aggregate-only contract and waits at an explicit demo plan gate. The submitted reviewer principal is checked against the contract but is not authenticated.
+The demo replays checksum-verified historical NYC Taxi data and releases only separately approved, cohort-suppressed aggregates. A complete-snapshot DataHub poll observes an injected borough-only restriction on `PULocationID`. Deterministic impact analysis transitions only the zone lease through `PENDING_REVALIDATION` to `SUSPENDED`; the overall-revenue lease stays `ACTIVE`.
 
-Immediately before source access, RegLineage rereads DataHub. Relevant drift permanently invalidates the approval before the external read-only DuckDB gateway is called. Revalidation is action-triggered; there is no continuous watcher between lifecycle actions.
+RegLineage proposes one fixed borough repair. Exact repair approval must exist before database mutation. The physical candidate remains quarantined while schema, counts, deduplication, lookup coverage, cohort constraints, and metric equality are validated. A distinct publication approval then binds a ContextPatch manifest. Only verified fresh DataHub readback of the Dataset, Flow, Jobs, schemas, graph edges, fine-grained lineage, five Context Documents, and decision bindings allows borough-v2 to activate and zone-v1 to become `SUPERSEDED`.
 
-When the contract is current, the fixed template filters adults and configured source permission flags, tokenizes email before joins, and returns an Insight Brief: week-two abandonment is 78.3% (18 of 23) in one eligible cohort versus 20.0% (5 of 25) in another, a 58.3-point and 3.9× descriptive gap. The cohorts differ across plan difficulty, workout frequency, subscription tier, and recovery trend. The brief proposes designing—not rolling out—a randomized test that isolates one plan-experience factor. A product decision is still required; the multifactor contrast identifies neither cause, the best factor to test, nor expected lift.
+MCP clients can request approval and inspect status but cannot approve their own plan, result, repair, ContextPatch, mutation, or publication. Result release performs a fresh egress fence and recursively denies raw rows, direct identifiers, suppressed values, secrets, credentials, and reviewer overrides.
 
-Two permission-ineligible records are excluded and one small cohort is withheld without revealing its dimensions or size. The configured flags are not claimed as fresh enterprise consent state, and the deterministic synthetic snapshot supports no historical trend, persistence estimate, revenue value, ROI, causal effect, or generalization. A separate unauthenticated result gate precedes explicit publication. Fresh DataHub readback verifies the published graph and persisted execution-time source-anchor hash at receipt construction; it does not reread current source tables or establish current source freshness. Publication and the scoped receipt are supporting evidence rather than the headline product.
+## Why DataHub is indispensable
 
-## The judge moment
+| Boundary | Fresh DataHub evidence | Failure behavior |
+|---|---|---|
+| Plan and source open | Seven native governance aspects, policy epoch, schema, quality, classifications, domain, ownership, and lineage | Missing, ambiguous, or changed relevant evidence blocks the intersecting boundary |
+| Repair | Injected event, exact before/after snapshots, ContextPatch and validation bindings | No exact repair approval means no database candidate |
+| Replacement activation | Dataset/Flow/Job membership, graph and field lineage, document bodies/relations, semantic properties, fresh readback | Database success or expected hashes alone cannot activate borough-v2 |
+| Fresh client | Durable approved context and decision hashes | Client-local state cannot revive zone-v1 or reuse its approvals |
 
-Open on the completed 3.9× descriptive Insight Brief, then start a fresh registered analysis and approve its exact use contract. Outside RegLineage, use a direct DataHub-admin action to change `reglineage_probe_customer_profiles#email` processing governance and show the changed aspect in DataHub. Click Execute: the browser refetches persisted `APPROVAL_INVALIDATED`, backend telemetry shows **0 gateway invocations, 0 source opens, and 0 successful loads**, and a refresh preserves both. The spoken conclusion is: **This analysis was approved. DataHub changed. RegLineage refused to touch the data.** After a short restoration/fresh-plan evidence beat, jump to the cautious experiment-design proposal, its limits, and one governed DataHub publication.
+DataHub is used as institutional memory, not as an authorization-by-presence shortcut. Regulatory evidence may restrict or escalate; it does not silently grant use.
 
 ## How we built it
 
-- DataHub Core/SDK for Context Documents, schema, field governance, ownership, quality, publication, and fresh readback
-- A canonical hash-validated policy contract with a fingerprint of the registered applicable context
-- Python 3.11 and a deterministic state machine with separate plan/result approvals
-- DuckDB 1.3.2 behind an exact four-table, read-only source gateway
-- Keyed-HMAC source fingerprints and HMAC-tokenized joins
-- FastAPI review UI on port 8000
-- Deterministic recorded-demo guidance; when separately configured, an optional model may return typed intent/navigation directives that the service validates, but it cannot authorize, author policy or SQL, access source rows, approve, execute, publish, mutate DataHub, or directly set or bypass workflow state
-- A portable read-only `datahub-purpose-bound-analysis` Skill as the agent-facing open-source contribution
+- Python 3.11, DuckDB, SQLite, and `uv` for a deterministic local vertical slice
+- DataHub SDK/GMS reads and writes for native governance aspects, graph/fine lineage, structured properties, and Context Documents
+- Immutable canonical-hash-bound leases, results, approvals, transitions, repair artifacts, and publication receipts
+- Complete-snapshot polling with exact field/tool/lineage intersection; polling is not called CDC
+- Official Python MCP SDK `mcp==2.0.0` for the production STDIO boundary
+- One fixed reviewed zone-to-borough recipe; no arbitrary or model-authored SQL
 
-## Challenges
+## Data provenance
 
-The central challenge was eliminating authorization by absence. An empty document search, malformed relevant document, historical collision, or missing readback aspect must not fall through to a usable plan or successful receipt. Live DataHub versions also expose field governance and fine-grained lineage through different aspect shapes, so the verifier had to observe actual state without expected-value fallbacks.
+The full rehearsal used 2,964,606 selected rows from the official January 2024 Yellow Taxi Parquet (SHA-256 `c4d59da7bbc8abaeeeb1727947ee93d9891a71acb42854bd80db1571b2030510`) and all 265 rows from the official taxi-zone lookup (SHA-256 `1a99e105092230f8620f301edcca7f80d3080642ff404d28ed957d3fa222c8ed`). TLC says records are supplied by technology providers; checksums establish the bytes used, not their factual accuracy or completeness.
+
+The forthcoming Agent 6 benchmark uses the smaller committed provenance fixture—35 exact trip rows and seven exact lookup rows—for repeatable repair volume. Its evidence mode is `OFFLINE_REAL_FIXTURE`; source truth remains `HISTORICAL`. It is not conflated with the 2,964,606-row `LOCAL_LIVE_REPLAY` artifact.
+
+## Current evidence
+
+- Integrated terminal rehearsal: **22/22 steps passed**, offline after verified provisioning, with a restoration receipt.
+- Locked accepted-dependency suites: **330 passed, 12 explicit provider/live skips** across 342 cases.
+- Local DataHub GMS native verification: **3/3 passed** against GMS 1.5.0.6.
+- Agent 6 adversarial benchmark: pending raw artifact and generated report in this branch.
+- Actual Claude Code/Codex tool invocation, actual/authenticated human review, production identity, public links, screenshots, and video: **NOT_RUN**.
 
 ## Accomplishments
 
-- Exact zero-policy regression fails closed.
-- Live mode cannot fall back to fixture rows and requires `REGLINEAGE_DUCKDB_PATH`.
-- Governance drift invalidates before a source query.
-- The exact 78.3% versus 20.0%, +58.3-point, 3.9× comparison is derived from approved aggregates.
-- Two permission exclusions are counted; one small cohort is withheld without dimensions, size, or a reconstructive total.
-- Publication requires the actual Flow, Job, Dataset, Document, schema, inlets/outlet, dataset lineage, fine-grained lineage, and integrity anchors.
-- Six redacted deterministic artifacts are regenerated only by an explicit flag and byte-compared in normal runs.
+- Relevant governance change blocks the affected source/release boundary while the unrelated aggregate remains active.
+- Hash-valid caller-fabricated approvals are rejected unless the exact request and approval exist durably.
+- An event arriving during execution, before result approval, or immediately before release prevents affected egress.
+- Borough-v2 cannot register, execute, or activate from database validation alone; exact publication approval and semantic readback must precede it.
+- Zone-v1 is hidden and cannot be reacquired after repair; its plan and approvals are not reused for borough-v2.
+- Restart recovery converges at both approval pauses and after replacement activation but before old-lease supersession.
 
-## What we learned
+## Governance foundations retained
 
-Hash binding is useful only when every relevant input participates and every boundary rereads the authority. “Expected lineage” is not observed lineage. Regulatory evidence should restrict or escalate, never quietly become an authorization grant. A useful receipt must also state what it does not prove.
+The earlier California fitness-retention workflow and its deterministic synthetic fixtures remain green. It preserves the original purpose-bound policy engine, `ACCESS`/`COMPUTE`/`MODEL_CONTEXT`/`DESCRIBE`/`PUBLISH` decisions, independent plan/result approvals, tokenization, cohort suppression, append-only evidence, and strict DataHub publication/readback. Its 78.3% versus 20.0% synthetic comparison is retained evidence, not the North-Star headline.
 
-## What's next (roadmap, not current capability)
+That legacy policy-context check remains bounded to the registered demo corpus. Its separately configured optional model can return only typed navigation directives that deterministic code validates; it has no authorization, row access, approval, execution, publication, or mutation authority.
 
-Build the smallest persistent decision workspace: versioned insight runs with accountable owners, actions, outcomes, and revalidation whenever a user opens or acts on an insight. Add two or three registered templates before a generalized registry, and add event-driven monitoring only after portfolio objects and invalidation states exist. Production authentication and separation of duties remain required before real reviewers rely on the gates.
+## Limitations
+
+We do not claim legal compliance or advice, current traffic, production CDC, authenticated reviewer identity, autonomous legal determination, arbitrary agent autonomy, or self-healing. DataHub has no single atomic transaction spanning all native aspects, graph writes, documents, and the local capability database, so the adapter uses optimistic compare-read-write-fresh-read conflict detection and fails closed on drift.
+
+## What's next
+
+First, capture and inspect actual named-client tool invocations and a real human approval path without weakening the deterministic gates. Production use would then require authenticated identity, authorization, operational monitoring, multi-host coordination, and deployment-specific recovery—not broader autonomous behavior.
 
 ## Built with
 
-DataHub, Python, DuckDB, FastAPI, uv, Docker, SVG, and a DataHub Skill.
-
-Any hosted walkthrough uses synthetic application mode and is labeled synthetic; it is not live DataHub evidence.
+DataHub, Python, DuckDB, SQLite, the official MCP Python SDK, uv, and deterministic terminal tooling.

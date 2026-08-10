@@ -1,26 +1,26 @@
-# Sub-three-minute shot script
+# North-Star video shot script
 
-Target: 2:40. Record only secret-free browser and DataHub views, leaving 20 seconds of submission buffer.
+Target: **2:40**. Record only secret-free terminal and DataHub views. This script describes the terminal-first NYC Taxi proof; it does not claim actual Claude Code/Codex invocation or authenticated reviewer identity.
 
 | Time | Screen | Script |
 |---|---|---|
-| 0:00–0:16 | Product question and completed synthetic Insight Brief | “A product lead asks what to test next. Week-two abandonment is 78.3% in one eligible cohort versus 20.0% in another—a 3.9× descriptive contrast across several differing cohort dimensions.” |
-| 0:16–0:35 | Start registered analysis; show plain-language contract | “Organization-approved policy and human review define the allowed use. DataHub serves the current policy and field evidence; RegLineage resolves and enforces this registered contract.” |
-| 0:35–0:46 | Plan gate | “The privacy reviewer must approve this exact plan. The demo records the submitted reviewer name but does not authenticate identity.” |
-| 0:46–1:03 | DataHub admin surface outside RegLineage | “An administrator now changes email processing governance directly in DataHub. RegLineage did not make this change.” |
-| 1:03–1:28 | Execute, then refresh persisted red state | “This analysis was approved. DataHub changed. RegLineage refused to touch the data. Backend evidence shows zero gateway invocations, zero source opens, and zero successful loads; refresh preserves the invalidation.” |
-| 1:28–1:36 | Jump cut: restoration and fresh-plan evidence | “Restoration does not revive stale approval. This fresh run has a newly reviewed plan.” |
-| 1:36–2:08 | Insight Brief and result gate | “Two permission-ineligible records were excluded and one small cohort was withheld. The brief proposes designing—not rolling out—a randomized test that isolates one plan-experience factor. A product decision is still required; this contrast identifies neither cause, the best factor, nor expected lift.” |
-| 2:08–2:29 | Publish; open one DataHub artifact | “After separate result approval, RegLineage publishes one governed aggregate result. Point-in-time readback verifies the recorded graph and persisted execution-time source-anchor hash, not current source contents.” |
-| 2:29–2:40 | Close | “Decision-ready descriptive evidence under a revocable contract—not compliance, causality, identity proof, or continuous monitoring.” |
+| 0:00–0:15 | Terminal question; registered analyses | “Which pickup areas produced revenue in January 2024? RegLineage exposes only registered, versioned aggregate tools under current DataHub context—never arbitrary SQL.” |
+| 0:15–0:34 | Replay checksum/count; zone plan/result approval states | “We replay 2.96 million checksum-bound historical TLC trips under an accelerated clock. A separate plan approval and a separate result approval precede this aggregate-only zone result.” |
+| 0:34–0:51 | Released zone aggregate; lease scope | “The capability is narrow: exact tool, purpose, fields, operations, policy, lineage, watermark, approvals, expiry, and client attribution. Raw rows and direct identifiers cannot leave the runtime.” |
+| 0:51–1:08 | DataHub policy aspect changes to borough-only | “The rehearsal deliberately injects a DataHub restriction on PULocationID in process, with external-admin actor attribution: it may be used only through a borough transformation. A separate admin process is not claimed.” |
+| 1:08–1:30 | Poll event and lease transitions; overall fallback release | “Complete-snapshot polling detects the change. Deterministic impact moves only zone-v1 from active, to pending revalidation, to suspended. Overall revenue stays active and releases through its own approvals and fresh fence.” |
+| 1:30–1:50 | Bound repair proposal; approval wait; quarantined candidate | “RegLineage proposes one fixed borough repair bound to the event, snapshots, DDL, tests, and hashes. Separate repair approval comes before database mutation. The physical candidate validates but remains quarantined.” |
+| 1:50–2:13 | DataHub graph, fine lineage, five Context Documents; readback hash | “A different publication approval binds the ContextPatch manifest. RegLineage writes the Dataset, Flow, Jobs, graph and field lineage, and decision documents, then freshly reads their real semantic content back. Database success alone cannot activate the repair.” |
+| 2:13–2:32 | borough-v2 ACTIVE; zone-v1 SUPERSEDED; fresh SDK-STDIO result | “Only after verified readback does borough-v2 activate and zone-v1 become permanently superseded. A fresh official-SDK STDIO process discovers the repaired tool, gets new plan and result approvals, and releases the corrected borough aggregate.” |
+| 2:32–2:40 | Restoration receipt and limits | “The injected state is restored exactly. This is historical replay, polling—not CDC—and client-neutral protocol proof, not compliance, identity proof, or autonomous self-healing.” |
 
-Use the separate DataHub-admin utility for the recorded mutation and restoration:
+## Capture rules
 
-```shell
-uv run python scripts/datahub_admin_mutation.py deny
-uv run python scripts/datahub_admin_mutation.py restore
-```
+- Show the committed raw evidence or reproduce the exact command; do not narrate a fabricated terminal transcript.
+- Show `CLIENT_NEUTRAL_STDIO_PROTOCOL_TEST` on the fresh-process beat. Do not label it Claude Code or Codex unless an actual invocation is separately captured.
+- If a person manually types an approval phrase during recording, describe only that observed participation; the reviewer label still is not authenticated identity.
+- Do not expose a PAT, environment file, absolute developer path, raw row, source identifier, suppressed value, reviewer override, or internal exception.
+- Do not call the historical replay current traffic or the complete-snapshot poller CDC.
+- Do not show the legacy synthetic 78.3%/20.0% fitness result in the North-Star main cut.
 
-It is independent of the RegLineage web/session APIs and is guarded to live loopback DataHub with explicit mutation enablement.
-
-Do not show an in-app drift control, inactive-policy prelude, scenario ceiling, second learning question, full restoration/replay, receipt tour, hashes, token, `.env`, DuckDB path, raw email, identifier, permission row, biometric value, overall input total, or suppressed dimensions/size. The governance mutation must be a direct DataHub-admin action outside RegLineage.
+Video status: **NOT_RUN**. No inspected recording artifact or public URL is committed.
