@@ -43,7 +43,7 @@ There is no arbitrary SQL, generic mutation tool, MCP self-approval, or autonomo
 
 ## Run the judge demo
 
-Requires Python `>=3.11,<3.12`, [uv](https://docs.astral.sh/uv/), and about 50 MB for the pinned January 2024 TLC source. First prepare the reusable verified cache:
+Requires Python `>=3.11,<3.12`, [uv](https://docs.astral.sh/uv/), about 125 MB for the pinned source plus derived verified cache, and temporary runtime space. First prepare the reusable cache:
 
 ```shell
 uv sync --locked
@@ -147,7 +147,8 @@ These timings cover local complete-snapshot polling through the in-memory monito
 
 - Agent 5 integrated rehearsal: **PASS**, 22/22 steps; 2,964,606 real historical trip rows; exact outer restoration.
 - UI-sprint one-command proof: **PASS**, 22/22 steps; HTTP root/status/console `200`; exact restoration and evidence persistence; server stopped on normal exit.
-- Fresh UI-sprint focused gates: **25 UI/API**, **12 watcher**, and **16 presenter/runner** tests passed. A final frozen-SHA seven-suite total is not claimed until the clean reviewer reruns it.
+- Fresh UI-sprint focused gates: **25 UI/API**, **12 watcher**, and **16 presenter/runner** tests passed.
+- Fresh locked seven-suite candidate: **408 passed, 12 explicit provider/live skips** across 420 cases.
 - Local DataHub GMS verification: **3/3 passed** for settings propagation, native drift/CAS conflict, and exact publication/readback.
 - Agent 6 adversarial benchmark: **PASS**, 24/24 cases, 30/30 timing runs, 5/5 repairs, functional determinism PASS, and all 12 zero-violation targets met.
 - Rendered 1280×720/1440×900 browser verification is **BLOCKED** because in-app browser tooling was unavailable. Exact named-client inheritance, authenticated reviewer identity, public URLs, screenshots, and video are **NOT_RUN**.

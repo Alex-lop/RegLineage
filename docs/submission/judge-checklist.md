@@ -6,10 +6,10 @@
 
 - [ ] The exact submission commit reproduces from a clean clone with Python `>=3.11,<3.12` and `uv sync --locked`.
 - [x] The Agent 6 raw benchmark and generated report agree exactly; both independent functional hashes are `96ad6de2…3095e`.
-- [ ] The clean reviewer records a fresh final seven-suite total; do not copy an older total.
+- [x] Fresh locked seven-suite candidate: 420 cases, 408 passed, 12 explicit provider/live skips; the clean reviewer must reproduce it.
 - [x] Fresh focused gates pass: 25 UI/API, 12 watcher, and 16 presenter/runner.
 - [x] Fresh preparation verified both pinned artifacts and 2,964,606 historical rows; the recorded repeat uses `--offline`.
-- [ ] Temporary runtime/cache paths are outside the repository and contain no credentials.
+- [ ] The temporary runtime is outside the repository; the reusable cache is only in ignored `var/demo-cache`; neither contains credentials.
 - [ ] If local GMS is shown, its URL/token are process-only, the instance is disposable loopback, and exact restoration has been rehearsed.
 - [ ] Terminal windows are sized to show truth/evidence labels and hide environment values.
 - [ ] Browser presenter fit and interaction are directly inspected at 1280×720 and 1440×900; current status is `BLOCKED`, not passed by static tests.

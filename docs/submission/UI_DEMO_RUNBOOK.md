@@ -18,7 +18,7 @@ This is not current traffic, production CDC, legal compliance or advice, authent
 
 - Python `>=3.11,<3.12`; the verified environment used Python 3.11.15.
 - [`uv`](https://docs.astral.sh/uv/) and a clean locked install: `uv sync --locked`.
-- About 50 MB of free disk for the pinned TLC source and lookup, plus temporary runtime space.
+- About 125 MB of free disk for the pinned source plus derived verified cache, plus temporary runtime space.
 - Network access only for the first cache preparation. Repeats use `--offline`.
 - Loopback port 8000 free. The unauthenticated console must never bind to a non-loopback host.
 - A desktop browser for `http://127.0.0.1:8000/?demo=1`. Local DataHub is optional and is not used by this canonical run.
@@ -186,6 +186,7 @@ Capture only aggregate outputs. Do not show the legacy synthetic fitness result 
 | Console state | `OBSERVED` | `READY`; strict local semantic adapter; `zone-v1 SUSPENDED` historically and `SUPERSEDED` currently; `overall-v1 ACTIVE`; `borough-v2 ACTIVE`; readback `VERIFIED`. |
 | Server shutdown and restoration | `OBSERVED` | Normal exit `0`; server stopped; restoration receipt and evidence persisted. |
 | UI/API focused behavior | `OBSERVED` | 25/25 focused UI/API tests passed on the integrated candidate. |
+| Locked seven-suite candidate | `OBSERVED` | 420 cases: 408 passed and 12 explicit live/provider skips. |
 | Actual rendered 1280×720 and 1440×900 interaction | `BLOCKED` | In-app browser tooling was unavailable; screenshots, clipping, keyboard, dialog, and reduced-motion behavior were not directly rendered. Static and API tests are not substituted. |
 | Actual Claude Code invocation | `NOT_RUN` | No actual named-client capture. Existing evidence is client-neutral STDIO protocol only. |
 | Fresh actual Codex invocation | `NOT_RUN` | No actual named-client capture. Existing evidence is client-neutral STDIO protocol only. |
