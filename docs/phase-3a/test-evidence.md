@@ -37,7 +37,7 @@ uv run python scripts/rehearse_phase3a_demo.py --mode live
 
 The offline rehearsal reports `LOCAL_DETERMINISTIC`. Automated live loopback integration, strict SDK readback, exact aspect restoration, and Docker smoke have passed; those checks are not a recorded browser proof. The real external-mutation browser screenshot and video are **pending**, and no capture artifact is currently committed. A hackathon `GO` still requires those inspected, secret-free artifacts, all acceptance commands passing on the exact clean public submission commit, green remote CI, and verified project/video/repository links. The hosted walkthrough remains explicitly synthetic; it is not live DataHub proof.
 
-## Latest hardening run — 2026-08-06
+## Latest hardening run — 2026-08-07
 
 - Locked sync: pass.
 - Unit: 207 passed.

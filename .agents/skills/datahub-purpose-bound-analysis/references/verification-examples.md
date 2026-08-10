@@ -15,9 +15,11 @@ checks:
   raw_sensitive_release: 0
 permission_exclusion_count: 2
 suppressed_group_count: 1
+current_source_tables_reread: false
 proves:
-  - recorded policy, metadata, source, approval, schema, and lineage snapshots match fresh readback
+  - fresh DataHub readback verified the published graph and persistence of the execution-time source-anchor hash
 does_not_prove:
+  - current source-table freshness or continued equality with the execution-time snapshot
   - legal compliance or legal advice
   - reviewer identity or non-repudiation
   - source-data correctness or completeness

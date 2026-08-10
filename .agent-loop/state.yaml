@@ -1,0 +1,113 @@
+project: RegLineage
+orchestrator: root
+dependency_commit: bc1a8bfdfcc5046e1e0429c1a6f260d31cbde877
+phase: release_blocked
+accepted_contract_commit: f59a1359611122ef8e8fe85a4177a5bb8cd57dc3
+accepted_north_star_blob: 672d24306b1ab8e6d3bdee7c972f591ca7776094
+gate_0: accepted
+gate_1: accepted
+gate_2: accepted
+gate_3: accepted
+gate_4: accepted
+gate_5: no_go
+agents:
+  agent_1:
+    status: accepted
+    branch: agent-01-capability-runtime
+    worktree: /private/tmp/reglineage-agent-01
+    dependency_commit: bc1a8bfdfcc5046e1e0429c1a6f260d31cbde877
+    submitted_commit: e54b31329110f6b1e2193e81a3f87a4373fcb5d5
+    rework_1_commit: 0d1bd29d4f212a6a539d3602d3860de39ab8fa93
+    previously_accepted_commit: 69737275382cdf0352958d208c94636dcb53a634
+    accepted_commit: f59a1359611122ef8e8fe85a4177a5bb8cd57dc3
+    revalidation_blocker: terminal_transition_deletion_can_revive_suspended_lease
+    rework_3_commit: cb4edee342086496a1537a900b2f6d9aa88e2f9a
+    rework_4_blocker: terminal_transition_missing_its_audit_is_not_detected
+    rework_4_commit: f59a1359611122ef8e8fe85a4177a5bb8cd57dc3
+  agent_2:
+    status: accepted
+    branch: agent-02-real-data-tools
+    worktree: /private/tmp/reglineage-agent-02
+    dependency_commit: f59a1359611122ef8e8fe85a4177a5bb8cd57dc3
+    submitted_commit: 0baefd2fb3a35661c65b561ce707b4e7b034235a
+    rework_1_commit: 0b870c2a209d65f6390d4c3dbcf0708213ddaa9a
+    rework_2_blockers: activation_row_auth_grant_order_snapshot_freshness_and_datahub_verifier
+    rework_2_commit: 171aaa96971595a8b226d87af1d50cf8ab2ee9e5
+    accepted_pre_refresh_commit: 171aaa96971595a8b226d87af1d50cf8ab2ee9e5
+    dependency_refresh_merge: d6c00ef9cd46effe0b54529eaa44627e2bbc7c18
+    refreshed_commit: 2b5a0368ac2c00abadf3c25da77a6d401800d661
+    report_fix_commit: 8183707205d5664ba97b9bcfbe77457c55e355b7
+    accepted_commit: 8183707205d5664ba97b9bcfbe77457c55e355b7
+    integration_patch_commit: 41457e54c585d9d8fceaf32d16bc3261e2e3f8c6
+  agent_3:
+    status: accepted
+    branch: agent-03-datahub-contextpatch
+    worktree: /private/tmp/reglineage-agent-03
+    dependency_commit: f59a1359611122ef8e8fe85a4177a5bb8cd57dc3
+    submitted_commit: 743a79599eaf67fe8bdb6560f5cdfa493d4b18d7
+    rework_1_commit: b8aaff62ac395bcb5fc4aff0f12c5ec6f6a6b54c
+    rework_2_blockers: incomplete_snapshot_baseline_and_volatile_timestamp_cas
+    rework_2_commit: dcf98cf411aaf295f1f38600b317628bbb59d5a3
+    accepted_pre_refresh_commit: dcf98cf411aaf295f1f38600b317628bbb59d5a3
+    dependency_refresh_merge: 8e7d669
+    refreshed_commit: 60bcafca0792074b26647746b8bf485c4863c3cc
+    accepted_commit: 60bcafca0792074b26647746b8bf485c4863c3cc
+    integration_patch_commit: 5ba6ef4e4b6a6f21fc92dc114ab9377e65d991e1
+  agent_4:
+    status: accepted
+    branch: agent-04-mcp-terminal
+    worktree: /private/tmp/reglineage-agent-04
+    dependency_commit: f59a1359611122ef8e8fe85a4177a5bb8cd57dc3
+    submitted_commit: d303198ab323c4e1be42556047bf4b4554fb5332
+    accepted_pre_refresh_commit: de3bd903da63a63ed7e9082016992fbe1ccf25d2
+    dependency_refresh_merge: bcd26d6
+    refreshed_commit: c40253876533d7552231fe7b6b48d9b784c58802
+    accepted_commit: c40253876533d7552231fe7b6b48d9b784c58802
+    integration_patch_commit: 14cdd770ebb4ad439b6612b0dc792cc0753c2e9c
+    direct_identifier_owner_patch_commit: fd07b7727a130082feae21035619e8524531fa2c
+  agent_5:
+    status: accepted
+    branch: agent-05-integration
+    worktree: /private/tmp/reglineage-agent-05
+    dependency_commit: f59a1359611122ef8e8fe85a4177a5bb8cd57dc3
+    merged_agent_2: 8183707205d5664ba97b9bcfbe77457c55e355b7
+    merged_agent_3: 60bcafca0792074b26647746b8bf485c4863c3cc
+    merged_agent_4: c40253876533d7552231fe7b6b48d9b784c58802
+    superseded_main_history_merge: 9a599be
+    checkpoint_commit: e395c70de9900a1782e73268be294fae8b745f42
+    checkpoint_gate: rework
+    accepted_datahub_rework_commit: 6c3f22494a1150313682807e798e0ad3127fa8bd
+    accepted_mcp_rework_commit: 5b1ec78bf6253615d425e47bba00b5888cba2e13
+    submitted_commit: 29d6cf64257ea63ce08b7760a37b8fc8fab53fec
+    final_gate_2_verdict: rework
+    final_gate_2_blockers: authoritative_plan_execution_binding_and_external_approval_staging
+    rework_2_commit: 410739197878a6583e1cb967147163218d2386b5
+    rework_2_correctness_gate: accepted
+    rework_2_evidence_gate: rework_provenance_only
+    rework_3_blocker: agent4_owned_ssn_phone_screening_originated_in_agent5_e395
+    provenance_cleanup_commit: a6e763e6b49025fcc08369c1dafcbcc942d88f21
+    agent4_owner_merge_commit: 34338a8a2522fa95f9b3a3d8f0a6deab55a1f4fa
+    accepted_commit: 1ede7071a879ef285e75f4ccdf4a36e11cc00345
+  agent_6:
+    status: accepted
+    branch: agent-06-benchmark
+    worktree: /private/tmp/reglineage-agent-06
+    dependency_commit: 1ede7071a879ef285e75f4ccdf4a36e11cc00345
+    runner_commit: ce136068dcdefe82b4ae495bf83986613fe80818
+    measured_candidate_commit: fdff02727844f63e911a42ffa061c550d14602a7
+    accepted_commit: 4b23328053c56681b1ad9bbe810759020c203931
+    evidence_gate: accepted
+  agent_7:
+    status: accepted
+    dependency_commit: 4b23328053c56681b1ad9bbe810759020c203931
+    rework_1_blockers: atomic_decision_exclusion_exact_reviewed_request_binding_and_report_count
+    accepted_commit: ea2edf0618dd83f26a90a9171c7c2bed87702ed8
+    backend_gate: accepted
+    ui_claims_gate: accepted
+  agent_8:
+    status: complete
+    dependency_commit: ea2edf0618dd83f26a90a9171c7c2bed87702ed8
+    tested_candidate_commit: ea2edf0618dd83f26a90a9171c7c2bed87702ed8
+    release_docs_commit: faafe0796b59d057fa7c615ae7838a94b07c3fcd
+    verdict: no_go
+final_integrated_head: faafe0796b59d057fa7c615ae7838a94b07c3fcd

@@ -38,8 +38,14 @@ Server prefixes vary. Do not use `get_dataset_queries`, `save_document`, mutatio
 6. Inspect schema, classifications, glossary terms, ownership, domain, quality, freshness, and lineage. Data passports may tighten a policy grant, never widen it.
 7. Produce a reviewable plan with allowed, denied, transformed, and secure-only fields; joins; dimensions; cohort threshold; output schema; expiration; distinct plan/result reviewer sets; limitations; and reason codes. Bind it to purpose, permission, policy evidence, the full policy-resolution fingerprint, regulatory snapshots, and field-metadata hashes.
 8. Present the plan for human review. Do not approve, execute, or publish it.
-9. To verify a published result, freshly read the actual Flow, Job, output Dataset, governed Context Document, exact Job inlets/outlet, schema names/types, dataset lineage, and fine-grained field lineage. Compare every policy, metadata, source, approval, manifest, attestation, request, and context-snapshot anchor. Never substitute expected values for missing reads.
+9. To verify a published result, freshly read the actual Flow, Job, output Dataset, governed Context Document, exact Job inlets/outlet, schema names/types, dataset lineage, and fine-grained field lineage. Compare the published policy, metadata, approval, manifest, attestation, request, and context-snapshot anchors, including persistence of the execution-time source-anchor hash. Do not claim to reread current source tables. Never substitute expected values for missing DataHub reads.
 10. Return `INDEPENDENT_MCP_VERIFIED` only when every read-only MCP check passes. Return `FAILED` with exact reasons on mismatch. Return `SKIPPED` when MCP prerequisites are absent; `SKIPPED` is not a verification claim.
+
+## RegLineage runtime handoff
+
+When a separate RegLineage MCP server is configured, keep it distinct from the general DataHub discovery tools. It may list the fixed registry, issue or read a capability for an independently approved session, check current dependencies, execute only the registered compiler, derive the one fixed repair proposal, freshly verify a correction handoff, and inherit a no-broader successor. Never ask it to approve a plan, result, or repair; apply a repair; author policy or SQL; mutate a source or control; or publish to DataHub. Those tools do not exist.
+
+Treat every client or reviewer name as a submitted label with `identity_authenticated: false`. A correction inheritance must report `approval_transfer: false`, bind the verified handoff and predecessor, and grant no `ACCESS`, `COMPUTE`, or `PUBLISH` fields. Do not edit this Skill, `CLAUDE.md`, or `AGENTS.md` during a runtime session.
 
 ## Safety contract
 
@@ -49,7 +55,7 @@ Server prefixes vary. Do not use `get_dataset_queries`, `save_document`, mutatio
 - Never construct or run arbitrary SQL. A policy grant does not create an executable template.
 - Re-resolve policy and re-read metadata at each boundary. Any new or changed relevant policy document, missing aspect, expiry, or hash mismatch invalidates prior approval.
 - Keep plan and result approval separate and enforce the policy's DataHub reviewer principal URNs independently.
-- Describe a Verified DataHub Execution Receipt narrowly: it can prove integrity against recorded snapshots. It does not prove legal compliance, legal advice, reviewer identity/non-repudiation, or source-data correctness/completeness.
+- Describe a Verified DataHub Execution Receipt narrowly: fresh DataHub readback can verify the published graph and persistence of the execution-time source-anchor hash. It does not reread current source tables or prove legal compliance, legal advice, reviewer identity/non-repudiation, or source-data correctness/completeness.
 
 ## Output
 
