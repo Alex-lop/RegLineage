@@ -771,9 +771,15 @@ class TaxiSlice:
         if (
             proposal.proposal_id != binding["proposal_id"]
             or proposal.proposal_hash != binding["proposal_hash"]
-            or self.records.load("repair_proposal", proposal.proposal_id)
-            != canonical_data(proposal)
         ):
+            raise PermissionError("Existing repair proposal differs from its binding")
+        try:
+            durable_proposal = self.records.load(
+                "repair_proposal", proposal.proposal_id
+            )
+        except KeyError:
+            return
+        if durable_proposal != canonical_data(proposal):
             raise PermissionError("Existing repair proposal differs from its binding")
 
     def _repair_candidate(self, proposal_hash: str) -> CandidateValidation | None:

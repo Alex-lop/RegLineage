@@ -28,8 +28,10 @@ class RepairEventContractTest(unittest.TestCase):
         self.temporary = TemporaryDirectory()
         root = Path(self.temporary.name)
         _, info = fixture_cache(root)
+        self.run_root = root / "run"
+        self.stage_path = str(info["stage_path"])
         self.service = TaxiSlice(
-            root / "run", stage_path=str(info["stage_path"]), clock_started_at=NOW
+            self.run_root, stage_path=self.stage_path, clock_started_at=NOW
         )
         self.service.replay.start(batch_size=500_000)
         self.service.poller.poll()
@@ -279,6 +281,54 @@ class RepairEventContractTest(unittest.TestCase):
             LeaseState.PENDING_REVALIDATION,
         )
         self.assertEqual(self.service.records.list("repair_event_binding"), before)
+
+    def test_restart_recovers_proposal_save_after_exact_binding_checkpoint(self) -> None:
+        event_id = self._inject()
+        save = self.service.records.save
+
+        def fail_proposal(kind, value, **kwargs):
+            if kind == "repair_proposal":
+                raise RuntimeError("fault after binding checkpoint")
+            return save(kind, value, **kwargs)
+
+        with patch.object(self.service.records, "save", side_effect=fail_proposal):
+            with self.assertRaisesRegex(RuntimeError, "binding checkpoint"):
+                self.service.repair(
+                    self.zone,
+                    event_id=event_id,
+                    now=NOW + timedelta(seconds=10),
+                )
+        binding = self.service.records.list("repair_event_binding")
+        self.assertEqual(len(binding), 1)
+        self.assertEqual(self.service.records.list("repair_proposal"), ())
+        suspensions = tuple(
+            item
+            for item in self.service.runtime.transitions(self.zone.lease_id)
+            if item.to_state == LeaseState.SUSPENDED
+        )
+        self.assertEqual(len(suspensions), 1)
+
+        self.service.close()
+        self.service = TaxiSlice(
+            self.run_root,
+            stage_path=self.stage_path,
+            clock_started_at=NOW,
+        )
+        with self.assertRaises(RepairAwaitingApproval) as pending:
+            self.service.repair(
+                self.zone,
+                event_id=event_id,
+                now=NOW + timedelta(seconds=11),
+            )
+        self.assertEqual(pending.exception.approval_kind, "repair")
+        self.assertEqual(self.service.records.list("repair_event_binding"), binding)
+        self.assertEqual(len(self.service.records.list("repair_proposal")), 1)
+        suspensions = tuple(
+            item
+            for item in self.service.runtime.transitions(self.zone.lease_id)
+            if item.to_state == LeaseState.SUSPENDED
+        )
+        self.assertEqual(len(suspensions), 1)
 
     def test_unused_repair_approval_rejects_exact_expiry_before_candidate(self) -> None:
         event_id, pending = self._stage_repair()
