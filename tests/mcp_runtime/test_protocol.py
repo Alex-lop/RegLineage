@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from reglineage.mcp_runtime import INSTRUCTIONS, MCPServer
+from reglineage.mcp_runtime.server import _screen
 
 from support import FixtureBackend, NestedRowsFixtureBackend, UnsafeFixtureBackend, digest, grant_human_approval, inject_zone_event
 
@@ -193,6 +194,12 @@ class MCPProtocolTest(unittest.TestCase):
             self.assertEqual(response["structuredContent"]["reason"], "SAFE_RUNTIME_FAILURE")
         finally:
             unsafe.close()
+
+    def test_safe_egress_blocks_nested_ssn_and_phone_but_allows_aggregate_text(self) -> None:
+        for identifier in ("123-45-6789", "+1 (415) 555-0123"):
+            with self.assertRaises(PermissionError):
+                _screen({"payload": {"nested": [identifier]}})
+        _screen({"payload": {"summary": "Aggregate revenue was 123.45 across 10,000 trips"}})
 
     def test_repair_and_context_patch_requests_never_grant_approval(self) -> None:
         inject_zone_event(self.db, suspend=True)
