@@ -653,6 +653,14 @@ class TaxiSlice:
             }
         ):
             raise PermissionError("Event does not authorize repair of this exact lease")
+        try:
+            runtime_event = self.runtime.accepted_event(event_id)
+        except KeyError as exc:
+            raise PermissionError(
+                "Runtime did not accept this exact event"
+            ) from exc
+        if runtime_event != event:
+            raise PermissionError("Event differs from the authoritative runtime event")
         transitions = self.runtime.transitions(zone_lease.lease_id)
         if not any(
             item.event_id == event_id
@@ -681,7 +689,7 @@ class TaxiSlice:
             for item in observations[position + 1 :]
         ):
             raise PermissionError("A later accepted snapshot makes the event stale")
-        return event, observation
+        return runtime_event, observation
 
     def _bound_repair_proposal(
         self,

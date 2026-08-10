@@ -425,6 +425,46 @@ class CapabilityRuntimeTest(unittest.TestCase):
         self.assertFalse(old.relevant)
         self.assertEqual(len(self.runtime.transitions(value.lease_id)), transition_count)
 
+    def test_accepted_event_reader_rejects_durable_column_payload_mismatch(self) -> None:
+        change = event("event-row-integrity", epoch=2)
+        self.runtime.assess_event(change)
+        self.assertEqual(self.runtime.accepted_event(change.event_id), change)
+        columns = (
+            ("event_id", "event-row-integrity-tampered"),
+            ("event_hash", "0" * 64),
+            ("stream_id", "datahub:other-stream"),
+            ("policy_epoch", 99),
+            ("observed_at", (change.observed_at + timedelta(days=1)).isoformat()),
+        )
+        with sqlite3.connect(self.db) as connection:
+            connection.row_factory = sqlite3.Row
+            original = connection.execute(
+                "SELECT event_id, event_hash, stream_id, policy_epoch, observed_at "
+                "FROM change_events WHERE event_id = ?",
+                (change.event_id,),
+            ).fetchone()
+        for column, changed_value in columns:
+            with self.subTest(column=column):
+                with sqlite3.connect(self.db) as connection:
+                    connection.execute(
+                        f"UPDATE change_events SET {column} = ? WHERE event_id = ?",
+                        (changed_value, change.event_id),
+                    )
+                lookup_id = (
+                    str(changed_value)
+                    if column == "event_id"
+                    else change.event_id
+                )
+                with self.assertRaisesRegex(
+                    RuntimeContractError, "row differs from its payload"
+                ):
+                    self.runtime.accepted_event(lookup_id)
+                with sqlite3.connect(self.db) as connection:
+                    connection.execute(
+                        f"UPDATE change_events SET {column} = ? WHERE event_id = ?",
+                        (original[column], lookup_id),
+                    )
+
     def test_concurrent_transition_attempts_are_fenced(self) -> None:
         value = lease("lease-concurrent", zone=True)
         self.issue(value)

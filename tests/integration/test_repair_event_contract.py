@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import unittest
 from contextlib import ExitStack
 from dataclasses import fields
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 import duckdb
 
-from reglineage.canonical import canonical_json
+from reglineage.canonical import canonical_data, canonical_json, canonical_sha256
 from reglineage.composition import RepairAwaitingApproval, TaxiSlice
 from reglineage.monitoring import PollDisposition, hashed as monitoring_hashed
 from reglineage.replay import OVERALL_TOOL_ID, OVERALL_VERSION, ZONE_TOOL_ID, ZONE_VERSION
@@ -86,6 +87,81 @@ class RepairEventContractTest(unittest.TestCase):
             + timedelta(microseconds=1),
         )
         return event_id
+
+    def _rewrite_monitoring_event_time(
+        self, event_id: str, observed_at: datetime
+    ):
+        event = self.service.monitoring.event(event_id)
+        observation = next(
+            item
+            for item in self.service.monitoring.observations(event.stream_id)
+            if item.event_id == event_id
+        )
+        event_values = {
+            field.name: getattr(event, field.name)
+            for field in fields(event)
+            if field.name != "event_hash"
+        }
+        changed_event = runtime_hashed(
+            type(event), **(event_values | {"observed_at": observed_at})
+        )
+        observation_values = {
+            field.name: getattr(observation, field.name)
+            for field in fields(observation)
+            if field.name not in {"observation_id", "observation_hash"}
+        } | {"observed_at": observed_at}
+        changed_observation = monitoring_hashed(
+            type(observation),
+            observation_id="poll:"
+            + canonical_sha256(observation_values)[:24],
+            **observation_values,
+        )
+        with self.service.monitoring._transaction() as connection:
+            connection.execute(
+                "UPDATE monitor_events SET event_hash = ?, payload_json = ? "
+                "WHERE event_id = ?",
+                (
+                    changed_event.event_hash,
+                    canonical_json(changed_event),
+                    event_id,
+                ),
+            )
+            connection.execute(
+                "UPDATE poll_observations SET observation_id = ?, "
+                "observation_hash = ?, payload_json = ? WHERE observation_id = ?",
+                (
+                    changed_observation.observation_id,
+                    changed_observation.observation_hash,
+                    canonical_json(changed_observation),
+                    observation.observation_id,
+                ),
+            )
+        return changed_event, changed_observation
+
+    def _assert_repair_unstarted(self) -> None:
+        self.assertEqual(
+            self.service.runtime.lease_status(self.zone.lease_id).state,
+            LeaseState.PENDING_REVALIDATION,
+        )
+        self.assertEqual(
+            self.service.runtime.lease_status(self.overall.lease_id).state,
+            LeaseState.ACTIVE,
+        )
+        self.assertEqual(self.service.records.list("repair_event_binding"), ())
+        self.assertEqual(self.service.records.list("repair_proposal"), ())
+        self.assertFalse(
+            any(
+                item["approval_kind"] == "repair"
+                for item in self.service.records.list("approval_request")
+            )
+        )
+        with duckdb.connect(str(self.service.replay_db), read_only=True) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM repair_candidates"
+                ).fetchone()[0],
+                0,
+            )
 
     def _stage_repair(self):
         event_id = self._inject()
@@ -347,6 +423,51 @@ class RepairEventContractTest(unittest.TestCase):
                 connection.execute("SELECT COUNT(*) FROM repair_candidates").fetchone()[0],
                 0,
             )
+
+    def test_repair_rejects_monitoring_runtime_event_divergence_before_suspension(self) -> None:
+        event_id = self._inject()
+        runtime_event = self.service.runtime.accepted_event(event_id)
+        monitoring_time = runtime_event.observed_at - timedelta(seconds=2)
+        monitoring_event, observation = self._rewrite_monitoring_event_time(
+            event_id, monitoring_time
+        )
+        repair_now = monitoring_time + timedelta(seconds=1)
+        self.assertEqual(monitoring_event.observed_at, observation.observed_at)
+        self.assertLess(repair_now, runtime_event.observed_at)
+
+        with self.assertRaises(PermissionError):
+            self.service.repair(self.zone, event_id=event_id, now=repair_now)
+
+        self._assert_repair_unstarted()
+
+    def test_repair_time_must_follow_authoritative_runtime_observation(self) -> None:
+        event_id = self._inject()
+        original = self.service.runtime.accepted_event(event_id)
+        authoritative_time = original.observed_at + timedelta(seconds=2)
+        authoritative_event, _ = self._rewrite_monitoring_event_time(
+            event_id, authoritative_time
+        )
+        with sqlite3.connect(self.service.runtime.db_path) as connection:
+            connection.execute(
+                "UPDATE change_events SET event_hash = ?, observed_at = ?, "
+                "payload_json = ? WHERE event_id = ?",
+                (
+                    authoritative_event.event_hash,
+                    canonical_data(authoritative_time),
+                    canonical_json(authoritative_event),
+                    event_id,
+                ),
+            )
+        repair_now = original.observed_at + timedelta(seconds=1)
+        self.assertEqual(
+            self.service.runtime.accepted_event(event_id), authoritative_event
+        )
+        self.assertLess(repair_now, authoritative_time)
+
+        with self.assertRaisesRegex(PermissionError, "must follow"):
+            self.service.repair(self.zone, event_id=event_id, now=repair_now)
+
+        self._assert_repair_unstarted()
 
     def test_later_snapshot_makes_original_event_stale(self) -> None:
         event_id = self._inject()
