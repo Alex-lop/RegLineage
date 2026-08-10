@@ -49,12 +49,24 @@ class UiConsoleRefreshContractTest(unittest.TestCase):
         self.assertIn("body.presenter .app-shell", self.css)
         self.assertIn("grid-template-rows: 58px minmax(0, 1fr) 78px", self.css)
         self.assertIn("aspect-ratio: 16 / 9", self.css)
+        self.assertIn("--amber: #9F6000", self.css)
         self.assertIn("@media (prefers-reduced-motion: reduce)", self.css)
         self.assertIn(":focus-visible", self.css)
+        self.assertEqual(self.page.count('aria-controls="stage"'), 4)
+        self.assertIn('aria-labelledby="tab-session"', self.page)
+        self.assertIn("setAttribute('aria-labelledby', button.id)", self.script)
+        review = self.page[
+            self.page.index('<dialog id="review-dialog"') : self.page.index(
+                "</dialog>", self.page.index('<dialog id="review-dialog"')
+            )
+        ]
+        self.assertIn('id="error" class="error" role="alert"', review)
 
     def test_evidence_stage_is_compact_and_drawer_retains_full_proof(self):
         self.assertIn("function renderEvidence", self.script)
         self.assertIn("function evidenceBody", self.script)
+        self.assertIn("Fresh readback failed. No replacement was activated.", self.script)
+        self.assertIn("Fresh readback has not run.", self.script)
         self.assertIn("Full ContextPatch, hashes, audit events", self.script)
         self.assertIn("Publication manifest", self.script)
         self.assertIn("Readback receipt", self.script)

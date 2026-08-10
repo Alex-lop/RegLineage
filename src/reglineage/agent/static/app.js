@@ -72,6 +72,7 @@ function renderTabs() {
     const selected = button.dataset.tab === activeTab;
     button.setAttribute('aria-selected', String(selected));
     button.tabIndex = selected ? 0 : -1;
+    if (selected) $('#stage').setAttribute('aria-labelledby', button.id);
   });
 }
 
@@ -224,9 +225,14 @@ function renderEvidence(view) {
   const publication = view.publication || {};
   const summary = publication.context_patch_summary;
   const hashes = view.hashes || {};
+  const headline = publication.readback_status === 'VERIFIED'
+    ? 'Institutional evidence is hash-bound and freshly verified.'
+    : publication.readback_status === 'FAILED'
+      ? 'Fresh readback failed. No replacement was activated.'
+      : 'Durable evidence is bound. Fresh readback has not run.';
   return `<div class="scene evidence-scene">
     <p class="kicker ${statusClass(publication.readback_status)}">DataHub readback · ${esc(publication.readback_status)}</p>
-    <h1>Institutional evidence is hash-bound and freshly verified.</h1>
+    <h1>${esc(headline)}</h1>
     <p class="lede">${esc(summary?.correction || 'The durable proof remains available even before publication.')}</p>
     ${evidenceCounts(publication)}
     <div class="context-summary">
@@ -262,7 +268,7 @@ function render() {
     ? `${consoleState.views.repair.state} · ${mode}`
     : `Console ${consoleState?.status || 'LOADING'}`;
   $('#analysis-id').textContent = consoleState?.status === 'READY'
-    ? `${consoleState.views.session.registered_tool} · ${consoleState.readiness.run_identity}`
+    ? `${consoleState.views.session.registered_tool} · ${presenter ? short(consoleState.readiness.run_identity) : consoleState.readiness.run_identity}`
     : 'No configured TaxiSlice';
   const stage = $('#stage');
   stage.setAttribute('aria-busy', 'false');

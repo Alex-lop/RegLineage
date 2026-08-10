@@ -18,7 +18,7 @@
   --muted: #5B5B56;
   --blue: #1A5FFF;
   --green: #16784B;
-  --amber: #A76400;
+  --amber: #9F6000;
   --red: #B3232F;
   --surface: rgba(255, 255, 255, .62);
   --line: rgba(26, 95, 255, .28);
@@ -579,6 +579,7 @@ dialog::backdrop { background: rgba(17,17,17,.18); backdrop-filter: blur(4px); }
   font-weight: 600;
 }
 .sheet .identity-note { font-size: 14px; }
+.sheet p.error { margin: 8px 0 0; color: var(--red); }
 .field-label { display: block; margin: 14px 0 5px; font-weight: 650; }
 .sheet input, .sheet textarea {
   width: 100%;
