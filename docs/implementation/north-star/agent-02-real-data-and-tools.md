@@ -23,7 +23,7 @@
 
 The official January 2024 NYC TLC Yellow Taxi Parquet and official taxi-zone lookup are pinned in `src/reglineage/replay/cache_manifest.json`. The manifest records source and terms URLs, retrieval date, byte lengths, SHA-256 values, complete original schemas, cache paths, and transformation history. `python -m reglineage.replay provision` fetches only when permitted, verifies exact bytes, validates the broad source schemas inside DuckDB, and projects only `source_record_id`, `pickup_at`, `PULocationID`, and `total_amount` inside DuckDB. Python never receives a broad source row. Every provision atomically rebuilds the mutable derived stage from the checksum-verified raw inputs, so a changed stage cannot be silently reused.
 
-The demonstrated external cache was `/private/tmp/reglineage-agent-02-fetched-cache` and is intentionally not committed. A clean clone can provision the exact cache with:
+The demonstrated external cache was a temporary directory outside the repository and is intentionally not committed. A clean clone can provision the exact cache with:
 
 ```shell
 uv run --locked python -m reglineage.replay provision \
@@ -87,7 +87,7 @@ Truth labels are exact: cached source records are **HISTORICAL** and accelerated
 | `uv run --locked python -m unittest discover -s tests/capability -v` | PASS — 35 tests | `tests/capability/**` |
 | `uv run --locked python -m unittest tests.unit.test_capabilities tests.unit.test_capability_enforcement tests.unit.test_capability_attestation tests.unit.test_canonical tests.unit.test_source_gateway tests.unit.test_analytics_phase2a tests.unit.test_analytics_phase2b tests.unit.test_analytics_phase2c tests.unit.test_workflow_phase1b tests.unit.test_agent_phase3a` | PASS — 141 tests | Locked source-gateway, analytics, approval, suppression, workflow, and agent regressions |
 | Full verified cache copied to a `TemporaryDirectory`; `provision_cache(..., offline=True)` with `urllib.request.urlopen` patched to fail; `TaxiReplay(...).start(batch_size=500_000)` | PASS — network false; 2,964,606 trip rows; 265 zones; stage hash `a53da4e2c4d153872d697cb8d65aa10b0b3e6fa739f98076f0f4a087afff7377`; COMPLETE; 6 batches; final watermark `48606eac90c5fb5725869636ff17089fff70246e83a908aad65b9d45874076ea` | `provision_cache`; `TaxiReplay`; external checksum-verified raw cache |
-| `uv run --locked python /Users/alexlopez/.codex/skills/.system/skill-creator/scripts/quick_validate.py skills/reglineage-nyc-taxi` | PASS — `Skill is valid!` | `skills/reglineage-nyc-taxi/**` |
+| `quick_validate.py skills/reglineage-nyc-taxi` | PASS — `Skill is valid!` | `skills/reglineage-nyc-taxi/**` |
 | `uv run --locked ruff check src/reglineage/replay tests/replay examples/nyc_taxi`; format check on changed Python files | PASS | Agent 2-owned Python roots |
 | `git diff --check` and ownership audit | PASS | Dependency-to-HEAD paths reported at handoff |
 | `git diff --exit-code f59a1359611122ef8e8fe85a4177a5bb8cd57dc3 -- docs/NORTH_STAR.md`; `git rev-parse HEAD:docs/NORTH_STAR.md` | PASS; protected blob `672d24306b1ab8e6d3bdee7c972f591ca7776094` | Protected contract |

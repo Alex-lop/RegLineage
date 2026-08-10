@@ -1,5 +1,7 @@
 # North-Star Integration Status
 
+> Historical audit: this matrix records a pre-release candidate and is not the current release status. Use the repository README and live CI badge for the current public build.
+
 This matrix combines the accepted Agent 5 integration verdict, the Agent 6 adversarial benchmark measured at `fdff02727844f63e911a42ffa061c550d14602a7`, the optional Agent 7 console, and Agent 8 reproduction of release candidate `ea2edf0618dd83f26a90a9171c7c2bed87702ed8`. `PROVEN` means the behavior is exercised by committed code and a reproducible passing command. `NOT_RUN` means the exact claim was not observed; nearby protocol evidence does not upgrade it. No demo or invariant is marked `FAILED`, but required exact observations remain `NOT_RUN` and the release gates below fail.
 
 ## Agent 6 benchmark addendum
