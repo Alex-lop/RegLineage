@@ -38,6 +38,7 @@ from reglineage.datahub.discovery import (
     SDKCatalogDiscoveryGateway,
 )
 from reglineage.datahub.publisher import IdempotencyConflictError
+from reglineage.north_star_console import NorthStarConsole
 
 STATIC_INDEX = Path(__file__).with_name("static") / "index.html"
 STATIC_DIR = STATIC_INDEX.parent
@@ -65,6 +66,14 @@ class DemoMutationRequest(BaseModel):
     target_urn: str = "urn:li:dataset:(urn:li:dataPlatform:duckdb,reglineage_probe_customer_profiles,PROD)"
     field_path: str = "email"
     confirmation: str = ""
+
+
+class ConsoleDecisionRequest(BaseModel):
+    request_id: str = Field(min_length=1, max_length=500)
+    request_hash: str = Field(pattern="^[0-9a-f]{64}$")
+    decision: str = Field(pattern="^(approve|reject)$")
+    reviewer: str = Field(min_length=1, max_length=300)
+    rationale: str = Field(min_length=1, max_length=2000)
 
 
 def build_default_service() -> GuidedAgentService:
@@ -114,18 +123,24 @@ def build_default_service() -> GuidedAgentService:
     )
 
 
-def create_app(service: GuidedAgentService | None = None) -> FastAPI:
+def create_app(
+    service: GuidedAgentService | None = None,
+    console: NorthStarConsole | None = None,
+) -> FastAPI:
     active_service = service or build_default_service()
+    active_console = console or NorthStarConsole.from_settings()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         yield
         active_service.close()
+        active_console.close()
 
     app = FastAPI(
         title="RegLineage Revocable Governed Insight", version="3A", lifespan=lifespan
     )
     app.state.service = active_service
+    app.state.console = active_console
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.exception_handler(KeyError)
@@ -195,6 +210,20 @@ def create_app(service: GuidedAgentService | None = None) -> FastAPI:
     @app.get("/api/system/status")
     async def system_status():
         return app.state.service.system_status()
+
+    @app.get("/api/north-star/console")
+    async def north_star_console():
+        return app.state.console.state()
+
+    @app.post("/api/north-star/decision")
+    async def north_star_decision(request: ConsoleDecisionRequest):
+        return app.state.console.decide(
+            request.request_id,
+            request.request_hash,
+            request.decision,
+            request.reviewer,
+            request.rationale,
+        )
 
     @app.post("/api/sessions", status_code=201)
     async def create_session(request: SessionRequest):

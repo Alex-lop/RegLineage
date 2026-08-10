@@ -227,6 +227,19 @@ h1 {
 .brief-grid span { display: block; margin-bottom: 7px; color: var(--muted); font-size: 13px; }
 .brief-grid strong { font: 600 17px/1.25 "Space Grotesk", sans-serif; }
 .brief-grid p { margin: 9px 0 0; color: var(--muted); font-size: 14px; }
+.backend-table {
+  width: min(830px, 100%);
+  margin: 28px auto 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.backend-table table { width: 100%; border-collapse: collapse; text-align: left; }
+.backend-table th, .backend-table td { padding: 13px 16px; border-bottom: 1px solid rgba(26,95,255,.14); }
+.backend-table th { color: var(--muted); font-weight: 550; }
+.truth-labels { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 22px auto 0; }
+.truth-labels span { padding: 5px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
 .scene-links {
   display: flex;
   justify-content: center;
@@ -270,6 +283,17 @@ button.primary {
 }
 button.primary:hover { background: #064be0; }
 button.primary:disabled { opacity: .5; cursor: wait; }
+button.secondary {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 18px;
+  color: var(--text);
+  background: white;
+  cursor: pointer;
+  font-weight: 650;
+}
+button.secondary.danger { color: var(--red); border-color: rgba(179,35,47,.45); }
+button.secondary:disabled { opacity: .5; cursor: wait; }
 .error {
   grid-column: 1 / -1;
   min-height: 0;
@@ -372,6 +396,16 @@ dialog::backdrop { background: rgba(17,17,17,.18); backdrop-filter: blur(4px); }
   font-weight: 650;
 }
 .evidence-links { display: flex; flex-wrap: wrap; gap: 9px 18px; }
+.evidence-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.evidence-counts > div { padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.evidence-counts span, .evidence-counts strong { display: block; }
+.evidence-counts span { color: var(--muted); font-size: 12px; }
+.evidence-scene { text-align: left; }
+.evidence-scene > h1, .evidence-scene > .lede { margin-left: 0; text-align: left; }
 .status-verified { color: var(--green) !important; }
 .status-pending { color: var(--amber) !important; }
 .status-invalid { color: var(--red) !important; }
@@ -394,7 +428,18 @@ dialog::backdrop { background: rgba(17,17,17,.18); backdrop-filter: blur(4px); }
   font-weight: 600;
 }
 .sheet .identity-note { font-size: 14px; }
-.sheet .primary { width: 100%; margin-top: 8px; }
+.field-label { display: block; margin: 14px 0 5px; font-weight: 650; }
+.sheet input, .sheet textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 11px 12px;
+  color: var(--text);
+  background: white;
+  font: inherit;
+}
+.sheet textarea { min-height: 92px; resize: vertical; }
+.decision-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
 .toast {
   position: fixed;
   right: 24px;
@@ -429,6 +474,7 @@ body.presenter .stage { scrollbar-width: thin; }
   .stage { display: block; overflow: visible; padding: 40px 20px 52px; }
   h1 { font-size: clamp(44px, 13vw, 60px); }
   .facts, .controls-grid, .brief-grid { grid-template-columns: 1fr; }
+  .evidence-counts, .decision-buttons { grid-template-columns: 1fr; }
   .facts { gap: 18px; }
   .facts > div { border-left: 0; border-top: 1px solid var(--line); padding: 16px 8px 0; }
   .facts > div:first-child { border-top: 0; }

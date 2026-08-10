@@ -35,10 +35,8 @@ from reglineage.replay import (
     BOROUGH_TOOL_ID,
     BOROUGH_VERSION,
     OVERALL_TOOL_ID,
-    OVERALL_VERSION,
     REPAIR_RECIPE_ID,
     REPAIR_RECIPE_VERSION,
-    ZONE_VERSION,
     CandidateValidation,
     PublicationReadbackEvidence,
     RegisteredToolExecutor,
@@ -254,6 +252,8 @@ class TaxiSlice:
             or request["subject_hash"] != plan.plan_hash
             or request["client_id"] != plan.client_id
             or approval.client_id != plan.client_id
+            or approval.request_id != request["request_id"]
+            or approval.request_hash != request["request_hash"]
             or approval.approved_at <= datetime.fromisoformat(str(request["requested_at"]))
         ):
             raise PermissionError("Plan approval does not follow the exact durable request")
@@ -285,6 +285,8 @@ class TaxiSlice:
             or approval.subject_id != request.subject_id
             or approval.subject_hash != request.subject_hash
             or approval.client_id != request.client_id
+            or approval.request_id != request.request_id
+            or approval.request_hash != request.request_hash
         ):
             raise PermissionError("Approval does not bind the exact durable request")
         if approval.approved_at <= request.requested_at:
@@ -529,6 +531,8 @@ class TaxiSlice:
             or request["subject_id"] != result.result_id
             or request["subject_hash"] != result.result_hash
             or approval.client_id != request["client_id"]
+            or approval.request_id != request["request_id"]
+            or approval.request_hash != request["request_hash"]
             or approval.approved_at <= datetime.fromisoformat(str(request["requested_at"]))
             or now <= approval.approved_at
         ):

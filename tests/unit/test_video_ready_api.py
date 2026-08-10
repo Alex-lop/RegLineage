@@ -103,10 +103,10 @@ class VideoReadyApiTest(unittest.TestCase):
             service.model = ScriptedAgentModel()
             page = client.get("/")
             self.assertIn(
-                "Registered insight under current DataHub governance", page.text
+                "North-Star approval and evidence console", page.text
             )
-            self.assertIn("Registered analysis", page.text)
-            self.assertIn("not authenticated", page.text)
+            self.assertIn("Local demo approval gate", page.text)
+            self.assertIn("identity is not authenticated", page.text)
             self.assertNotIn('id="requester"', page.text)
             self.assertNotIn('id="idempotency-key"', page.text)
             css = client.get("/static/app.css").text
@@ -114,42 +114,20 @@ class VideoReadyApiTest(unittest.TestCase):
             constellation = client.get("/static/constellation.js").text
             self.assertIn("16 / 9", css)
             self.assertIn("body.presenter", css)
-            self.assertIn("Connections and authority", script)
-            self.assertIn("bounded intent/navigation only", script)
-            self.assertIn("The recorded demo uses deterministic guidance.", script)
-            self.assertIn(
-                "Organization-approved policy and human gates define allowed use.",
-                script,
-            )
-            self.assertIn(
-                "DataHub serves the policy and field evidence that constrains or "
-                "invalidates it.",
-                script,
-            )
-            self.assertIn("directly set or bypass workflow state", script)
-            self.assertIn("Source gateway calls · last execution attempt", script)
-            self.assertIn("Source open attempts", script)
-            self.assertIn("Successful source loads", script)
-            self.assertIn("RegLineage refused to touch the data.", script)
-            self.assertIn("const persisted = await api", script)
-            self.assertIn("It does not isolate why.", script)
-            self.assertIn("execution-time source-anchor hash", script)
-            self.assertIn("Current source tables were not reread.", script)
-            self.assertNotIn("DataHub evidence authorizes", script)
-            self.assertNotIn("DataHub-controlled contract", script)
-            self.assertNotIn("Scenario ceiling", script)
-            self.assertNotIn("Test the plan experience", script)
-            self.assertNotIn("snapshot.row_count", script)
-            self.assertNotIn("MCP", script)
+            self.assertIn("/api/north-star/console", script)
+            self.assertIn("/api/north-star/decision", script)
+            self.assertIn("REPAIR_INCOMPLETE", script)
+            self.assertIn("not substituted for current live state", script)
+            self.assertIn("The MCP terminal remains the product workflow", script)
+            self.assertNotIn("simulate-governance", script)
             self.assertNotIn('data-action="drift"', script)
             self.assertNotIn('data-action="reset"', script)
+            self.assertNotIn("SQL editor", script)
+            self.assertNotIn("chat box", script)
             self.assertIn('id="evidence-drawer"', page.text)
-            for dialog_id in (
-                "plan-dialog",
-                "result-dialog",
-                "publication-dialog",
-            ):
-                self.assertIn(f'id="{dialog_id}"', page.text)
+            self.assertIn('id="review-dialog"', page.text)
+            for tab in ("session", "change", "repair", "evidence"):
+                self.assertIn(f'data-tab="{tab}"', page.text)
             self.assertIn(
                 "from '/static/vendor/three.module.min.js'", constellation
             )

@@ -757,7 +757,7 @@ class GuidedAgentTest(unittest.TestCase):
             page = client.get("/")
             self.assertEqual(page.status_code, 200)
             self.assertIn(
-                "Registered insight under current DataHub governance", page.text
+                "North-Star approval and evidence console", page.text
             )
 
 

@@ -12,7 +12,7 @@ from reglineage.composition import TaxiSlice
 from reglineage.integration import AnalysisPlan, HumanApproval
 from reglineage.mcp_runtime import EvidenceStatement, GovernedResponse, ToolDenied
 from reglineage.monitoring import PULOCATION_TARGET
-from reglineage.replay import BOROUGH_TOOL_ID, OVERALL_TOOL_ID, ZONE_TOOL_ID
+from reglineage.replay import OVERALL_TOOL_ID
 from reglineage.runtime import LeaseState, ResultCandidate, TruthLabel
 
 
@@ -44,6 +44,17 @@ def _result(payload: Mapping[str, object]) -> ResultCandidate:
         plan_approval_hash=str(payload["plan_approval_hash"]),
         created_at=datetime.fromisoformat(str(payload["created_at"])),
         result_hash=str(payload["result_hash"]),
+    )
+
+
+def _approval_binds(approval: HumanApproval, request: Mapping[str, object]) -> bool:
+    return (
+        approval.request_id == request["request_id"]
+        and approval.request_hash == request["request_hash"]
+        and approval.approval_kind == request["approval_kind"]
+        and approval.subject_id == request["subject_id"]
+        and approval.subject_hash == request["subject_hash"]
+        and approval.client_id == request["client_id"]
     )
 
 
@@ -304,6 +315,8 @@ class ComposedTerminalBackend:
             approval = self.service.records.approval(str(request["subject_id"]), "plan")
         except KeyError:
             return self._response(state="PENDING", reason="HUMAN_APPROVAL_REQUIRED")
+        if not _approval_binds(approval, request):
+            raise ToolDenied("FOREIGN_APPROVAL_REQUEST")
         return self._response(
             state="APPROVED",
             reason="SEPARATE_HUMAN_CLI_APPROVAL",
@@ -429,6 +442,8 @@ class ComposedTerminalBackend:
             approval = self.service.records.approval(str(request["subject_id"]), "result")
         except KeyError:
             return self._response(state="PENDING", reason="HUMAN_APPROVAL_REQUIRED")
+        if not _approval_binds(approval, request):
+            raise ToolDenied("FOREIGN_APPROVAL_REQUEST")
         return self._response(
             state="APPROVED",
             reason="SEPARATE_HUMAN_CLI_APPROVAL",
@@ -458,6 +473,8 @@ class ComposedTerminalBackend:
                 HumanApproval(
                     approval_id=str(item["approval_id"]),
                     approval_kind=str(item["approval_kind"]),
+                    request_id=str(item["request_id"]),
+                    request_hash=str(item["request_hash"]),
                     subject_id=str(item["subject_id"]),
                     subject_hash=str(item["subject_hash"]),
                     reviewer_attribution=str(item["reviewer_attribution"]),
@@ -561,9 +578,8 @@ class ComposedTerminalBackend:
                 )
             except KeyError:
                 approval = None
-            if approval is not None and (
-                approval.subject_hash != arguments["proposal_hash"]
-                or approval.client_id != approval_request["client_id"]
+            if approval is not None and not _approval_binds(
+                approval, approval_request
             ):
                 raise ToolDenied("FOREIGN_REPAIR_APPROVAL")
             return self._response(
@@ -604,10 +620,7 @@ class ComposedTerminalBackend:
             )
         except KeyError:
             approval = None
-        if approval is not None and (
-            approval.subject_hash != proposal["proposal_hash"]
-            or approval.client_id != request["client_id"]
-        ):
+        if approval is not None and not _approval_binds(approval, request):
             raise ToolDenied("FOREIGN_REPAIR_APPROVAL")
         state = "APPROVED" if approval is not None else "AWAITING_HUMAN_APPROVAL"
         try:
@@ -633,10 +646,7 @@ class ComposedTerminalBackend:
             except KeyError:
                 state = "AWAITING_PUBLICATION_APPROVAL"
             else:
-                if (
-                    publication_approval.subject_hash != publication["subject_hash"]
-                    or publication_approval.client_id != publication["client_id"]
-                ):
+                if not _approval_binds(publication_approval, publication):
                     raise ToolDenied("FOREIGN_PUBLICATION")
                 state = "PUBLICATION_APPROVED"
         return self._response(
@@ -720,9 +730,8 @@ class ComposedTerminalBackend:
                 )
             except KeyError:
                 approval = None
-            if approval is not None and (
-                approval.subject_hash != arguments["publication_hash"]
-                or approval.client_id != approval_request["client_id"]
+            if approval is not None and not _approval_binds(
+                approval, approval_request
             ):
                 raise ToolDenied("FOREIGN_PUBLICATION")
             return self._response(
