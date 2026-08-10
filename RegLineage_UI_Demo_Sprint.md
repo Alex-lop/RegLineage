@@ -77,7 +77,10 @@ docs/implementation/north-star/agent-07-approval-console.md
 docs/implementation/north-star/agent-08-release-verdict.md
 docs/submission/shot-script.md
 docs/submission/judge-checklist.md
+docs/submission/devpost.md
 docs/phase-3a/demo-runbook.md
+docs/phase-3a/video-shot-list.md
+docs/phase-2c/demo-runbook.md
 src/reglineage/cli.py
 src/reglineage/rehearsal.py
 src/reglineage/north_star_console.py
@@ -412,11 +415,11 @@ The default JSONL records must remain line-delimited and parseable exactly as th
 [POLL 04]  No relevant change
 [OBSERVED] PULocationID restriction · event evt:… · INJECTED
 [BOUND]    Event delivered and bound to durable observation
-[STOPPED]  zone-v1 PENDING_REVALIDATION → SUSPENDED
+[PENDING]  zone-v1 ACTIVE → PENDING_REVALIDATION · affected boundaries fail closed
 [ACTIVE]   overall-v1 remains available
 ```
 
-On timeout, say exactly what timed out, print the exit code meaning, and show the next recovery command. Do not turn timeout into success.
+The watcher must not print `SUSPENDED`; event acceptance reaches `PENDING_REVALIDATION`. Reserve `SUSPENDED` for the later exact event-bound repair call and the rehearsal's step-10 presentation. On timeout, say exactly what timed out, print the exit code meaning, and show the next recovery command. Do not turn timeout into success.
 
 ### Hashes and identifiers
 
@@ -495,12 +498,13 @@ Expected behavior:
 
 10. hold at a clear prompt such as `Console ready for capture · press Enter to restore and exit` while Alex records Session → Change → Repair → Evidence;
 11. during that pause, keep the injected borough-only governance current so `borough-v2` is genuinely discoverable/active and `zone-v1` genuinely superseded in the captured state;
-12. when Alex presses Enter, closes the demo, or sends Ctrl-C, stop and reap the server, return control to the existing outer `finally`, restore the exact original governance, and print the verified restoration receipt;
-13. write/preserve the canonical evidence JSON after restoration and leave it available;
-14. print the work directory, evidence path, and a safe replay/inspection command;
-15. never print tokens, secret environment values, raw rows, or personal absolute paths in presenter output.
+12. when Alex presses Enter or closes the demo normally, stop and reap the server, return control to the existing outer `finally`, restore the exact original governance, and print the verified restoration receipt;
+13. when Alex sends Ctrl-C during the capture pause, catch the interruption at the demo boundary, stop/reap the server, execute exact restoration, persist the completed 22-step evidence plus restoration receipt, and only then exit with conventional status `130`;
+14. write/preserve the canonical evidence JSON after restoration and leave it available;
+15. print the work directory, evidence path, and a safe replay/inspection command;
+16. never print tokens, secret environment values, raw rows, or personal absolute paths in presenter output.
 
-This before-restoration capture hook is the preferred low-risk solution. Default `taxi-rehearse` without explicit demo/presenter capture mode must never pause or launch a server. A callback failure or Ctrl-C must still enter the existing restoration `finally`.
+This before-restoration capture hook is the preferred low-risk solution. Default `taxi-rehearse` without explicit demo/presenter capture mode must never pause or launch a server. A callback failure or Ctrl-C must still restore. Because current evidence writing occurs after the outer `finally`, the explicit demo path must retain the completed steps across interruption, attach the restoration receipt, write evidence, and then re-emit exit `130`; restoration without the evidence file is not a complete demo cleanup.
 
 The callback contract should receive the live service or a narrow read-only console projection plus the completed step records. Do not communicate the service through global mutable state. The web approval route must remain exact-decision-only even though the console is bound to that service.
 
@@ -657,7 +661,7 @@ Agent 6 reproduces from the exact frozen SHA. Root gives Alex:
 - one demo command;
 - one browser URL;
 - the exact terminal/window layout;
-- the exact 2:35–2:45 script;
+- the exact 2:38–2:40 script, with a hard final-edit stop at 2:45;
 - recovery commands;
 - directly observed pass/fail/skip totals;
 - any remaining manual/named-client limitation.
@@ -739,7 +743,7 @@ Design and implement the smallest safe orchestration interface for one command t
 
 Do not bypass approvals or fences. Do not silently substitute the small benchmark fixture for the pinned 2,964,606-row replay. Do not print secrets. Do not call historical replay current traffic. Do not add a dependency.
 
-Unit tests must use temporary directories and mocks around network/server launch. They must prove unknown nonempty paths are refused, offline missing-cache fails clearly, the exact live service/clock identity is used, the server exists only inside the explicit demo callback, Ctrl-C/server cleanup is safe, and callback failure still returns control to restoration.
+Unit tests must use temporary directories and mocks around network/server launch. They must prove unknown nonempty paths are refused, offline missing-cache fails clearly, the exact live service/clock identity is used, the server exists only inside the explicit demo callback, callback failure returns control to restoration, and Ctrl-C stops/reaps the server, restores governance, writes the completed evidence/restoration receipt, then exits `130`.
 
 Return one commit and the exact root-level CLI integration contract.
 ```
@@ -761,7 +765,7 @@ Capture untracked screenshots outside the repository if tooling allows. Report o
 ```text
 You are documentation-only and begin after root freezes commands and visible copy.
 
-Read docs/NORTH_STAR.md, SouthStart, current README, current shot script, judge checklist, final command help, terminal presenter output, and browser screens. Write docs/submission/UI_DEMO_RUNBOOK.md and propose minimal README/shot-script patches to root.
+Read docs/NORTH_STAR.md, SouthStart, current README, current shot script, judge checklist, Devpost copy, both Phase 3A demo documents, the Phase 2C historical runbook, final command help, terminal presenter output, and browser screens. Write docs/submission/UI_DEMO_RUNBOOK.md and propose minimal current-facing documentation patches to root.
 
 The runbook must contain:
 - exact prerequisites and Python range;
@@ -771,7 +775,7 @@ The runbook must contain:
 - exact 3-window terminal/browser layout;
 - environment setup without tokens in recorded history;
 - preflight and doctor checks;
-- 2:35–2:45 table with time, screen, action, exact narration, transition cue, and fallback wording;
+- 2:38–2:40 table with time, screen, action, exact narration, transition cue, and fallback wording, with the final edit never exceeding 2:45;
 - manual approval/injection/restore boundaries if actually used;
 - interruption and restoration steps;
 - secret/raw-data capture checklist;
@@ -781,6 +785,8 @@ The runbook must contain:
 - final 10-minute recording checklist.
 
 Update stale claims only from fresh root evidence. Never infer actual Claude/Codex or actual-human participation from protocol tests or automated PTY approvals. Never say CDC, current traffic, authenticated reviewer, legal compliance, production SLA, or autonomous self-healing.
+
+Make `docs/submission/UI_DEMO_RUNBOOK.md` the single canonical demo-day source. Patch current-facing claims and totals in `README.md`, `docs/submission/shot-script.md`, `docs/submission/devpost.md`, and `docs/submission/judge-checklist.md` only where fresh evidence requires it. Mark `docs/phase-3a/demo-runbook.md` and `docs/phase-3a/video-shot-list.md` as superseded by the canonical NYC Taxi runbook so their legacy fitness/in-process-injection story cannot be mistaken for the current cut. Keep `docs/phase-2c/demo-runbook.md` explicitly historical; do not rewrite it as the present demo.
 
 Return one documentation commit and a word-count/timing estimate for narration.
 ```
@@ -823,15 +829,17 @@ uv run --locked python -m unittest tests.unit.test_video_ready_api -v
 uv run --locked python -m unittest tests.unit.test_demo_presenter -v
 uv run --locked python -m unittest tests.unit.test_demo_runner -v
 node --check src/reglineage/agent/static/app.js
-uv run --locked ruff check src tests
+if command -v ruff >/dev/null 2>&1; then ruff check src tests; else echo "SKIP: ruff is not installed by the locked environment"; fi
 git diff --check
 ```
+
+Ruff is not part of the current locked environment. Its absence is not a release failure. Do not spend the two-hour sprint adding an unlocked tool or changing dependency metadata; run Ruff only when it is already available, unless the repository deliberately adopts it as a locked development dependency in a separately justified change.
 
 Also run:
 
 1. the canonical 22-step rehearsal in default mode;
 2. the same rehearsal in presentation mode;
-3. a comparison proving the canonical evidence is identical for the same deterministic inputs regardless of presenter;
+3. proof that the presenter observes the same canonical step objects and is excluded from evidence hashing. Compare one frozen-clock deterministic fixture with presenter on/off, or compare normalized semantic evidence after removing only explicitly enumerated volatile wall-clock fields; do not demand byte equality across unrelated wall-clock runs;
 4. watcher success, bounded timeout, prechanged baseline, irrelevant change, undurable delivery, and separate-process injection tests;
 5. the exact MCP tool-count/security check;
 6. the console approval/rejection/stale/foreign/unconfigured/readback cases;
@@ -845,7 +853,7 @@ Also run:
 
 8. presenter view at 1280×720 and 1440×900;
 9. no-color presentation output;
-10. Ctrl-C cleanup, server-child reaping, and verified restoration from inside the pre-restoration browser pause;
+10. Ctrl-C cleanup, server-child reaping, verified restoration, completed evidence persistence, and final exit `130` from inside the pre-restoration browser pause;
 11. proof that default/non-demo rehearsal never pauses or launches a server;
 12. proof that the browser callback uses the exact open rehearsal service/clock identity and does not reopen an incompatible root;
 13. readiness failure when `datahub.sqlite` is missing or durable state contradicts the stage/run identity;
@@ -907,8 +915,9 @@ Use three prepared surfaces. Do not improvise window management while recording.
 
 ### Surface B — watcher/operator terminal
 
-- shows bounded watcher readiness;
-- separately shows fixed injection or approval only if those actions are actually being captured;
+- shows bounded watcher readiness only when a distinct watcher process is actually running and captured;
+- in the canonical one-process rehearsal, labels these lines as presenter/history output and never implies a second live watcher or injector process;
+- separately shows fixed injection or approval only if those actions are actually being captured, and distinguishes the `INJECT GOVERNANCE ...` mutation confirmation from repair/publication approval;
 - uses short presentation output on camera;
 - full JSON/evidence remains available off-camera;
 - restoration command is ready before mutation.
@@ -926,20 +935,20 @@ Record a short clean clip of each beat and edit them together. Do not attempt a 
 
 ## 14. Target 2:40 video script
 
-Agent 5 must revise command names and exact values from the final implementation, but preserve this story and timing. Target **2:35–2:45**, always below 3:00.
+Agent 5 must revise command names and exact values from the final implementation, but preserve this story and timing. Rehearse toward **2:38–2:40** and hard-stop the final edit at **2:45** so action holds and transitions do not push the upload near three minutes.
 
 | Time | Screen and action | Word-for-word narration | Transition cue |
 |---|---|---|---|
-| 0:00–0:12 | Title over primary terminal header. | “AI agents keep working with yesterday’s permissions after data context changes. RegLineage turns DataHub governance and lineage into revocable, scoped capabilities.” | Cut when the replay verification line appears. |
-| 0:12–0:29 | Terminal steps 1–2: checksum/count and 21 tools. | “Here, a registered analysis replays 2.96 million checksum-bound January 2024 taxi trips. The MCP surface is closed: versioned tools only, with no arbitrary SQL.” | Cut on `21 registered tools`. |
-| 0:29–0:45 | Session browser or terminal steps 3–7. | “The zone analysis receives an exact plan approval, executes behind a scoped lease, seals its result, and passes a separate result approval before aggregate-only release.” | Move to watcher terminal when the approved result appears. |
-| 0:45–1:02 | Watcher baseline, then separate fixed injection if actually captured; otherwise rehearsal step 8 with explicit label. | “Now a deliberate governance change restricts PULocationID to borough-level use. A bounded complete-snapshot poll observes and durably binds that injected event.” | Cut the moment the observer reports the event ID. |
-| 1:02–1:21 | Browser Change view—the red-stop centerpiece. | “Event acceptance puts only zone-v1 into revalidation. Exact repair confirmation suspends that capability, while overall-v1 stays active and remains usable. Claude or Codex is not globally shut down.” | Hold the red/green comparison for two seconds, then move to Repair. |
-| 1:21–1:40 | Repair view and exact proposal hashes. | “A fixed borough repair is bound to the exact event, snapshots, reviewed DDL, validation suite, and hashes. It cannot mutate anything until the separate repair approval exists.” | Open/close the approval gate only if the decision is genuinely being recorded. |
-| 1:40–1:57 | Quarantined candidate and publication gate. | “After approval, the physical candidate is validated but stays quarantined. Database success alone is not enough: a different approval must authorize the DataHub publication.” | Cut on `QUARANTINED`, then show Evidence. |
-| 1:57–2:18 | Evidence view. Add a DataHub web-UI clip only if a separate live-local path was directly run. | “In this deterministic run, RegLineage publishes the DataHub Dataset, Flow, Jobs, dataset and field lineage, ContextPatch, and decision documents through its strict local semantic adapter, then freshly reads their content back. A mismatch keeps the replacement inactive.” | Cut when readback becomes `VERIFIED`. |
-| 2:18–2:35 | Terminal steps 17–22 and Session/Repair final state. | “Only after verified readback does borough-v2 activate and zone-v1 become permanently superseded. A fresh client-neutral STDIO process discovers the durable correction and uses new approvals—none are transferred.” | Cut on `borough-v2 ACTIVE · zone-v1 SUPERSEDED`. |
-| 2:35–2:43 | Final wordmark and restoration receipt. | “Fix the incident once. Every agent inherits the verified resolution. This demo is historical replay with polling—not current traffic, CDC, legal advice, or authenticated identity.” | End by 2:43. |
+| 0:00–0:10 | Title over primary terminal header. | “AI agents keep working with yesterday’s permissions. RegLineage turns DataHub governance and lineage into revocable, scoped capabilities.” | Cut when the replay verification line appears. |
+| 0:10–0:26 | Terminal steps 1–2: checksum/count and 21 tools. | “This registered analysis replays 2.96 million checksum-bound January 2024 taxi trips. Its MCP surface exposes versioned tools only—no arbitrary SQL.” | Cut on `21 registered tools`. |
+| 0:26–0:42 | Session browser or terminal steps 3–7. | “The zone analysis receives an exact plan approval, runs behind a scoped lease, seals its result, and passes a separate result approval before aggregate-only release.” | Move to watcher/presenter output when the result appears. |
+| 0:42–0:59 | Separate watcher/injector only if actually captured; otherwise rehearsal step 8 with explicit label. | “A deliberate governance change now restricts PULocationID to borough use. Bounded complete-snapshot polling observes and durably binds the injected event.” | Cut when the observer reports the event ID. |
+| 0:59–1:17 | Browser Change view—the red-stop centerpiece. | “Event acceptance puts only zone-v1 into revalidation. Exact repair confirmation suspends it, while overall-v1 remains active. Claude or Codex is not globally shut down.” | Hold the red/green comparison for two seconds, then move to Repair. |
+| 1:17–1:35 | Repair view and exact proposal hashes. | “The fixed borough repair binds the exact event, snapshots, reviewed DDL, tests, and hashes. It cannot mutate anything before separate repair approval.” | Open the gate only if that decision is genuinely part of this run. |
+| 1:35–1:52 | Quarantined candidate and publication gate. | “After approval, the physical candidate validates but stays quarantined. Database success is not enough: a different approval must authorize publication.” | Cut on `QUARANTINED`, then show Evidence. |
+| 1:52–2:12 | Evidence view. Add a DataHub web-UI clip only if a separate live-local path was directly run. | “This deterministic run constructs, persists, and freshly verifies the exact DataHub-native graph, field lineage, ContextPatch, and decisions in its strict local semantic adapter. A mismatch keeps the replacement inactive.” | Cut when readback becomes `VERIFIED`. |
+| 2:12–2:32 | Terminal steps 17–22 and final browser state. | “Only after verified readback does borough-v2 activate and zone-v1 become superseded. A fresh client-neutral STDIO process inherits the correction with new approvals—none are transferred.” | Cut on `borough-v2 ACTIVE · zone-v1 SUPERSEDED`. |
+| 2:32–2:40 | Final wordmark and restoration receipt. | “Fix it once; every agent inherits the verified resolution. This is historical replay with polling—not current traffic, CDC, legal advice, or authenticated identity.” | End by 2:40. |
 
 ### Named-client substitution rule
 
@@ -947,7 +956,7 @@ If an actual approved Claude Code process and a genuinely fresh actual Codex pro
 
 ### Human-approval wording rule
 
-If Alex manually types the exact confirmation during the recorded run, say “Alex manually approved this exact binding.” Otherwise say “a separate approval process recorded the exact binding.” Automated PTY entry proves process separation, not actual human participation or authenticated identity.
+Use “approved” only for plan, result, repair, or publication decisions. Typing `INJECT GOVERNANCE ...` confirms a deliberate governance mutation; it is not an approval. If Alex manually types an exact approval confirmation during the recorded run, say “Alex manually approved this exact binding.” If Alex types the injection confirmation, say “Alex manually confirmed the fixed injection.” Otherwise say “a separate process recorded the exact binding/confirmed the fixed mutation,” as applicable. Automated PTY entry proves process separation, not actual human participation or authenticated identity.
 
 ### DataHub wording rule
 
@@ -982,9 +991,11 @@ Required sections:
 Do not leave placeholders such as `<path>` in the final runbook without explaining exactly what Alex should replace them with. Prefer safe shell variables:
 
 ```shell
-DEMO_CACHE="$(pwd)/.demo-cache"
-DEMO_RUN="$(mktemp -d /tmp/reglineage-demo.XXXXXX)"
+DEMO_CACHE="$(pwd)/var/demo-cache"
+DEMO_RUN="$(mktemp -d "${TMPDIR:-/tmp}/reglineage-demo.XXXXXX")"
 ```
+
+Use the repository's ignored `var/` tree for the reusable downloaded cache so a rehearsal does not leave roughly 50 MB of untracked demo artifacts in the source tree.
 
 Do not reuse `$HOME`, `~`, or broad destructive targets. Do not tell Alex to delete a directory recursively as a recovery step.
 
@@ -1011,7 +1022,7 @@ Root tracks this matrix and does not silently drop rows.
 | TERM-04 timeout/interruption exit codes remain exact | Root | Agent 6 | `NOT_RUN` |
 | DEMO-01 one-command prepare/launch works | Agent 3/root | Agent 6 | `NOT_RUN` |
 | DEMO-02 unsafe workdir reuse is refused | Agent 3 | Agent 6 | `NOT_RUN` |
-| DEMO-03 Ctrl-C cleanup works and completed evidence is retained | Agent 3 | Agent 6 | `NOT_RUN` |
+| DEMO-03 Ctrl-C restores, persists completed evidence, and exits 130 | Agent 3 | Agent 6 | `NOT_RUN` |
 | DEMO-04 browser runs before restoration on exact rehearsal identity | Agent 3/root | Agent 6 | `NOT_RUN` |
 | DEMO-05 server/children stop before verified outer restoration | Agent 3/root | Agent 6 | `NOT_RUN` |
 | REG-01 exact 21-tool surface preserved | Existing/root | Agent 6 | `NOT_RUN` |
@@ -1067,7 +1078,7 @@ If time becomes tight, cut in this order:
 2. extra mobile polish beyond preserving current responsive behavior;
 3. actual named-client capture attempts;
 4. optional live-DataHub browser clip;
-5. additional documentation beyond the single operator runbook and minimal README/shot-script updates.
+5. additional documentation beyond the single operator runbook and the minimum current-facing truth/legacy-label cleanup listed for Agent 5.
 
 Never cut:
 
