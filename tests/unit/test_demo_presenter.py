@@ -157,6 +157,7 @@ class DemoPresenterTest(unittest.TestCase):
                 self.assertIn(expected[number][1], rendered)
                 self.assertIn("PROVEN", rendered)
                 self.assertNotIn("\x1b", rendered)
+                self.assertLessEqual(len(rendered), 129)
 
     def test_every_mapping_handles_missing_optional_values(self) -> None:
         for number in range(1, 23):

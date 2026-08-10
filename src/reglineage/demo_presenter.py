@@ -247,8 +247,6 @@ def render_rehearsal_step(
         _add_value(parts, step, "mode")
         _add_value(parts, step, "readiness")
         _add_identifier(parts, step, "watermark", "watermark")
-        _add_identifier(parts, step, "baseline_observation_id", "observation")
-        _add_identifier(parts, step, "baseline_snapshot_hash", "snapshot")
     elif number == 2:
         if _present(step, "tool_count"):
             parts.append(f"{_safe_text(step['tool_count'])} registered tools")
@@ -275,15 +273,12 @@ def render_rehearsal_step(
     elif number == 9:
         _add_states(parts, step, "states")
         _add_identifier(parts, step, "event_id", "event")
-        _add_identifier(parts, step, "observation_id", "observation")
-        _add_value(parts, step, "event_effect")
-        _add_value(parts, step, "event_source")
-        _add_value(parts, step, "event_truth_label", label="event truth")
-        _add_value(parts, step, "observation_truth_label", label="observation truth")
+        _add_value(parts, step, "event_truth_label")
+        _add_value(parts, step, "observation_truth_label")
         if step.get("event_delivered") is True:
-            parts.append("event delivered")
+            parts.append("delivered")
         elif step.get("event_delivered") is False:
-            parts.append("event NOT delivered")
+            parts.append("NOT_DELIVERED")
     elif number == 10:
         _add_value(parts, step, "affected_state", label="affected")
         _add_value(parts, step, "zone_state", label="zone")
