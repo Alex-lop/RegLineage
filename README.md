@@ -39,7 +39,7 @@ blocked:  RAW_IDENTIFIER_NOT_RELEASABLE at payload.contact: a direct identifier 
 
 Observed 2026-08-31 on this branch, macOS, Python 3.11.15. Nothing is redacted: a payload that assembled a value it may not release is refused whole, so the mistake stays visible instead of being quietly cleaned up.
 
-<!-- RELEASE-LINK: egresswall -->
+The egress firewall and the MCP response screening in this repository are released standalone as [egresswall](https://github.com/Alex-lop/egresswall) (source release v0.1.0).
 
 ## What it does
 
